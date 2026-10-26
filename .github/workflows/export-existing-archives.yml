@@ -1,0 +1,109 @@
+name: Export existing release and verified device IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: existing-archive-export
+  cancel-in-progress: false
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: archive-transfer-20.0.0
+          path: transfer
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Recover and verify the original unchanged archives
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib, json, shutil, zipfile
+          base = Path('transfer/.archive-export')
+          manifest = json.loads((base / 'manifest.json').read_text())
+          expected = '42fd3a2ceda860152b199ed47e66855d5a7ef4791fe988befd4788c2f7a338fa'
+          assert manifest['original_name'] == 'VILLAINTRADE_DUAL_PLATFORM.zip'
+          assert manifest['original_sha256'] == expected
+          assert manifest['original_size'] == 183600374
+          assert len(manifest['parts']) == 4
+          output = Path('output')
+          output.mkdir()
+          result = output / manifest['original_name']
+          with result.open('xb') as dest:
+              for index, part in enumerate(manifest['parts'], start=1):
+                  assert part['name'] == f'part-{index:03d}.bin'
+                  data = (base / 'parts' / part['name']).read_bytes()
+                  assert len(data) == part['bytes']
+                  assert hashlib.sha256(data).hexdigest() == part['sha256']
+                  dest.write(data)
+          assert result.stat().st_size == manifest['original_size']
+          with result.open('rb') as stream:
+              assert hashlib.file_digest(stream, 'sha256').hexdigest() == expected
+          with zipfile.ZipFile(result) as archive:
+              assert archive.testzip() is None
+          source = base / 'VILLAINTRADE_IOS_SOURCE.zip'
+          assert hashlib.sha256(source.read_bytes()).hexdigest() == 'ae62315d2c15c70e4d9000107db4d0a0336ca9d7d9298535b614984b9facc734'
+          with zipfile.ZipFile(source) as archive:
+              assert archive.testzip() is None
+          for name in ['VILLAINTRADE_IOS_SOURCE.zip', 'VILLAINTRADE_IOS_SOURCE.zip.sha256', 'VILLAINTRADE_DUAL_PLATFORM.zip.sha256']:
+              shutil.copyfile(base / name, output / name)
+          print(json.dumps({'original_zip_sha256': expected, 'original_zip_bytes': result.stat().st_size, 'contents_unchanged': True}))
+          PY
+      - name: Retrieve the successfully compiled iPhone device IPA
+        uses: actions/download-artifact@v4
+        with:
+          name: VILLAINTRADE-iPhone-Unsigned-IPA
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 40321512846
+          path: output
+      - name: Verify the compiled IPA and describe signing limits
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib, json, zipfile
+          output = Path('output')
+          ipa = output / 'VILLAINTRADE-Unsigned.ipa'
+          digest = hashlib.sha256(ipa.read_bytes()).hexdigest()
+          assert digest == '5e74ceee3c9395d18d02a8d6a1f05110053de5b8872dcdadccab4bbfe26823be'
+          assert ipa.stat().st_size == 2415691
+          report = json.loads((output / 'VILLAINTRADE-Unsigned.ipa.json').read_text())
+          assert report['sha256'] == digest and report['signed'] is False
+          with zipfile.ZipFile(ipa) as archive:
+              assert archive.testzip() is None
+              assert 'Payload/App.app/Info.plist' in archive.namelist()
+          (output / 'release-notes.md').write_text('''Original VILLAINTRADE_DUAL_PLATFORM.zip and iOS source ZIP, byte-for-byte preserved. Download the assets below while signed into this private repository in Safari.\n\nVILLAINTRADE-Unsigned.ipa was compiled successfully on GitHub macOS with Xcode 16.4 / iPhoneOS 18.5, targeting arm64 devices. It is UNSIGNED and requires compatible valid signing material and provisioning before ESign installation. Physical-device operation, biometric/Keychain acceptance, APNs, and live broker connectivity remain unverified. No signing material or broker/model credentials are included.\n\nOriginal complete ZIP SHA256: 42fd3a2ceda860152b199ed47e66855d5a7ef4791fe988befd4788c2f7a338fa\n\n[Cloud build and iPhone download guide](https://github.com/dany809/VILLAINTRADE-iOS/blob/main/docs/IPHONE_CLOUD_BUILD.md)\n''')
+          PY
+      - name: Upload authenticated GitHub download artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: VILLAINTRADE-Original-ZIPs-and-Unsigned-IPA
+          path: output/*
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+      - name: Publish persistent assets in the private repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO" --jq '.private')" = true
+          tag=source-export-20.0.0
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --target "$GITHUB_SHA" \
+              --title 'VILLAINTRADE original ZIPs and unsigned iPhone IPA' \
+              --notes-file output/release-notes.md
+          fi
+          gh release upload "$tag" output/*.zip output/*.sha256 output/*.ipa output/*.json --clobber
+          gh release view "$tag" --json url,assets

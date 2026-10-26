@@ -1,0 +1,57 @@
+{
+  "repository": "https://github.com/dany809/VILLAINTRADE-iOS",
+  "visibility_verified": "private",
+  "push_verified": true,
+  "preserved_source_commit": "8a77ebe82ac6109f5e3ed4d341056d7cbe506866",
+  "release_files_verified_byte_identical": 104,
+  "original_complete_zip": {
+    "bytes": 183600374,
+    "sha256": "42fd3a2ceda860152b199ed47e66855d5a7ef4791fe988befd4788c2f7a338fa",
+    "modified": false
+  },
+  "cloud_device_build": {
+    "url": "https://github.com/dany809/VILLAINTRADE-iOS/actions/runs/40321512846",
+    "conclusion": "success",
+    "xcode": "16.4",
+    "sdk": "iPhoneOS 18.5",
+    "architecture": "arm64",
+    "mobile_unit_tests_passed": 43,
+    "packaging_boundary_tests_passed": 8,
+    "structural_checks_passed": 8,
+    "native_xctest_executed": false
+  },
+  "ipa": {
+    "filename": "VILLAINTRADE-Unsigned.ipa",
+    "bytes": 2415691,
+    "sha256": "5e74ceee3c9395d18d02a8d6a1f05110053de5b8872dcdadccab4bbfe26823be",
+    "signed": false,
+    "device_installation_verified": false
+  },
+  "security": {
+    "actual_signing_material_included": false,
+    "detected_real_credentials_included": false,
+    "production_dependency_advisories": 0,
+    "development_dependency_advisories": {
+      "critical": 2,
+      "moderate": 1,
+      "packages": [
+        "vitest",
+        "tinypool",
+        "@vitest/mocker"
+      ]
+    },
+    "lockfile_changed": false,
+    "scan_limitations": [
+      "Pattern scans cannot establish absence of all secrets",
+      "Large bundled runtime binaries were not comprehensively inspected"
+    ]
+  },
+  "still_unverified": [
+    "Physical iPhone installation and behavior",
+    "Keychain and Face ID on device",
+    "APNs delivery",
+    "Real broker and AI-provider connectivity in the owner environment",
+    "Trading profitability"
+  ],
+  "export_transport": "Dedicated private branch transports checksum-verified archive parts to GitHub Actions; main app source is unchanged."
+}

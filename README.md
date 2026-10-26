@@ -11,3 +11,5 @@ The iOS app requires your authoritative VILLAINTRADE backend. It does not run MT
 The original complete release ZIP is intended for the private Releases section, not the Git tree.
 
 For a cloud-built device IPA and iPhone download instructions, read [IPHONE_CLOUD_BUILD.md](docs/IPHONE_CLOUD_BUILD.md). The manual workflow exports an unsigned device IPA; ESign still needs your compatible valid certificate and provisioning profile.
+
+The cloud device build has now succeeded: [actual build run](https://github.com/dany809/VILLAINTRADE-iOS/actions/runs/40321512846). See [verification and outstanding limitations](docs/GITHUB_EXPORT_VERIFICATION.json). The IPA is unsigned; no physical-device installation is claimed.
