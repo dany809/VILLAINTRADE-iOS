@@ -1,0 +1,98 @@
+name: iOS unsigned device IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-device-ipa-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  device-ipa:
+    runs-on: macos-15
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/mobile/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Record runner toolchain
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          node --version
+          python3 --version
+      - name: Install locked web dependencies and run unit tests
+        run: |
+          set -euo pipefail
+          npm ci
+          npm test
+          python3 -m unittest discover -s ../../tests -p 'test_device_ipa.py' -v
+      - name: Build web interface and synchronize existing iOS project
+        run: |
+          set -euo pipefail
+          npm run ios:sync
+          python3 scripts/ios-verify.py
+      - name: Resolve pinned Swift dependencies
+        run: |
+          set -euo pipefail
+          xcodebuild -resolvePackageDependencies \
+            -project ios/App/App.xcodeproj -scheme App \
+            -onlyUsePackageVersionsFromResolvedFile
+      - name: Compile unsigned arm64 iPhone device application
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          xcodebuild -project ios/App/App.xcodeproj -scheme App \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DeviceDerivedData \
+            -resultBundlePath build/DeviceBuild.xcresult \
+            -disableAutomaticPackageResolution \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= \
+            build 2>&1 | tee build/device-build.log
+      - name: Validate device binary and package unsigned IPA
+        run: |
+          set -euo pipefail
+          python3 scripts/package-device-ipa.py \
+            build/DeviceDerivedData/Build/Products/Release-iphoneos/App.app \
+            build/export/VILLAINTRADE-Unsigned.ipa
+          {
+            printf '%s\n' '### Unsigned iPhone device IPA' \
+              'Download the artifact below while signed into GitHub, then unzip it in iPhone Files.' \
+              'This IPA is unsigned and cannot install until signed with a valid compatible certificate and provisioning profile.' \
+              'No signing credentials were supplied to this workflow. Physical-device installation and operation remain unverified.' \
+              'The app requires an explicitly configured authenticated HTTPS VILLAINTRADE backend.'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VILLAINTRADE-iPhone-Unsigned-IPA
+          path: apps/mobile/build/export/*
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload build evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: VILLAINTRADE-iPhone-Build-Evidence
+          path: |
+            apps/mobile/build/device-build.log
+            apps/mobile/build/DeviceBuild.xcresult
+            docs/IOS_NATIVE_VERIFICATION.json
+          if-no-files-found: warn
+          retention-days: 7

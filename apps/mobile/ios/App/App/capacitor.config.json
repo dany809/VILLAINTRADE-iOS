@@ -1,0 +1,31 @@
+{
+	"appId": "com.villaintrade.mobile",
+	"appName": "VILLAINTRADE MOBILE",
+	"webDir": "dist",
+	"server": {
+		"iosScheme": "capacitor",
+		"hostname": "localhost"
+	},
+	"ios": {
+		"contentInset": "automatic",
+		"backgroundColor": "#080c13"
+	},
+	"plugins": {
+		"PushNotifications": {
+			"presentationOptions": [
+				"badge",
+				"sound",
+				"alert"
+			]
+		},
+		"LocalNotifications": {
+			"smallIcon": "ic_stat_villaintrade",
+			"iconColor": "#73dec8"
+		}
+	},
+	"packageClassList": [
+		"AppPlugin",
+		"LocalNotificationsPlugin",
+		"PushNotificationsPlugin"
+	]
+}
