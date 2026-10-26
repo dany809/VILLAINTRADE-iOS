@@ -1,0 +1,98 @@
+{
+  "name": "VILLAINTRADE shared API",
+  "version": "1.0.0",
+  "prefix": "/api/v1",
+  "snapshot": {
+    "path": "/sync/snapshot",
+    "fields": [
+      "state",
+      "version",
+      "cursor",
+      "server_time",
+      "capabilities"
+    ]
+  },
+  "commands": {
+    "path": "/sync/commands",
+    "method": "POST",
+    "headers": [
+      "Authorization: Bearer <opaque session>",
+      "Idempotency-Key: <UUID>"
+    ],
+    "body": {
+      "operation": "one of capabilities.commands",
+      "payload": "operation-specific object",
+      "expected_version": "integer from snapshot"
+    },
+    "responses": {
+      "200": "{result,version,cursor,replayed}",
+      "409": "STATE_CONFLICT, IDEMPOTENCY_CONFLICT, COMMAND_PENDING or recorded failure"
+    },
+    "retries": "Reuse identical idempotency key and payload after network loss. Never replace an uncertain key to force duplicate submission."
+  },
+  "events": {
+    "path": "/events",
+    "authentication": "First JSON frame {token,cursor?}; no token in URL",
+    "types": [
+      "snapshot",
+      "events",
+      "heartbeat"
+    ],
+    "resume": "Cursor replays bounded actual journal events; refresh snapshot after a gap. Background clients should close socket."
+  },
+  "authentication": {
+    "login": "POST /auth/login {password,totp}; desktop enrollment must be complete",
+    "renew": "POST /auth/renew rotates token; original creation time caps chain at 8 hours",
+    "idle_timeout_seconds": 1200
+  },
+  "historical_reports": {
+    "path": "/research/backtests",
+    "method": "GET",
+    "fields": [
+      "items",
+      "scope",
+      "server_time"
+    ],
+    "scope": "Up to 50 persisted sanitized summaries; historical research is not live profit."
+  },
+  "notifications": {
+    "get": "/notifications?cursor=0&paper_cursor=0",
+    "categories": [
+      "signals",
+      "theses",
+      "research",
+      "risk",
+      "system",
+      "paper"
+    ],
+    "preferences_command": "notifications.configure {preferences:{category:boolean}}"
+  },
+  "capabilities": {
+    "api_version": 1,
+    "shared_authoritative_backend": true,
+    "research30": true,
+    "mobile_live_order_submission": false,
+    "mobile_credentials_management": false,
+    "notifications": {
+      "in_app": true,
+      "apns_configured": false
+    },
+    "session_renewal": {
+      "rotation": true,
+      "absolute_lifetime_seconds": 28800
+    },
+    "commands": [
+      "warroom.message",
+      "agents.start",
+      "agents.stop",
+      "emergency.enable",
+      "research.resume",
+      "research.pause",
+      "research.debate",
+      "paper.configure",
+      "paper.close",
+      "notifications.configure"
+    ],
+    "version_semantics": "Durable successful/attempted command and desktop configuration revision; market/account snapshots carry server_time and journal cursor."
+  }
+}

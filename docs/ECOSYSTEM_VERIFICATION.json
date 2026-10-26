@@ -1,0 +1,36 @@
+{
+  "python": {
+    "tests": 621,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "mobile_unit_tests": 43,
+  "desktop_unit_tests": 19,
+  "mobile_touch_acceptance": 17,
+  "native_electron_acceptance": 11,
+  "packaged_electron_acceptance": 6,
+  "ios_structural_checks": 8,
+  "native_windows_compiled": false,
+  "native_ios_compiled": false,
+  "signed_iphone_build": false,
+  "linux_native_preview_compiled": true,
+  "physical_iphone_verified": false,
+  "original_user_journal_accessed": false,
+  "real_broker_credentials_verified": false,
+  "actual_private_ai_inference_verified": false,
+  "actual_orders": 0,
+  "tls_verification": "Actual local test-CA TLS proxy; no Tailscale deployment claimed",
+  "known_unresolved_test_warning": "Upstream Starlette TestClient httpx deprecation",
+  "clean_archive_validation": "Recorded separately after extraction; see ecosystem-packaged-tests.txt/xml",
+  "clean_archive_tests": {
+    "python": 621,
+    "mobile": 43,
+    "desktop": 19,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "clean_archive_mobile_dependency_install_and_rebuild": true,
+  "implementation_files_identical_to_tested_archive": 119
+}

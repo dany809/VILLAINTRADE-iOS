@@ -1,0 +1,17 @@
+{
+  "scope": "OpenStep Xcode project structure parse with npm xcode3.0.1; not Xcode compilation",
+  "parsed": true,
+  "targets": [
+    {
+      "id": "A20000000000000000000190",
+      "name": "AppTests",
+      "phases": 3
+    },
+    {
+      "id": "504EC3031FED79650016851F",
+      "name": "App",
+      "phases": 3
+    }
+  ],
+  "native_compilation_verified": false
+}

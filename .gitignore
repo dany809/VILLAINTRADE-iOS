@@ -1,0 +1,27 @@
+__pycache__/
+.pytest_cache/
+.venv*/
+node_modules/
+data/
+data-final/
+master.key
+.env
+.env.final
+remote-access.json
+Caddyfile.tailnet
+*.sqlite
+*.sqlite3
+*.db
+*.p8
+*.p12
+*.mobileprovision
+apps/desktop/dist/
+packaging/backend/build/
+packaging/backend/dist/
+apps/mobile/build/
+**/xcuserdata/
+**/DerivedData/
+**/.DS_Store
+
+# Optional Linux binary preview is delivered in the ZIP, not committed to Git.
+previews/linux/*.tar.gz

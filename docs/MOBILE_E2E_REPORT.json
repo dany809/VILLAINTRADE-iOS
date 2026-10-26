@@ -1,0 +1,33 @@
+{
+  "type": "Real Chromium touch browser with actual managed local FastAPI service",
+  "passed": 17,
+  "checks": [
+    "Dedicated built iPhone layout opens with real connection form, not a scaled desktop page",
+    "Existing desktop administrator and confirmed TOTP log into v1; authenticated stream synchronizes actual backend state",
+    "Browser preview persists no password or opaque bearer in web storage",
+    "All 11 mobile workspaces fit 360/390/430px iPhone widths with no horizontal overflow",
+    "All six original agent identities and specialized roles are available in mobile view",
+    "Mobile War Room message is persisted through the authoritative desktop journal; no AI answer invented",
+    "Research30 missing original journal stays unavailable; no replacement/countdown is created",
+    "Actual public Kraken candles render in touch chart and RSI selection adds an indicator",
+    "User chart zoom survives an authoritative state refresh without replacing the chart instance",
+    "Disconnected HFM account shows unavailable verified data without fabricated live funds",
+    "Paper enable requires confirmation; cancel leaves the shared simulation disabled",
+    "Session renewal rotates the real bearer, revokes the old session and reauthenticates the event socket",
+    "Network loss displays OFFLINE immediately and reconnect refreshes the authoritative state",
+    "Phone emergency activation preserves server gates; no mobile live-approval route exists",
+    "Landscape layout remains usable without horizontal page overflow",
+    "No uncaught mobile JavaScript errors",
+    "Managed source backend shuts down gracefully and temporary data remains isolated"
+  ],
+  "page_errors": [],
+  "mocked_http_responses": false,
+  "private_credentials_used": false,
+  "actual_financial_transactions": 0,
+  "limitations": [
+    "No physical iPhone/nativebiometric or APNs test",
+    "No native Windows installer run",
+    "No actual HFM account/model key/original journal supplied",
+    "Public Kraken availability depends on network"
+  ]
+}

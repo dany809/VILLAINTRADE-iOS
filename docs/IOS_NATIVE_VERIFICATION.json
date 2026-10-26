@@ -1,0 +1,24 @@
+{
+  "type": "Linux structural and security configuration checks, not a native compile",
+  "passed": 8,
+  "checks": [
+    "ATS requires TLS; Face ID purpose declared; no background-research mode",
+    "App-local Keychain bridge is in target sources and registered by the main storyboard controller",
+    "Keychain protection, non-syncing origin binding, biometric access control and no native secret logging configured",
+    "All six secure-storage bridge methods are declared and implemented",
+    "Privacy manifest and APNs entitlement are valid property lists referenced by the project",
+    "Opaque 1024px native icon and branded launch screen supplied",
+    "SwiftPM Capacitor dependency is pinned to the verified official 7.6.9 tag/revision",
+    "Shared Xcode scheme includes the native origin-policy XCTest target"
+  ],
+  "native_compile_verified": false,
+  "native_biometric_keychain_tests_run": false,
+  "signed_device_build": false,
+  "apns_delivery_verified": false,
+  "external_requirements": [
+    "macOS/Xcode for compilation and simulator XCTest",
+    "Physical iPhone for Keychain/Face ID acceptance",
+    "Valid Apple signing/provisioning for a device build",
+    "Configured authenticated APNs delivery service for background remote alerts"
+  ]
+}

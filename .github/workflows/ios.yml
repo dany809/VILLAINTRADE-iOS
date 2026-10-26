@@ -1,0 +1,51 @@
+name: iOS native build and tests
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'apps/mobile/**'
+      - 'assets/branding/**'
+      - 'public/assets/plotly-vt.bundle.min.js'
+      - '.github/workflows/ios.yml'
+  pull_request:
+    paths:
+      - 'apps/mobile/**'
+      - 'assets/branding/**'
+      - '.github/workflows/ios.yml'
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/mobile/package-lock.json
+      - name: Web unit tests
+        working-directory: apps/mobile
+        run: npm ci && npm test
+      - name: Build native simulator app
+        working-directory: apps/mobile
+        run: bash scripts/ios-build.sh simulator
+      - name: Run native origin-policy XCTest
+        working-directory: apps/mobile
+        run: bash scripts/ios-build.sh test
+      - name: Collect unsigned simulator application
+        if: success()
+        working-directory: apps/mobile
+        run: ditto -c -k --keepParent build/DerivedData/Build/Products/Debug-iphonesimulator/App.app build/VILLAINTRADE-iOS-Simulator.zip
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: VILLAINTRADE-iOS-simulator-and-test-results
+          path: |
+            apps/mobile/build/VILLAINTRADE-iOS-Simulator.zip
+            apps/mobile/build/iOS-Native-Tests.xcresult
+            docs/IOS_NATIVE_VERIFICATION.json
+          if-no-files-found: warn
+# A simulator .app is not installable on a physical phone. Signing and
+# TestFlight distribution remain an explicit owner-operated release step.

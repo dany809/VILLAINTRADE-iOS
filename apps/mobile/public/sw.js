@@ -1,0 +1,5 @@
+/* Convenience PWA shell only. API responses, sessions and financial data are never cached. */
+const SHELL='villaintrade-mobile-shell-v20';
+self.addEventListener('install',()=>self.skipWaiting());
+self.addEventListener('activate',event=>event.waitUntil((async()=>{for(const key of await caches.keys())if(key.startsWith('villaintrade-mobile-shell-')&&key!==SHELL)await caches.delete(key);await self.clients.claim();})()));
+self.addEventListener('fetch',event=>{const url=new URL(event.request.url);if(event.request.method!=='GET'||url.origin!==self.location.origin||url.pathname.includes('/api/'))return;if(event.request.mode==='navigate')event.respondWith(fetch(event.request).catch(()=>new Response('<!doctype html><meta name="viewport" content="width=device-width"><body style="background:#080c13;color:#e5eee9;font:18px system-ui;padding:28px"><h1>VILLAINTRADE</h1><p>The app shell is offline. Reconnect to open the application. The backend does not run on your phone.</p></body>',{headers:{'content-type':'text/html'}})));});
