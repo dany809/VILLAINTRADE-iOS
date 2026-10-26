@@ -1,0 +1,27 @@
+{
+  "original_name": "VILLAINTRADE_DUAL_PLATFORM.zip",
+  "original_size": 183600374,
+  "original_sha256": "42fd3a2ceda860152b199ed47e66855d5a7ef4791fe988befd4788c2f7a338fa",
+  "parts": [
+    {
+      "name": "part-001.bin",
+      "bytes": 50331648,
+      "sha256": "e273cfd0c5a62f769dddb6dd3bfb84b3758773afbd84b3545023dc77fcc17200"
+    },
+    {
+      "name": "part-002.bin",
+      "bytes": 50331648,
+      "sha256": "647528e4738b6562aa629450bd389e93f68dbfd213dfe0de860359336529fb00"
+    },
+    {
+      "name": "part-003.bin",
+      "bytes": 50331648,
+      "sha256": "0dbf1e63f2ba8e273403662372414ec067813ad2e612ac88907e081a168595b2"
+    },
+    {
+      "name": "part-004.bin",
+      "bytes": 32605430,
+      "sha256": "e966946036c6e39000e62fa872b6ef333257b99c7a36659b110e61eb61ef1031"
+    }
+  ]
+}
