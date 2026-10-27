@@ -1,5 +1,6 @@
 """Mock-broker financial boundary tests. These never send a real transaction."""
 import asyncio
+from contextlib import closing
 import copy
 import json
 import sqlite3
@@ -133,7 +134,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_restart_preserves_crash_between_claim_and_broker_result(self):
         p = self.proposal()
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("UPDATE gate_proposals SET state='submitting' WHERE id=?", (p['id'],))
         restarted = Gateway(self.path, Security(self.path))
         self.assertEqual(1, restarted.status()['unreconciled_orders'])
@@ -276,7 +277,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_proposal_tampering_is_detected(self):
         p = self.proposal()
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             order = {**self.order, 'units': 2000}
             db.execute('UPDATE gate_proposals SET order_json=? WHERE id=?', (json.dumps(order), p['id']))
         with self.assertRaisesRegex(GatewayError, 'integrity'):
@@ -284,7 +285,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_audit_tampering_blocks_execution(self):
         p = self.proposal()
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("UPDATE gate_events SET kind='tampered' WHERE seq=1")
         self.assertFalse(self.gateway.verify_audit())
         with self.assertRaisesRegex(GatewayError, 'integrity'):
