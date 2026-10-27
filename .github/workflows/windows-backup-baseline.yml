@@ -2,6 +2,9 @@ name: Windows original-release backup diagnostic
 
 on:
   workflow_dispatch:
+  push:
+    branches: ['repair/windows-backup-and-security']
+    paths: ['.github/workflows/windows-backup-baseline.yml']
 
 permissions:
   contents: read
