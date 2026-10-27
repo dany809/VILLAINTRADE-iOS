@@ -39,13 +39,26 @@ jobs:
         run: |
           @'
           from pathlib import Path
-          from tempfile import TemporaryDirectory
+          from tempfile import mkdtemp
+          from contextlib import closing
           import hashlib, json, platform
-          from backend_host import backup_data, verify_snapshot
+          import backend_host
+          from backend_host import backup_data, verify_snapshot, restrict_directory, ro_database, fingerprint
           from vtcore.runtime import Runtime
           print(json.dumps({'platform': platform.platform(), 'python': platform.python_version()}))
-          with TemporaryDirectory(prefix='vt-backup-diagnostic-') as directory:
-              root = Path(directory)
+          def diagnose_snapshot(snapshot, label):
+              try:
+                  manifest = json.loads((snapshot / 'verification.json').read_text())
+                  actual = {name: hashlib.sha256((snapshot / name).read_bytes()).hexdigest() for name in manifest['files']}
+                  print(json.dumps({'stage': label, 'expected_files': manifest['files'], 'actual_files': actual, 'files_match': actual == manifest['files']}))
+                  with closing(ro_database(snapshot / 'villaintrade.sqlite')) as db:
+                      integrity = db.execute('PRAGMA integrity_check').fetchone()[0]
+                      logical = fingerprint(db)
+                      print(json.dumps({'stage': label, 'integrity': integrity, 'expected_logical': manifest['logical'], 'actual_logical': logical, 'logical_match': logical == manifest['logical']}))
+              except Exception as error:
+                  print(json.dumps({'stage': label, 'error_type': type(error).__name__, 'error': str(error)}))
+          if True:
+              root = Path(mkdtemp(prefix='vt-backup-diagnostic-'))
               runtime = Runtime(root)
               runtime.security.setup('Only-fixture-password-942!')
               runtime.security.credentials.set('test.provider', {'api_key': 'fixture-key-never-logged'})
@@ -54,8 +67,12 @@ jobs:
               before = verify_snapshot(snapshot)
               manifest = json.loads((snapshot / 'verification.json').read_text())
               print(json.dumps({'first': first, 'verified_before_second': before, 'manifest_file_names': list(manifest['files']), 'backup_children': [p.name for p in snapshot.iterdir()]}))
+              diagnose_snapshot(snapshot, 'before_recursive_acl')
+              restrict_directory(root / 'desktop_backups')
+              diagnose_snapshot(snapshot, 'after_recursive_acl')
               second = backup_data(root)
               print(json.dumps({'second': second, 'first_snapshot_still_verified': verify_snapshot(snapshot), 'snapshot_count': len(list((root / 'desktop_backups').glob('native_*')))}))
+              diagnose_snapshot(snapshot, 'after_second_backup')
           '@ | python
       - uses: actions/upload-artifact@v4
         if: always()
