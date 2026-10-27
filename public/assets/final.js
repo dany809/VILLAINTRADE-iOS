@@ -159,7 +159,19 @@ window.addEventListener('vt-price-alert',e=>toast('Price alert: '+e.detail.symbo
 async function loadAISettings(){if(!token)return;try{const c=await api('/settings/ai');$('ai-provider').value=c.provider||'groq';$('ai-model').value=c.model||'';$('ai-rpm').value=c.requests_per_minute||12;$('ai-tokens').value=c.max_tokens||650;$('ai-interval').value=c.scan_interval_seconds||60;text('ai-diagnostic',c.key_saved?'A provider key is saved in the local encrypted vault. Leave the key field blank to preserve it.':'No key is saved for this provider. Enter its API key locally.');}catch(e){text('ai-diagnostic',e.message);}}
 $('ai-model-list').onclick=()=>action($('ai-model-list'),async()=>{const r=await api('/settings/ai/models',{method:'POST',body:{provider:$('ai-provider').value,api_key:$('ai-key').value}});const options=$('available-ai-models');options.replaceChildren();for(const id of r.models||[]){const o=node('option');o.value=id;options.append(o);}text('ai-diagnostic',(r.models||[]).length+' model IDs returned by the official provider API. Select an available model, save it, then run the structured connection test.');});
 $('services-check').onclick=()=>action($('services-check'),async()=>{const r=await api('/services/availability');text('services-diagnostic',JSON.stringify(r,null,2));});
-$('attach-mt5').onclick=()=>action($('attach-mt5'),async()=>{await api('/accounts/connect',{method:'POST',body:{provider:'mt5',credentials:{}}});await refresh();text('services-diagnostic','Attached to the signed-in terminal and checked account/positions. The execution emergency stop remains active.');});
+$('attach-mt5').onclick=()=>action($('attach-mt5'),async()=>{
+  // Honor an explicitly selected terminal; never choose silently among two.
+  let path=($('broker-path')?.value||'').trim();
+  if(!path){
+    const services=await api('/services/availability');
+    const paths=services.mt5?.terminal_paths||[];
+    if(paths.length>1)throw new Error('Multiple MT5 terminals found. Select MetaTrader 5 / HFM on the left and enter the HFM terminal executable path before clicking Attach.');
+    if(paths.length===1)path=paths[0];
+  }
+  await api('/accounts/connect',{method:'POST',body:{provider:'mt5',credentials:path?{path}:{}}});
+  await refresh();
+  text('services-diagnostic','Attached to the selected signed-in MT5 terminal. The execution emergency stop remains active.');
+});
 
 $('research30-status').onclick=()=>action($('research30-status'),async()=>{const r=await api('/research/journal');text('research30-result',JSON.stringify(r,null,2));});
 let researchLoading=false,researchState={},researchSelection=new Set();
