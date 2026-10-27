@@ -49,6 +49,14 @@ def test_synthetic_source_is_explicit():
   (dataset().replace(',1000\n',',nan\n',1),'non-finite'),
   (dataset().replace('timestamp,open,high,low,close,volume', 'timestamp,open,open,high,low,close,volume'),'Duplicate'),
   (dataset().replace('2025-01-01T00:00:00+00:00','2025-01-01T00:00:00'),'invalid timestamp'),
+], ids=[
+  'one-candle',
+  'below-minimum',
+  'above-maximum',
+  'negative-volume',
+  'non-finite-volume',
+  'duplicate-columns',
+  'naive-timestamp',
 ])
 def test_bad_csv_is_rejected(invalid,expected):
     with pytest.raises(ValueError,match=expected):parse_candles(invalid)

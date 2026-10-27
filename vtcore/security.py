@@ -7,6 +7,7 @@ key must be backed up separately from the database and protected by OS ACLs.
 from __future__ import annotations
 
 import base64
+from contextlib import contextmanager
 import hashlib
 import hmac
 import json
@@ -27,12 +28,24 @@ class SecurityError(ValueError):
     pass
 
 
+@contextmanager
 def _connect(path):
+    """Own one connection and its transaction, including Windows file handles.
+
+    sqlite3.Connection.__exit__ commits or rolls back but does not close. Keep
+    its transaction behavior and deterministically close on every exit, even
+    when configuration fails or a caller returns/raises inside the context.
+    Materialized sqlite3.Row values remain usable after the connection closes.
+    """
     db = sqlite3.connect(str(path), timeout=15)
-    db.row_factory = sqlite3.Row
-    db.execute("PRAGMA busy_timeout=15000")
-    db.execute("PRAGMA foreign_keys=ON")
-    return db
+    try:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA busy_timeout=15000")
+        db.execute("PRAGMA foreign_keys=ON")
+        with db:
+            yield db
+    finally:
+        db.close()
 
 
 def totp_code(secret: str, counter: int) -> str:
