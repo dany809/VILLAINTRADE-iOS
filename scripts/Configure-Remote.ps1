@@ -30,7 +30,8 @@ $vtRemote=@{enabled=$true;origins=@('capacitor://localhost');proxy_secret=$vtSec
 $vtRemote | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $vtConfig -Encoding UTF8
 $vtProxy=Join-Path $vtData 'Caddyfile.tailnet'
 $vtCaddy=@"
-http://127.0.0.1:$ProxyPort {
+# Match the inbound Tailscale hostname while binding ONLY to loopback.
+:$ProxyPort {
     bind 127.0.0.1
     @mobile path /api/v1/*
     handle @mobile {
