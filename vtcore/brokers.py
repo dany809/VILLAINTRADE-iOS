@@ -5,6 +5,8 @@ Provider failures never create invented balances, fills or commission schedules.
 """
 from __future__ import annotations
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 import math
@@ -257,6 +259,17 @@ class OandaBroker:
             out.append({'client_id':cid,'broker_order_id':str(r.get('orderID',r.get('id'))),'status':'filled','symbol':r.get('instrument'),'side':'buy' if units>0 else 'sell','units':abs(units),'filled_units':abs(units),'timestamp':timestamp(r['time']),'filled_price':finite(r.get('price'),'price',positive=True),'event_id':str(r.get('id')),'account_id':self.account_id,'pnl_currency':None,'realized_pnl':finite(r['pl'],'pl') if 'pl' in r else None,'fees':None,'commission':finite(r['commission'],'commission') if 'commission' in r else None,'pnl_verified':False,'costs_verified':False,'source':self.source})
         return out
 
+# The MetaTrader5 native SDK maintains process-global IPC/terminal state.
+# Keep initialization, reads and shutdown on the same dedicated worker thread.
+# asyncio.to_thread may choose a different worker for consecutive calls.
+_MT5_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="vt-mt5-sdk")
+
+
+async def _mt5_sdk_call(fn, *args, **kwargs):
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(_MT5_EXECUTOR, partial(fn, *args, **kwargs))
+
+
 class MT5Broker:
     """Official local MetaTrader5 terminal integration. HFM uses its real MT5 server.
 
@@ -278,7 +291,7 @@ class MT5Broker:
                 if self.login is not None:options['login']=int(self.login)
                 if self._password:options['password']=self._password
                 if self.server:options['server']=self.server
-                try:ok=await asyncio.wait_for(asyncio.to_thread(mt5.initialize,*([self.path] if self.path else []),**options),timeout=15)
+                try:ok=await asyncio.wait_for(_mt5_sdk_call(mt5.initialize,*([self.path] if self.path else []),**options),timeout=15)
                 except asyncio.TimeoutError:raise BrokerError('MetaTrader5 initialization timed out') from None
                 if not ok:
                     failure=mt5.last_error()[0] if callable(getattr(mt5,'last_error',None)) else None
@@ -286,12 +299,12 @@ class MT5Broker:
                 self._ready=True
             fn=getattr(mt5,name,None)
             if fn is None:raise BrokerError('MetaTrader5 function unavailable')
-            try:return await asyncio.wait_for(asyncio.to_thread(fn,*args,**kwargs),timeout=15)
+            try:return await asyncio.wait_for(_mt5_sdk_call(fn,*args,**kwargs),timeout=15)
             except Exception:raise BrokerError('MetaTrader5 terminal operation failed') from None
     async def close(self):
         async with self._lock:
             if self._module is not None and self._ready:
-                try:await asyncio.wait_for(asyncio.to_thread(self._module.shutdown),timeout=5)
+                try:await asyncio.wait_for(_mt5_sdk_call(self._module.shutdown),timeout=5)
                 except Exception:pass
             self._ready=False
             self._password=None
