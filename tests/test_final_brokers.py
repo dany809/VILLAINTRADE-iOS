@@ -198,3 +198,30 @@ async def test_mt5_rejects_unsupported_execution_mode_and_moved_entry(terminal_c
         s=original(symbol);s.trade_exemode=2;return s
     mt5.symbol_info=unsupported
     with pytest.raises(BrokerError,match='execution mode'):await b.execute({**order,'entry':1.1002})
+
+
+@pytest.mark.asyncio
+async def test_mt5_native_sdk_calls_remain_on_one_worker_thread():
+    """Regression: bundled native terminal SDK must use a stable IPC thread."""
+    import threading
+
+    class ProbeMT5(FakeMT5):
+        def __init__(self): self.threads = []
+        def initialize(self, **kwargs):
+            self.threads.append(threading.get_ident())
+            return True
+        def account_info(self):
+            self.threads.append(threading.get_ident())
+            return super().account_info()
+        def positions_get(self):
+            self.threads.append(threading.get_ident())
+            return ()
+        def shutdown(self):
+            self.threads.append(threading.get_ident())
+
+    fake = ProbeMT5()
+    broker = MT5Broker(module=fake)
+    assert (await broker.account())['source'] == 'metatrader5-terminal'
+    assert await broker.positions() == []
+    await broker.close()
+    assert len(fake.threads) == 4 and len(set(fake.threads)) == 1
