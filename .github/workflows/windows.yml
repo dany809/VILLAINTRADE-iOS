@@ -107,3 +107,31 @@ jobs:
             docs/WINDOWS_INSTALLER_ACCEPTANCE.json
             docs/windows-installed-preview.png
             packaging/backend/WINDOWS_BUILD_DEPENDENCIES.txt
+
+  source_export:
+    name: Complete tracked source ZIP for Codex
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Export source at this exact commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p handoff
+          git archive --format=zip --output=handoff/VILLAINTRADE-CODEX-SOURCE-2026-10-28.zip HEAD
+          cd handoff
+          sha256sum VILLAINTRADE-CODEX-SOURCE-2026-10-28.zip > SHA256SUMS.txt
+          unzip -t VILLAINTRADE-CODEX-SOURCE-2026-10-28.zip | tail -n 1
+          printf "source_commit=%s\\n" "$GITHUB_SHA" > SOURCE-COMMIT.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VILLAINTRADE-CODEX-SOURCE
+          path: |
+            handoff/VILLAINTRADE-CODEX-SOURCE-2026-10-28.zip
+            handoff/SHA256SUMS.txt
+            handoff/SOURCE-COMMIT.txt
+          if-no-files-found: error
+          retention-days: 30
