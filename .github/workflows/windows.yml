@@ -2,7 +2,20 @@ name: Windows desktop installer
 on:
   workflow_dispatch:
   push:
+    branches: ['repair/windows-*']
     tags: ['v*']
+    paths:
+      - backend_host.py
+      - final_app.py
+      - vtcore/**
+      - tests/**
+      - research30/**
+      - research30_resilient/**
+      - requirements*.txt
+      - apps/**
+      - scripts/**
+      - packaging/**
+      - .github/workflows/windows.yml
 permissions:
   contents: read
 jobs:
@@ -72,6 +85,9 @@ jobs:
           if (!$vtInstallers.Count) { throw 'No Windows installer was produced.' }
           $vtInstallers | ForEach-Object { (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLower()+'  '+$_.Name } | Set-Content apps/desktop/dist/SHA256SUMS.txt
           python -m pip freeze | Set-Content packaging/backend/WINDOWS_BUILD_DEPENDENCIES.txt
+      - name: Install, launch, reinstall and uninstall actual NSIS artifact with isolated data
+        shell: pwsh
+        run: ./packaging/backend/smoke_windows_installer.ps1 -InstallerPath apps/desktop/dist/VILLAINTRADE-Setup.exe -ReportPath docs/WINDOWS_INSTALLER_ACCEPTANCE.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -85,4 +101,7 @@ jobs:
             windows-backend-tests.xml
             docs/WINDOWS_SIDECAR_SMOKE.json
             docs/DESKTOP_NATIVE_E2E.json
+            docs/WINDOWS_INSTALLED_E2E.json
+            docs/WINDOWS_INSTALLER_ACCEPTANCE.json
+            docs/windows-installed-preview.png
             packaging/backend/WINDOWS_BUILD_DEPENDENCIES.txt

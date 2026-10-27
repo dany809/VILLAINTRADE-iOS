@@ -7,6 +7,7 @@ from pathlib import Path
 import secrets
 import socket
 import sqlite3
+import subprocess
 import time
 import pytest
 from fastapi import FastAPI
@@ -137,3 +138,116 @@ def test_remote_configuration_is_explicit_private_and_does_not_log_secret(tmp_pa
     if os.name!='nt':
         config['origins']=['capacitor://localhost'];path.write_text(json.dumps(config));path.chmod(0o644)
         with pytest.raises(HostError,match='not private'):load_remote_configuration(tmp_path)
+
+
+def test_verified_snapshot_is_reused_when_copy_spans_utc_midnight(tmp_path,monkeypatch):
+    """Folder naming must not hide a valid snapshot completed after midnight."""
+    import backend_host as host
+    from datetime import datetime,timezone
+    initialized(tmp_path)
+    before_midnight=datetime(2026,10,31,23,59,59,tzinfo=timezone.utc)
+    after_midnight=datetime(2026,11,1,0,0,1,tzinfo=timezone.utc)
+    moments=iter((before_midnight,after_midnight))
+    class Clock(datetime):
+        @classmethod
+        def now(cls,tz=None):
+            value=next(moments,after_midnight)
+            return value.astimezone(tz) if tz is not None else value.replace(tzinfo=None)
+    monkeypatch.setattr(host,'datetime',Clock)
+    first=host.backup_data(tmp_path)
+    snapshot=Path(first['path'])
+    assert snapshot.name.startswith('native_20261031_') and host.verify_snapshot(snapshot)
+    assert json.loads((snapshot/'verification.json').read_text())['created_utc'].startswith('2026-11-01')
+    again=host.backup_data(tmp_path)
+    assert not again['created'] and again['verified']
+    assert again['path']==first['path']
+    assert len(list((tmp_path/'desktop_backups').glob('native_*')))==1
+
+
+def test_transient_sqlite_lock_during_reverification_does_not_duplicate_snapshot(tmp_path,monkeypatch):
+    """Model the Windows sharing/busy window without treating it as corruption."""
+    import backend_host as host
+    initialized(tmp_path)
+    first=host.backup_data(tmp_path);snapshot=Path(first['path'])
+    original=host.ro_database;attempts=[]
+    def temporary_lock(path):
+        if Path(path)==snapshot/'villaintrade.sqlite':
+            attempts.append(1)
+            if len(attempts)==1:raise sqlite3.OperationalError('database is locked')
+        return original(path)
+    monkeypatch.setattr(host,'ro_database',temporary_lock)
+    again=host.backup_data(tmp_path)
+    assert not again['created'] and again['verified'] and again['path']==first['path']
+    assert len(attempts)>=2
+    assert len(list((tmp_path/'desktop_backups').glob('native_*')))==1
+
+
+def test_restricting_existing_backup_keeps_manifest_key_and_database_readable(tmp_path):
+    """Run on Windows too: startup hardening must not revoke file read access."""
+    import backend_host as host
+    initialized(tmp_path)
+    first=host.backup_data(tmp_path);snapshot=Path(first['path'])
+    original={name:(snapshot/name).read_bytes() for name in ('verification.json','villaintrade.sqlite','master.key')}
+    # Simulate both managed startup's whole-data-folder hardening and the
+    # backup helper's separate backup-root hardening on subsequent launches.
+    host.restrict_directory(tmp_path)
+    host.restrict_directory(tmp_path/'desktop_backups')
+    assert {name:(snapshot/name).read_bytes() for name in original}==original
+    assert host.verify_snapshot(snapshot)
+    again=host.backup_data(tmp_path)
+    assert not again['created'] and again['verified'] and again['path']==first['path']
+
+
+def test_windows_acl_uses_direct_file_grants_and_container_only_inheritance(tmp_path,monkeypatch):
+    """Exercise Windows command construction on every OS without mocking checks."""
+    import backend_host as host
+    from types import SimpleNamespace
+    folder=tmp_path/'snapshots';folder.mkdir()
+    manifest=folder/'verification.json';manifest.write_text('{}')
+    key=folder/'master.key';key.write_bytes(b'fixture-key')
+    calls=[]
+    def run(command,**kwargs):
+        calls.append(command)
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(host,'os',SimpleNamespace(name='nt',environ={'USERNAME':'fixture','USERDOMAIN':'FIXTURE'},walk=os.walk))
+    monkeypatch.setattr(host,'subprocess',SimpleNamespace(run=run,DEVNULL=subprocess.DEVNULL,CREATE_NO_WINDOW=0))
+    host.restrict_directory(tmp_path)
+    assert {Path(command[1]) for command in calls}=={tmp_path,folder,manifest,key}
+    for command in calls:
+        assert '/T' not in command and '/L' in command
+        target=Path(command[1]);rights='(OI)(CI)F' if target.is_dir() else 'F'
+        assert 'FIXTURE\\fixture:'+rights in command and 'SYSTEM:'+rights in command
+    assert key.read_bytes()==b'fixture-key' and manifest.read_text()=='{}'
+
+
+def test_windows_sharing_violation_during_snapshot_read_is_retried(tmp_path,monkeypatch):
+    import backend_host as host
+    initialized(tmp_path)
+    first=host.backup_data(tmp_path);snapshot=Path(first['path'])
+    original=Path.read_bytes;attempts=[]
+    def sharing_violation(path):
+        if path==snapshot/'villaintrade.sqlite':
+            attempts.append(1)
+            if len(attempts)==1:
+                error=PermissionError(13,'Fixture Windows sharing violation')
+                error.winerror=32
+                raise error
+        return original(path)
+    monkeypatch.setattr(Path,'read_bytes',sharing_violation)
+    assert host.verify_snapshot(snapshot) and len(attempts)==2
+    again=host.backup_data(tmp_path)
+    assert not again['created'] and again['path']==first['path']
+
+
+def test_corrupt_logical_snapshot_is_never_reused_even_if_byte_hashes_match(tmp_path):
+    import backend_host as host
+    initialized(tmp_path)
+    first=host.backup_data(tmp_path);snapshot=Path(first['path'])
+    manifest_file=snapshot/'verification.json'
+    manifest=json.loads(manifest_file.read_text(encoding='utf-8'))
+    manifest['logical']['sha256']='0'*64
+    manifest_file.write_text(json.dumps(manifest),encoding='utf-8')
+    assert not host.verify_snapshot(snapshot)
+    again=host.backup_data(tmp_path)
+    assert again['created'] and again['path']!=first['path']
+    assert host.verify_snapshot(Path(again['path']))

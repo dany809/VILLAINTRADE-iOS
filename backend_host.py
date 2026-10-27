@@ -72,12 +72,25 @@ def restrict_directory(directory: Path):
     if not account:
         raise HostError('Windows account identity is unavailable; cannot protect the local data folder.')
     account = domain + '\\' + account if domain else account
-    result = subprocess.run(['icacls', str(directory), '/inheritance:r', '/grant:r',
-        account + ':(OI)(CI)F', 'SYSTEM:(OI)(CI)F', '/T', '/C'],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
-        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-    if result.returncode:
-        raise HostError('Windows could not restrict data-folder permissions. Choose a writable private folder and retry.')
+    # Container inheritance flags are not file access grants. Applying the
+    # directory ACE recursively with /T strips readable inherited ACEs from
+    # existing backup files on Windows. Give every file a direct F grant and
+    # apply (OI)(CI) only to directories so newly created children inherit it.
+    targets = [(directory, True)]
+    for parent, folders, files in os.walk(directory, followlinks=False):
+        parent = Path(parent)
+        folders[:] = [name for name in folders if not (parent / name).is_symlink()
+            and not getattr(parent / name, 'is_junction', lambda: False)()]
+        targets.extend((parent / name, True) for name in folders)
+        targets.extend((parent / name, False) for name in files)
+    for target, container in targets:
+        rights = '(OI)(CI)F' if container else 'F'
+        result = subprocess.run(['icacls', str(target), '/inheritance:r', '/grant:r',
+            account + ':' + rights, 'SYSTEM:' + rights, '/C', '/L'],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        if result.returncode:
+            raise HostError('Windows could not restrict data-folder permissions. Choose a writable private folder and retry.')
 
 
 def ro_database(path: Path):
@@ -138,20 +151,42 @@ def fingerprint(connection):
     return {'sha256': digest.hexdigest(), 'rows': counts}
 
 
+def _snapshot_read_is_transient(exc):
+    # Native Windows sharing/locking violations and SQLite BUSY/LOCKED can be
+    # temporary while filesystem protection/scanners finish. Integrity/hash
+    # mismatches are never retried or accepted as success.
+    if isinstance(exc, OSError):
+        return getattr(exc, 'winerror', None) in (32, 33)
+    code = getattr(exc, 'sqlite_errorcode', None)
+    if isinstance(code, int):
+        return code & 255 in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+    return isinstance(exc, sqlite3.OperationalError) and str(exc).lower() in (
+        'database is locked', 'database table is locked')
+
+
 def verify_snapshot(directory: Path):
     manifest_file = directory / 'verification.json'
-    try:
-        manifest = json.loads(manifest_file.read_text())
-        if manifest.get('format') != 'VILLAINTRADE native backup v1': return False
-        for name, digest in manifest['files'].items():
-            if name not in ('villaintrade.sqlite', 'master.key'): return False
-            if hashlib.sha256((directory / name).read_bytes()).hexdigest() != digest: return False
-        with closing(ro_database(directory / 'villaintrade.sqlite')) as db:
-            if db.execute('PRAGMA integrity_check').fetchone()[0] != 'ok': return False
-            if fingerprint(db) != manifest['logical']: return False
-        return True
-    except (OSError, ValueError, KeyError, sqlite3.Error, TypeError):
-        return False
+    for attempt in range(3):
+        try:
+            manifest = json.loads(manifest_file.read_text(encoding='utf-8-sig'))
+            if manifest.get('format') != 'VILLAINTRADE native backup v1': return False
+            files = manifest['files']
+            if not isinstance(files, dict) or 'villaintrade.sqlite' not in files: return False
+            for name, digest in files.items():
+                if name not in ('villaintrade.sqlite', 'master.key'): return False
+                if hashlib.sha256((directory / name).read_bytes()).hexdigest() != digest: return False
+            with closing(ro_database(directory / 'villaintrade.sqlite')) as db:
+                if db.execute('PRAGMA integrity_check').fetchone()[0] != 'ok': return False
+                if fingerprint(db) != manifest['logical']: return False
+            return True
+        except (OSError, sqlite3.Error) as exc:
+            if attempt < 2 and _snapshot_read_is_transient(exc):
+                time.sleep(.05 * (2 ** attempt))
+                continue
+            return False
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return False
+    return False
 
 
 def backup_data(directory: Path, retain=7):
@@ -162,9 +197,17 @@ def backup_data(directory: Path, retain=7):
     root = directory / 'desktop_backups'; restrict_directory(root)
     today = datetime.now(timezone.utc).strftime('%Y%m%d')
     key = directory / 'master.key'
-    for candidate in sorted(root.glob('native_' + today + '_*'), reverse=True):
+    for candidate in sorted(root.glob('native_*'), reverse=True):
+        # A copy can start before UTC midnight and complete after it. The
+        # manifest's completion date is authoritative, not the folder label.
+        try:
+            manifest = json.loads((candidate / 'verification.json').read_text(encoding='utf-8-sig'))
+            created = datetime.fromisoformat(manifest['created_utc'])
+            if created.utcoffset() is None or created.astimezone(timezone.utc).strftime('%Y%m%d') != today:
+                continue
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
         if verify_snapshot(candidate):
-            manifest = json.loads((candidate / 'verification.json').read_text())
             if (not key.exists() and 'master.key' not in manifest['files']) or (key.exists() and manifest['files'].get('master.key') == hashlib.sha256(key.read_bytes()).hexdigest()):
                 return {'created': False, 'verified': True, 'path': str(candidate), 'reason': 'verified_daily_snapshot_exists'}
     destination = root / ('native_' + today + '_' + uuid.uuid4().hex[:12]); restrict_directory(destination)

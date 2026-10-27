@@ -2,6 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),net=require('node:net');
 const {once}=require('node:events');
+const {pathToFileURL}=require('node:url');
 const {SettingsStore,normalizeSettings,visibleBounds,safeUpdateURL,trustedPage,notification,checkPort,BackendSupervisor}=require('../src/core.cjs');
 async function freePort(){const s=net.createServer();s.listen(0,'127.0.0.1');await once(s,'listening');const p=s.address().port;await new Promise(r=>s.close(r));return p;}
 const displays=[{workArea:{x:0,y:0,width:1920,height:1080}},{workArea:{x:1920,y:0,width:1920,height:1080}}];
@@ -28,7 +29,9 @@ test('saved second-monitor placement preserved while detached monitor placement 
 test('navigation permits only its own HTTP backend and explicit native files',()=>{
   assert.equal(trustedPage('http://127.0.0.1:8000/','http://127.0.0.1:8000'),true);
   for(const u of ['http://127.0.0.1:9999/','https://evil.example/','javascript:alert(1)','file:///etc/passwd'])assert.equal(trustedPage(u,'http://127.0.0.1:8000'),false);
-  assert.equal(trustedPage('file:///tmp/startup.html',null,['/tmp/startup.html']),true);
+  const localFile=path.join(os.tmpdir(),'vt-native-test','startup.html');
+  assert.equal(trustedPage(pathToFileURL(localFile).href,null,[localFile]),true);
+  assert.equal(trustedPage(pathToFileURL(path.join(os.tmpdir(),'vt-native-test','other.html')).href,null,[localFile]),false);
 });
 for(const value of ['http://release.example/','https://u:p@release.example/','https://localhost/','https://127.0.0.1/','https://[::1]/','javascript:alert(1)'])test('unsafe update source refused: '+value,()=>assert.equal(safeUpdateURL(value),false));
 test('explicit HTTPS release source accepted',()=>assert.equal(safeUpdateURL('https://releases.example/villaintrade'),true));
