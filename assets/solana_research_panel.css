@@ -1,0 +1,14 @@
+/* Scoped nonintrusive research component; no changes to the original dashboard CSS */
+#vt-research { margin: 18px 0; background: #0c1420; border: 1px solid #2b3a4e; }
+#vt-research .vt-research-heading {display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between}
+#vt-research .vt-research-heading h2 {margin:0; font-size:16px}
+#vt-research .vt-research-heading span {font-size:11px;color:#91abc0}
+#vt-research-form {display:flex; gap:10px; margin:15px 0; flex-wrap:wrap}
+#vt-research-mint {min-width:240px; flex:1}
+#vt-research-state {color:#aadbc8;font-size:11px;min-height:17px}
+#vt-research-results {display:grid;grid-template-columns:repeat(auto-fit,minmax(245px,1fr));gap:10px;margin-top:12px}
+#vt-research .vt-research-meta {grid-column:1/-1;line-height:1.8;color:#9eb5ca;font-size:11px;word-break:break-word}
+#vt-research .vt-research-agent {padding:13px;border:1px solid #243547;border-radius:9px;background:#111b2b;line-height:1.7;font-size:12px}
+#vt-research .vt-research-name {font-weight:750;display:flex;justify-content:space-between;gap:5px;flex-wrap:wrap;margin-bottom:7px}
+#vt-research .vt-research-name span {font-weight:550;color:#f4c95d;font-size:10px}
+#vt-research .vt-research-agent small {display:block;color:#8da2b8;margin-top:8px;line-height:1.6}

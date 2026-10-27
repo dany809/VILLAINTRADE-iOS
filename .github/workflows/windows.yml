@@ -1,0 +1,88 @@
+name: Windows desktop installer
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      PYTHONUTF8: '1'
+      VT_ENABLE_LIVE_EXECUTION: 'false'
+      VT_AI_PROVIDER: ollama
+      VT_AI_MODEL: ''
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            apps/desktop/package-lock.json
+            apps/mobile/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+          cache: pip
+          cache-dependency-path: |
+            requirements-final.txt
+            packaging/backend/requirements-build.txt
+      - name: Install pinned backend and official Windows MT5 SDK
+        run: python -m pip install -r requirements-final.txt -r packaging/backend/requirements-build.txt MetaTrader5==5.0.6231
+      - name: Build and test dedicated mobile web assets for bundled preview
+        working-directory: apps/mobile
+        run: |
+          npm ci
+          npm test -- --run
+          npm run build
+      - name: Backend regression suite
+        run: python -m pytest -q tests research30/tests warroom/tests research30_resilient/tests --junitxml=windows-backend-tests.xml
+      - name: Freeze Windows backend
+        run: python scripts/build-backend.py
+      - name: Exercise actual frozen Windows backend and restart
+        run: python packaging/backend/smoke_sidecar.py --binary packaging/backend/dist/villaintrade-backend/villaintrade-backend.exe --report docs/WINDOWS_SIDECAR_SMOKE.json
+      - name: Desktop shell regression tests
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm test
+      - name: Native desktop window and managed backend acceptance
+        working-directory: apps/desktop
+        shell: pwsh
+        run: |
+          $env:VT_PYTHON=Join-Path $env:pythonLocation 'python.exe'
+          node test/electron-smoke.cjs
+      - name: Package NSIS installer
+        working-directory: apps/desktop
+        env:
+          # Optional credentials must be GitHub encrypted secrets. Empty values
+          # produce a clearly unsigned development installer, never fake signing.
+          CSC_LINK: ${{ secrets.WINDOWS_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CSC_KEY_PASSWORD }}
+        run: npm run build:win
+      - name: Record package checksums and build dependencies
+        shell: pwsh
+        run: |
+          $vtInstallers=@(Get-ChildItem apps/desktop/dist -Filter '*.exe' -File)
+          if (!$vtInstallers.Count) { throw 'No Windows installer was produced.' }
+          $vtInstallers | ForEach-Object { (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLower()+'  '+$_.Name } | Set-Content apps/desktop/dist/SHA256SUMS.txt
+          python -m pip freeze | Set-Content packaging/backend/WINDOWS_BUILD_DEPENDENCIES.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: VILLAINTRADE-Windows-build-evidence
+          if-no-files-found: error
+          path: |
+            apps/desktop/dist/*.exe
+            apps/desktop/dist/*.blockmap
+            apps/desktop/dist/*.yml
+            apps/desktop/dist/SHA256SUMS.txt
+            windows-backend-tests.xml
+            docs/WINDOWS_SIDECAR_SMOKE.json
+            docs/DESKTOP_NATIVE_E2E.json
+            packaging/backend/WINDOWS_BUILD_DEPENDENCIES.txt

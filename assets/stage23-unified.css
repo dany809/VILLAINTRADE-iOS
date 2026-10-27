@@ -1,0 +1,38 @@
+/* Stage 23 — Single-UI navigation and consistently scoped workspaces. */
+.vt-workspace-nav{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;background:linear-gradient(110deg,#102838,#101a29);border:1px solid #315568;border-radius:15px;padding:11px 13px;margin-bottom:22px;box-shadow:0 8px 26px #03091436}
+.vt-workspace-nav-title{display:flex;align-items:center;gap:8px;font:800 10px ui-monospace,Consolas,monospace;color:#89e5ce;letter-spacing:1px;white-space:nowrap}
+.vt-workspace-nav-title small{font-weight:600;font-size:9px;color:#819baa;letter-spacing:0}
+.vt-workspace-led{display:inline-block;width:8px;height:8px;flex:0 0 8px;border-radius:50%;background:#6bd9bd;box-shadow:0 0 15px #6bd9bd8a}
+.vt-workspace-nav-links{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.vt-quick-link{border:1px solid transparent;background:transparent;color:#9bb3c1;border-radius:10px;cursor:pointer;padding:9px 11px;font:750 11px ui-sans-serif,Arial,sans-serif;white-space:nowrap}
+.vt-quick-link:hover{color:#ecfff8;background:#1d3a4b;border-color:#315668}
+.vt-quick-link.active,.vt-quick-link[aria-current=page]{color:#122630;background:#83e5ce;border-color:#94f1d9}
+.vt-quick-link:focus-visible,.vt-hub-tile:focus-visible,.vt-section-link:focus-visible{outline:2px solid #88eddb;outline-offset:3px}
+.vt-unified-page{min-width:0}
+.vt-section-header,.vt-hub-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;border:1px solid #304d60;border-radius:18px;background:linear-gradient(120deg,#122b3b,#101b2b);padding:24px 27px;margin-bottom:18px}
+.vt-section-kicker{display:block;font:800 10px ui-monospace,Consolas,monospace;letter-spacing:1.6px;color:#7fdbc7;margin-bottom:10px}
+.vt-section-header h2,.vt-hub-heading h2{font-weight:860;font-size:clamp(25px,3vw,38px);letter-spacing:-1.2px;margin:0 0 8px;color:#eafdfb}
+.vt-section-header p,.vt-hub-heading p{font-size:12px;line-height:1.6;color:#a1b9c9;margin:0;max-width:730px}
+.vt-section-badge{display:inline-flex;align-items:center;justify-content:center;font:750 10px ui-monospace,Consolas,monospace;letter-spacing:.7px;border:1px solid #447b76;border-radius:30px;color:#9de7d2;padding:8px 11px;background:#15392f;white-space:nowrap}
+.vt-section-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:-3px 0 15px;font-size:11px;color:#9bafc0}
+.vt-section-link{cursor:pointer;background:#1a3847;color:#9fe7df;border:1px solid #39757b;border-radius:9px;padding:9px 14px;font-size:10px;font-weight:800;letter-spacing:.3px}
+.vt-section-link:hover{background:#285666}
+.vt-standalone-lab,.vt-standalone-validation{overflow:hidden;border-radius:17px;border:1px solid #345260;background:#0d1928}
+#page-research .wr21{border-top:0}
+#page-validation .wr22{border-top:0;padding:25px;margin:0}
+#page-warroom #vt-warroom{margin:0}
+#page-evidence #vt-research{margin:0}
+.vt-hub-section{margin-bottom:24px}
+.vt-hub-heading{margin:0 0 13px}
+.vt-hub-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+.vt-hub-tile{min-width:0;text-align:left;display:flex;flex-direction:column;gap:10px;cursor:pointer;border:1px solid #324a60;border-radius:13px;background:#122534;color:#e4f7f4;padding:15px 14px;transition:border-color .14s,transform .14s}
+.vt-hub-tile:hover{border-color:#7dc9c0;transform:translateY(-2px)}
+.vt-hub-tile .vt-hub-index{font:800 9px ui-monospace,Consolas,monospace;letter-spacing:1px;color:#78cfb9}
+.vt-hub-tile strong{font-size:14px;display:flex;justify-content:space-between;gap:5px;line-height:1.4}
+.vt-hub-tile strong span{color:#87edce}
+.vt-hub-tile small{font-size:10px;line-height:1.55;color:#94acba}
+.sidebar{overflow-y:auto}
+@media(max-width:1300px){.vt-hub-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.vt-workspace-nav-links{width:100%}}
+@media(max-width:720px){.vt-hub-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.vt-workspace-nav-title small{display:none}.vt-workspace-nav{padding:10px}.vt-workspace-nav-links{flex-wrap:nowrap;overflow-x:auto;max-width:100%;padding-bottom:3px;scrollbar-width:thin}.vt-quick-link{flex:0 0 auto}.vt-section-header,.vt-hub-heading{padding:20px 18px}}
+@media(max-width:410px){.vt-hub-grid{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:reduce){.vt-hub-tile{transition:none}.vt-hub-tile:hover{transform:none}}

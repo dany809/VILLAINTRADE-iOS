@@ -1,0 +1,15 @@
+agent_command_center.js: PASS
+desktop-r1.js: PASS
+devnet_lab.js: PASS
+phantom_wallet.js: PASS
+solana_monitor_panel.js: PASS
+solana_research_panel.js: PASS
+solana_workbench.js: PASS
+stage15_dashboard.js: PASS
+stage18_ui.js: PASS
+stage21-lab.js: PASS
+stage22-integrity.js: PASS
+stage24-market-desks.js: PASS
+strategy_lab.js: PASS
+v11-worlds.js: PASS
+warroom.js: PASS

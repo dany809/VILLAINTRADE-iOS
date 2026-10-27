@@ -1,0 +1,46 @@
+{
+  "checked_utc": "2026-10-25T20:06:31.964628+00:00",
+  "scope": "Actual public HTTP reads through Research30 adapters; no journal opened",
+  "study_database_touched": false,
+  "financial_transactions": 0,
+  "checks": [
+    {
+      "name": "Solana token discovery",
+      "provider": "DexScreener",
+      "passed": true,
+      "tokens_found": 45,
+      "errors": {},
+      "sample_mints": [
+        "9jAU3J6h742y7YiRpYX9Fe1AKw7QqqDevHc7NCPRpump",
+        "3JMt31nSG4nNcMSVzgJnHZsoyz8Lys4gf15q9Xympump",
+        "4k6LLFTBh7SWDE5wrqZEpae95A4zTrWJ2VcKGRNWpump"
+      ],
+      "bias": "Profile, paid-boost and community-takeover listings are promotional selection, not an unbiased token universe."
+    },
+    {
+      "name": "Public wrapped-SOL token quote",
+      "mint": "So11111111111111111111111111111111111111112",
+      "passed": true,
+      "errors": {},
+      "observation": {
+        "mint": "So11111111111111111111111111111111111111112",
+        "pair": "Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE",
+        "dex": "orca",
+        "observed_at": "2026-10-25T20:06:32.446314+00:00",
+        "source_url": "https://api.dexscreener.com/tokens/v1/solana/So11111111111111111111111111111111111111112",
+        "price_usd": "101.58",
+        "liquidity_usd": "28908448.89",
+        "volume_h24_usd": "44275024.73",
+        "volume_h1_usd": "1356792.65",
+        "change_h1_pct": "0.01",
+        "change_h24_pct": "0.21",
+        "buys_h1": 1216,
+        "sells_h1": 1093,
+        "pair_created_ms": 1688106058000,
+        "market_tick_timestamp_verified": false
+      },
+      "timestamp_note": "seen_utc is HTTP receipt time, not a verified market-event timestamp."
+    }
+  ],
+  "all_checks_passed": true
+}

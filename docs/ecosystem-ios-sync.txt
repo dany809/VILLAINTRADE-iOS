@@ -1,0 +1,12 @@
+✔ Copying web assets from dist to ios/App/App/public in 10.81ms
+✔ Creating capacitor.config.json in ios/App/App in 601.77μs
+✔ copy ios in 34.05ms
+✔ Updating iOS plugins in 1.75ms
+[info] All Capacitor plugins have a Package.swift file and will be included in Package.swift
+[info] Writing Package.swift
+[info] Found 3 Capacitor plugins for ios:
+       @capacitor/app@7.1.2
+       @capacitor/local-notifications@7.0.7
+       @capacitor/push-notifications@7.0.7
+✔ update ios in 24.91ms
+[info] Sync finished in 0.071s

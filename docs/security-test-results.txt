@@ -1,0 +1,19 @@
+test_enrollment_recovery_only_before_confirmation (test_final_security.SecurityTests.test_enrollment_recovery_only_before_confirmation) ... ok
+test_failed_logins_lock_persistently (test_final_security.SecurityTests.test_failed_logins_lock_persistently) ... ok
+test_invalid_totp_does_not_enroll (test_final_security.SecurityTests.test_invalid_totp_does_not_enroll) ... ok
+test_logout_and_idle_expiry (test_final_security.SecurityTests.test_logout_and_idle_expiry) ... ok
+test_lost_key_fails_closed (test_final_security.SecurityTests.test_lost_key_fails_closed) ... ok
+test_password_and_totp_not_plaintext_in_database (test_final_security.SecurityTests.test_password_and_totp_not_plaintext_in_database) ... ok
+test_password_session_cannot_execute (test_final_security.SecurityTests.test_password_session_cannot_execute) ... ok
+test_session_inventory_and_individual_revocation (test_final_security.SecurityTests.test_session_inventory_and_individual_revocation) ... ok
+test_sessions_are_hashed_and_restart_persistent (test_final_security.SecurityTests.test_sessions_are_hashed_and_restart_persistent) ... ok
+test_setup_is_once_and_password_minimum (test_final_security.SecurityTests.test_setup_is_once_and_password_minimum) ... ok
+test_totp_enrollment_revokes_bootstrap_sessions (test_final_security.SecurityTests.test_totp_enrollment_revokes_bootstrap_sessions) ... ok
+test_totp_replay_rejected_after_restart (test_final_security.SecurityTests.test_totp_replay_rejected_after_restart) ... ok
+test_vault_encrypts_and_can_delete (test_final_security.SecurityTests.test_vault_encrypts_and_can_delete) ... ok
+test_wallet_signing_secrets_are_rejected (test_final_security.SecurityTests.test_wallet_signing_secrets_are_rejected) ... ok
+
+----------------------------------------------------------------------
+Ran 14 tests in 3.326s
+
+OK

@@ -1,0 +1,27 @@
+✔ settings normalize only known bounded fields (0.981454ms)
+✔ private atomic settings persist and reject unknown changes (1.421236ms)
+✔ corrupt settings trigger explicit fresh selection rather than guessed existing data (0.247637ms)
+✔ saved second-monitor placement preserved while detached monitor placement recovered (0.664054ms)
+✔ navigation permits only its own HTTP backend and explicit native files (1.543538ms)
+✔ unsafe update source refused: http://release.example/ (0.183962ms)
+✔ unsafe update source refused: https://u:p@release.example/ (0.123193ms)
+✔ unsafe update source refused: https://localhost/ (0.068361ms)
+✔ unsafe update source refused: https://127.0.0.1/ (0.129903ms)
+✔ unsafe update source refused: https://[::1]/ (0.189822ms)
+✔ unsafe update source refused: javascript:alert(1) (0.078476ms)
+✔ explicit HTTPS release source accepted (0.133608ms)
+✔ notifications require fresh source identifiers and never render passed message bodies (0.439802ms)
+✔ occupied local port rejected instead of attaching to another running service (11.657087ms)
+✔ managed process readiness checks nonce digest and graceful shutdown waits for actual exit (410.660868ms)
+✔ health identity mismatch fails closed and stops the wrong responder child (262.189882ms)
+✔ missing executable returns an actionable failure without waiting full readiness timeout (208.895452ms)
+✔ crash recovery retries a bounded number then visibly stops (882.450217ms)
+✔ Electron security contract keeps Node out of the page and denies webview/permissions (0.426893ms)
+ℹ tests 19
+ℹ suites 0
+ℹ pass 19
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 6268.772783

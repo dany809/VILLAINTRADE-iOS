@@ -1,0 +1,48 @@
+/* Stage 18 — isolated account layout and historical replay styles. */
+.vt18-account-grid{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,.88fr);gap:18px;align-items:start;width:min(100%,1320px);margin:auto}
+.vt18-account-grid>.card{min-width:0;background:linear-gradient(152deg,#111f30,#0d1624);border:1px solid #34475c;border-radius:17px}
+.vt18-wallet-card,.vt18-mode-card{padding:24px}
+.vt18-wallet-card .section-head,.vt18-mode-card .section-head{gap:12px;flex-wrap:wrap}
+.vt18-address{margin:12px 0 26px;overflow-wrap:anywhere;word-break:break-word;font-size:13px}
+.vt18-subpanel{border:1px solid #2b5065;background:linear-gradient(140deg,#102435,#101a29);padding:18px;margin-top:22px;border-radius:13px}
+.vt18-subpanel h3{margin:0 0 12px;font-size:14px;color:#e4f4ff}
+.vt18-checklabel{display:flex;align-items:center;gap:12px;line-height:1.5;font-size:12px;cursor:pointer}
+.vt18-checklabel input{flex:none;width:18px;height:18px}
+.vt18-mode-ledger{display:grid;grid-template-columns:1fr auto;align-items:center;gap:15px 12px;padding:20px 0;border-bottom:1px solid #283a4d}
+.vt18-mode-ledger strong{display:block;color:#f1f9ff;font-size:13px;line-height:1.6}
+.vt18-mode-ledger small{display:block;color:#99abbc;line-height:1.6;font-size:11px}
+.vt18-danger-pill,.vt18-neutral-pill{font-size:10px;font-weight:800;letter-spacing:.5px;border-radius:8px;padding:6px 9px;background:#30212b;color:#ffadbd;border:1px solid #6e3348;white-space:nowrap}
+.vt18-neutral-pill{background:#152535;color:#81e4d4;border-color:#32695c}
+.vt18-switch-row{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:24px 0 12px;cursor:pointer}
+.vt18-switch-row span{display:block}
+.vt18-switch-row strong{display:block;font-size:13px;color:#e8f9f4}
+.vt18-switch-row small{display:block;color:#93afba;font-size:11px;line-height:1.6}
+.vt18-switch-row input{width:25px;height:25px;accent-color:#59e7bf;cursor:pointer;flex-shrink:0}
+.vt18-safety-note{line-height:1.65;color:#a0bbca;font-size:11px;border-left:2px solid #67dbc7;padding-left:14px;margin:14px 0 20px}
+.vt18-base-details{grid-column:1/-1;padding:20px 24px}
+.vt18-base-details summary{cursor:pointer;color:#c7d6e6;font-weight:700;font-size:13px;list-style:revert}
+.vt18-base-details summary .muted{font-weight:400;padding-left:12px}
+.vt18-base-grid{display:grid;grid-template-columns:1fr 1fr;gap:25px;border-top:1px solid #263f52;margin-top:19px;padding-top:18px}
+.vt18-base-grid h3{margin:0 0 15px}
+#vt18-wallet-badge{font-size:11px}
+#vt18-structure-lab{margin-top:20px;border:1px solid #35566b;background:linear-gradient(145deg,#111e2d,#0e1521);border-radius:15px}
+#vt18-structure-lab .sv-eyebrow{color:#84d9d0;text-transform:uppercase;letter-spacing:1.6px;font-size:11px;font-weight:800}
+#vt18-structure-lab h2{margin:8px 0 10px;font-size:20px}
+#vt18-structure-lab .sv-sub{font-size:12px;color:#b4c2d2;line-height:1.75}
+#vt18-structure-lab .sv-note{font-size:11px;line-height:1.7;color:#9cb1c6}
+.vt18-replay-inputs{display:grid;grid-template-columns:1fr 1fr auto;gap:14px;align-items:end;margin:17px 0}
+.vt18-replay-inputs label{display:flex;flex-direction:column;gap:7px;font-size:12px;color:#9bdacf}
+.vt18-replay-inputs input{max-width:100%;min-width:0;border:1px solid #304b60;background:#121c2b;color:#c7d8e4;border-radius:8px;padding:8px}
+.vt18-replay-summary{display:flex;gap:12px;flex-wrap:wrap;margin:15px 0}
+.vt18-replay-stat{padding:13px 17px;border:1px solid #2c4a58;border-radius:10px;background:#102334;min-width:145px}
+.vt18-replay-stat b{display:block;font-size:19px;color:#e5fff7}
+.vt18-replay-stat span{font-size:10px;color:#9bb9bd}
+.vt18-replay-events{display:grid;grid-template-columns:repeat(auto-fit,minmax(255px,1fr));gap:13px;margin:15px 0}
+.vt18-replay-event{background:#101b29;border:1px solid #355164;border-radius:12px;padding:14px}
+.vt18-replay-event h3{color:#dbf5ee;font-size:13px;margin:0 0 11px}
+.vt18-replay-event p{color:#afc1cd;font-size:11px;line-height:1.5;margin:6px 0}
+.vt18-replay-event .vt18-stage{color:#7ce7c6;font-weight:800}
+.vt18-chart-wrap{border:1px solid #354957;border-radius:14px;padding:13px;margin:12px 0;overflow:hidden;background:#0c1521}
+.vt18-chart-wrap svg{width:100%;height:auto;max-height:220px;display:block}
+.vt18-chart-caption{font-size:10px;color:#94b2c7;line-height:1.6}
+@media(max-width:940px){.vt18-account-grid,.vt18-base-grid{grid-template-columns:1fr}.vt18-replay-inputs{grid-template-columns:1fr}.vt18-wallet-card,.vt18-mode-card{padding:18px}}

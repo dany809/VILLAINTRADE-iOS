@@ -1,0 +1,25 @@
+
+> villaintrade-desktop@20.0.0 build:win
+> electron-builder --win nsis --x64 --config build-config.cjs
+
+  • electron-builder  version=26.18.0 os=6.18.55
+  ⨯ 
+1. Windows packaging requires a Windows-compiled Python sidecar. A Linux binary cannot be installed as a Windows executable. Run the Windows CI build.
+2. Windows packaging requires a Windows-compiled Python sidecar. A Linux binary cannot be installed as a Windows executable. Run the Windows CI build.  failedTask=build stackTrace=Error: 
+1. Windows packaging requires a Windows-compiled Python sidecar. A Linux binary cannot be installed as a Windows executable. Run the Windows CI build.
+2. Windows packaging requires a Windows-compiled Python sidecar. A Linux binary cannot be installed as a Windows executable. Run the Windows CI build.
+    at Object.<anonymous> (/workspace/VILLAINTRADE_ECOSYSTEM/apps/desktop/build-config.cjs:17:147)
+    at Module._compile (node:internal/modules/cjs/loader:1872:14)
+    at Object..js (node:internal/modules/cjs/loader:2003:10)
+    at Module.load (node:internal/modules/cjs/loader:1594:32)
+    at Module._load (node:internal/modules/cjs/loader:1396:12)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:255:19)
+    at Module.require (node:internal/modules/cjs/loader:1617:12)
+    at require (node:internal/modules/helpers:153:16)
+    at Object.dynamicImportMaybe (/workspace/VILLAINTRADE_ECOSYSTEM/apps/desktop/node_modules/app-builder-lib/helpers/dynamic-import.js:31:12)
+    at resolveModule (/workspace/VILLAINTRADE_ECOSYSTEM/apps/desktop/node_modules/app-builder-lib/src/util/resolve.ts:10:25)
+    at readConfig (/workspace/VILLAINTRADE_ECOSYSTEM/apps/desktop/node_modules/app-builder-lib/src/util/config/load.ts:26:33)
+    at getConfig (/workspace/VILLAINTRADE_ECOSYSTEM/apps/desktop/node_modules/app-builder-lib/src/util/config/config.ts:43:34)
+    at Packager.validateConfig (/workspace/VILLAINTRADE_ECOSYSTEM/apps/desktop/node_modules/app-builder-lib/src/packager.ts:376:27)
+    at Packager.build (/workspace/VILLAINTRADE_ECOSYSTEM/apps/desktop/node_modules/app-builder-lib/src/packager.ts:407:5)
+    at executeFinally (/workspace/VILLAINTRADE_ECOSYSTEM/apps/desktop/node_modules/builder-util/src/promise.ts:12:14)

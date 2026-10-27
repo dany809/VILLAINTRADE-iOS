@@ -1,0 +1,12 @@
+{
+  "staged_release": "/tmp/vt19-final-stage-_th_9lob/customized-installation/releases/integrated_20261026_044756_830394",
+  "start_script": "/tmp/vt19-final-stage-_th_9lob/customized-installation/releases/integrated_20261026_044756_830394/Start-Final.ps1",
+  "existing_data_directory": "/tmp/vt19-final-stage-_th_9lob/customized-installation/data-final",
+  "old_source_modified": false,
+  "live_execution_enabled": false,
+  "custom_source_unchanged": true,
+  "payload_includes_research_addon": true,
+  "original_study_accessed": false,
+  "real_money_transactions": 0,
+  "note": "Final actual-source staged release tested on Linux in a temporary directory; native Windows not tested."
+}

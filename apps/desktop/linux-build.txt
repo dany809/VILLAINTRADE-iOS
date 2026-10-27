@@ -1,0 +1,13 @@
+
+> villaintrade-desktop@20.0.0 build:linux
+> electron-builder --linux dir --config build-config.cjs
+
+  • electron-builder  version=26.18.0 os=6.18.55
+  • loaded configuration  file=/workspace/VILLAINTRADE_ECOSYSTEM/apps/desktop/build-config.cjs
+  • executing @electron/rebuild  electronVersion=45.0.0 arch=x64 buildFromSource=false workspaceRoot=/workspace/VILLAINTRADE_ECOSYSTEM/apps/desktop projectDir=./ appDir=./
+  • installing native dependencies  arch=x64
+  • completed installing native dependencies
+  • packaging       platform=linux arch=x64 electron=45.0.0 appOutDir=dist/linux-unpacked
+  • downloaded      label=electron progress=100%
+  • downloaded electron zip extracted successfully  output=/workspace/VILLAINTRADE_ECOSYSTEM/apps/desktop/dist/linux-unpacked
+  • searching for node modules  pm=npm searchDir=/workspace/VILLAINTRADE_ECOSYSTEM/apps/desktop

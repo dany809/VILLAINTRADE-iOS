@@ -1,0 +1,21 @@
+test_deposit_adjusted_unitized_drawdown (test_final_performance.PerformanceTests.test_deposit_adjusted_unitized_drawdown) ... ok
+test_duplicate_event_record_is_counted_once (test_final_performance.PerformanceTests.test_duplicate_event_record_is_counted_once) ... ok
+test_duplicate_id_conflicting_values_block_total (test_final_performance.PerformanceTests.test_duplicate_id_conflicting_values_block_total) ... ok
+test_invalid_sources_timestamps_ids_and_numbers_rejected (test_final_performance.PerformanceTests.test_invalid_sources_timestamps_ids_and_numbers_rejected) ... ok
+test_mixed_currencies_never_summed (test_final_performance.PerformanceTests.test_mixed_currencies_never_summed) ... ok
+test_no_history_does_not_invent_zero_pnl (test_final_performance.PerformanceTests.test_no_history_does_not_invent_zero_pnl) ... ok
+test_order_fills_and_commissions_do_not_imply_realized_profit (test_final_performance.PerformanceTests.test_order_fills_and_commissions_do_not_imply_realized_profit) ... ok
+test_other_account_never_aggregated (test_final_performance.PerformanceTests.test_other_account_never_aggregated) ... ok
+test_provider_already_net_is_not_charged_twice (test_final_performance.PerformanceTests.test_provider_already_net_is_not_charged_twice) ... ok
+test_sparse_unknown_cashflow_valuation_blocks_drawdown (test_final_performance.PerformanceTests.test_sparse_unknown_cashflow_valuation_blocks_drawdown) ... ok
+test_unknown_cashflows_prevent_drawdown_claim (test_final_performance.PerformanceTests.test_unknown_cashflows_prevent_drawdown_claim) ... ok
+test_unknown_costs_do_not_become_zero (test_final_performance.PerformanceTests.test_unknown_costs_do_not_become_zero) ... ok
+test_unrealized_requires_fresh_explicit_provider_verification (test_final_performance.PerformanceTests.test_unrealized_requires_fresh_explicit_provider_verification) ... ok
+test_unverified_subset_is_labelled_and_total_unavailable (test_final_performance.PerformanceTests.test_unverified_subset_is_labelled_and_total_unavailable) ... ok
+test_verified_actual_costs_subtracted (test_final_performance.PerformanceTests.test_verified_actual_costs_subtracted) ... ok
+test_verified_equity_drawdown (test_final_performance.PerformanceTests.test_verified_equity_drawdown) ... ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 0.001s
+
+OK

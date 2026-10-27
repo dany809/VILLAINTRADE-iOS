@@ -1,0 +1,40 @@
+/* Stage21 isolated historical lab; no changes to existing war-room theme. */
+#page-research .wr21{border-top:1px solid #3a5d68;background:linear-gradient(150deg,#0e2330,#0a1421);padding:23px 24px 27px;color:#d7e5ea}
+#page-research .wr21 *{box-sizing:border-box}
+#page-research .wr21-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+#page-research .wr21-kicker{font:800 10px Consolas,monospace;color:#73e2d6;letter-spacing:1.2px}
+#page-research .wr21-head h3{margin:7px 0;font-size:22px;font-weight:900;letter-spacing:-.7px}
+#page-research .wr21-head h3 em{color:#75e0ce;font-style:normal}
+#page-research .wr21-head p{font-size:12px;line-height:1.6;color:#a4bcca;max-width:710px;margin:0 0 14px}
+#page-research .wr21-pill{display:inline-block;font:800 10px Consolas,monospace;border:1px solid #537e82;color:#9ff4e8;padding:9px;border-radius:20px}
+#page-research .wr21-form{display:grid;gap:10px}
+#page-research .wr21-row{display:flex;align-items:end;gap:9px;flex-wrap:wrap}
+#page-research .wr21-file{display:flex;flex-direction:column;gap:4px;font-size:10px;color:#8db1c0}
+#page-research .wr21-file input{font-size:11px;color:#a5bdcd;max-width:260px}
+#page-research .wr21-primary,#page-research .wr21-secondary{cursor:pointer;border-radius:9px;border:1px solid #4c7883;background:#6adac9;color:#05242a;padding:10px 12px;font-size:11px;font-weight:850}
+#page-research .wr21-secondary{background:#1a3444;color:#b7e1df}
+#page-research .wr21-primary:disabled{opacity:.5;cursor:not-allowed}
+#page-research .wr21-label{color:#8ab4be;font:10px Consolas,monospace;letter-spacing:.4px}
+#page-research .wr21-input{width:100%;min-height:80px;max-height:220px;resize:vertical;border:1px solid #375467;border-radius:10px;background:#081522;padding:12px;color:#c5dfec;font:11px/1.5 Consolas,monospace}
+#page-research .wr21-status{font-size:11px;line-height:1.5;color:#a3d6d1;min-height:20px}
+#page-research .wr21-results[hidden]{display:none}
+#page-research .wr21-results{border-top:1px solid #34515c;margin-top:17px;padding-top:17px}
+#page-research .wr21-banner{font:800 10px Consolas,monospace;letter-spacing:.4px;color:#f2c58d;margin-bottom:12px}
+#page-research .wr21-stat-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+#page-research .wr21-stat{display:flex;flex-direction:column;gap:8px;padding:14px 12px;background:#152b3b;border:1px solid #2c5362;border-radius:11px;min-width:0}
+#page-research .wr21-stat small{font:800 9px Consolas,monospace;color:#88aab8}
+#page-research .wr21-stat strong{color:#d8f2ed;font-size:17px;overflow-wrap:anywhere}
+#page-research .wr21-chart-wrap{margin:14px 0 18px;border:1px solid #304958;border-radius:11px;padding:14px;background:#101e2c}
+#page-research .wr21-legend{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;font:10px Consolas,monospace;color:#a8ced0}
+#page-research .wr21-legend span:nth-child(2){color:#fcbe79}
+#page-research #wr21-chart{display:block;width:100%;height:170px;margin-top:7px}
+#page-research .wr21-detail-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+#page-research .wr21-detail-grid>div{min-width:0;padding:14px;background:#111f2e;border:1px solid #2b4553;border-radius:10px}
+#page-research .wr21-detail-grid h4{font:800 10px Consolas,monospace;letter-spacing:.3px;margin:0 0 12px;color:#85ddd0}
+#page-research .wr21-detail{display:flex;justify-content:space-between;gap:10px;margin:9px 0;padding-bottom:7px;border-bottom:1px solid #253e4b;font-size:11px;line-height:1.5}
+#page-research .wr21-detail span{color:#98aebb}
+#page-research .wr21-detail strong{text-align:right;color:#d9ebe6;overflow-wrap:anywhere;max-width:65%}
+#page-research .wr21-foot{font-size:10px;line-height:1.6;color:#b6bcca;margin-top:15px}
+#page-research .wr21-foot p{margin:4px 0}
+@media(max-width:900px){#page-research .wr21-stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:650px){#page-research .wr21{padding:20px 15px}#page-research .wr21-detail-grid{grid-template-columns:1fr}#page-research .wr21-stat strong{font-size:14px}}

@@ -1,0 +1,13 @@
+#vt-devnet-lab{margin:20px 0;border:1px solid #33465d;background:linear-gradient(155deg,#111923,#0b131b);color:#e6edf8}
+#vt-devnet-lab h2{font-size:18px;margin:0 0 8px}
+#vt-devnet-lab .dl-eyebrow{font-size:11px;color:#9de2d5;letter-spacing:1.5px;font-weight:700;margin-bottom:9px}
+#vt-devnet-lab .dl-description{font-size:12px;line-height:1.65;color:#a5b3c6;max-width:900px}
+#vt-devnet-lab .dl-actions{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
+#vt-devnet-lab .dl-actions button{min-width:125px}
+#vt-devnet-lab .dl-panels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:14px}
+#vt-devnet-lab .dl-panel{border:1px solid #273647;border-radius:10px;background:#0c121b;padding:14px;min-width:0}
+#vt-devnet-lab .dl-panel p{font-size:11px;overflow-wrap:anywhere;line-height:1.5}
+#vt-devnet-lab .dl-panel h3{font-size:12px;margin:0 0 9px}
+#devnet-address{overflow-wrap:anywhere;font-family:monospace;color:#b9dedc}
+#devnet-status{font-size:12px;line-height:1.6;color:#bcd1e2}
+@media(max-width:760px){#vt-devnet-lab .dl-panels{grid-template-columns:1fr}}

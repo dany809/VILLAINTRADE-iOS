@@ -1,0 +1,16 @@
+# Official provider contract review — 2026-10-25
+
+This review confirms documented interface families. It does not verify account credentials, execution permissions, current live feed delivery or actual order placement.
+
+| Provider | Official references | Engineering decision |
+| --- | --- | --- |
+| MetaTrader 5 | [Python integration](https://www.mql5.com/en/docs/python_metatrader5), [order_send](https://www.mql5.com/en/docs/python_metatrader5/mt5ordersend_py) | Python communicates with an installed MT5 terminal. Volumes are lots and deviation is points. A Windows terminal/account is required; no generic broker REST URL is invented. |
+| HFM | [HFM MT5 platform](https://www.hfm.com/int/en/platforms/mt5) | HFM documents MT5 availability. Use the user's actual assigned terminal server and account, subject to provider/account permissions. This is not proof of an independent public HFM REST trading API. |
+| OANDA v20 | [Order endpoint](https://developer.oanda.com/rest-live-v20/order-ep/), [order definitions](https://developer.oanda.com/rest-live-v20/order-df/), [instrument primitives](https://developer.oanda.com/rest-live-v20/primitives-df/) | Authenticated live v20 orders use account-scoped endpoints. Market orders may carry a worst-price bound. Instrument commission and margin fields exist, but complete account economics and financing must be verified before enabling execution. MT4-linked OANDA accounts restrict client extensions; they are not claimed compatible with this adapter's client-ID reconciliation. |
+| Phantom | [Establish a connection](https://docs.phantom.com/solana/establishing-a-connection), [official transaction guide](https://github.com/phantom/docs/blob/master/getting-started-with-solana/sending-a-transaction.md) | Connecting shares a public key after wallet permission. Transaction signing remains a distinct wallet permission. The integrated UI requests a connection; the backend reads public Solana balances. No unrestricted signing key access is implemented. |
+| Kraken | [API FAQ](https://support.kraken.com/articles/advanced-api-faq), [historical OHLCVT](https://support.kraken.com/in/articles/360047124832-downloadable-historical-ohlcvt-open-high-low-close-volume-trades-data) | Public OHLC endpoints return a limited recent window (720 observations). This does not supply a large independent research sample. Current incomplete candles are excluded. Trading/authenticated exchange order support is not claimed. |
+| GeckoTerminal | [CoinGecko provider explanation](https://www.coingecko.com/learn/geckoterminal) | Pool discovery, depth/volume observations and OHLCV provide Solana research inputs. Snapshot observation time is not asserted to be a provider-verified executable price tick. |
+
+MT4 is not implemented as if it had the official MT5 Python interface. A separately supported, authenticated and reviewed MT4 bridge remains a deployment blocker. Provider regional availability, account instrument eligibility, fee schedules, instrument suffixes, market calendars and permissions require credentialed validation.
+
+Official pages above were successfully retrieved through the browsing service during this build. External application-transport feed checks are recorded separately; reading documentation is not a successful market-data or broker-authentication test.

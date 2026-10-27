@@ -1,0 +1,42 @@
+{
+  "type": "Real Chromium + isolated real FastAPI browser smoke test",
+  "financial_transactions": 0,
+  "provider_credentials_used": false,
+  "tests": [
+    "First-run setup dialog reads actual backend auth status",
+    "Password setup, login, and private authenticator enrollment render through real API",
+    "TOTP confirmation revokes session and fresh two-factor login succeeds",
+    "Navigation command renders without overflow at1440",
+    "Navigation agents renders without overflow at1440",
+    "Navigation warroom renders without overflow at1440",
+    "Navigation markets renders without overflow at1440",
+    "Navigation accounts renders without overflow at1440",
+    "Navigation strategy renders without overflow at1440",
+    "Navigation performance renders without overflow at1440",
+    "Navigation security renders without overflow at1440",
+    "Integrated Research30 controls show unavailable original journal honestly without creating a replacement",
+    "Original unchanged V11 renderer draws six worlds; agent selection and pause work",
+    "Strategy configuration loads and unchanged validated configuration persists through real API",
+    "War Room user message is persisted and retrieved from real audit journal",
+    "Actual public Kraken SOLUSD quote and five-minute candles render; missing market-event timestamp stays unavailable",
+    "Plotly candlesticks, line selection, RSI and persisted horizontal drawing work through browser interaction",
+    "Disconnected forex returns actual API errors; no fictional price or chart appears",
+    "Disconnected broker and missing Phantom extension are reported truthfully",
+    "Phantom disconnect clears the backend public-address snapshot without requiring wallet keys",
+    "Security session list retrieves the current authenticated session from the real backend",
+    "Authenticated two-factor emergency reset and reactivation persist through real gateway",
+    "No performance is fabricated when no verified fills exist",
+    "Full Plotly chart engine is loaded alongside original V11 worlds",
+    "All eight workspaces fit1920 with no horizontal overflow",
+    "No uncaught browser JavaScript errors; desktop-preview.png captured"
+  ],
+  "passed": 26,
+  "page_errors": [],
+  "limitations": [
+    "Windows PowerShell not executable in Linux validation environment",
+    "No real broker authentication or trade submitted",
+    "No model provider credentials used",
+    "No browser interception or synthetic market data",
+    "Public Kraken feed check depends on external network availability"
+  ]
+}

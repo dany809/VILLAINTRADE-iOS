@@ -1,0 +1,137 @@
+'use strict';
+const {EventEmitter} = require('node:events');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const net = require('node:net');
+const {spawn} = require('node:child_process');
+const {pathToFileURL} = require('node:url');
+
+const DEFAULTS = Object.freeze({port: 8000, dataDir: '', closeToTray: false, launchAtLogin: false,
+  notifications: false, windowBounds: null});
+const NOTIFICATIONS = Object.freeze({
+  proposal_created: ['Trading proposal', 'A new proposal is ready for review. No order was authorized.'],
+  proposal_blocked: ['Risk protection', 'A proposed trade was blocked by the execution controls.'],
+  research19_recovery_blocked: ['Research30 needs attention', 'Research recovery is blocked. Open Research30 health.'],
+  research19_ai_failed: ['Research council unavailable', 'A research model assessment could not complete.'],
+  research19_replay_blocked: ['Research replay needs attention', 'Historical processing paused safely; original observations were preserved.'],
+  paper_position_opened: ['Paper simulation', 'A simulated position was opened.'],
+  paper_position_closed: ['Paper simulation', 'A simulated position was closed.'],
+  simulated_entry: ['Paper simulation', 'A simulated position was opened.'],
+  simulated_exit: ['Paper simulation', 'A simulated position was closed.'],
+  paper_order_recorded: ['Paper simulation', 'A simulated order was recorded.'],
+  emergency_stop: ['Emergency stop', 'The execution gateway emergency state changed. Check the application.']
+});
+
+function normalizeSettings(value) {
+  const result = {...DEFAULTS};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return result;
+  if (Number.isInteger(value.port) && value.port >= 1024 && value.port <= 65535) result.port = value.port;
+  if (typeof value.dataDir === 'string' && path.isAbsolute(value.dataDir) && value.dataDir.length <= 2048) result.dataDir = path.resolve(value.dataDir);
+  for (const key of ['closeToTray', 'launchAtLogin', 'notifications']) if (typeof value[key] === 'boolean') result[key] = value[key];
+  const b = value.windowBounds;
+  if (b && ['x', 'y', 'width', 'height'].every(k => Number.isInteger(b[k])) && b.width >= 1000 && b.height >= 700 && b.width <= 10000 && b.height <= 10000) result.windowBounds = {x:b.x,y:b.y,width:b.width,height:b.height};
+  return result;
+}
+
+class SettingsStore {
+  constructor(filename) { this.filename = filename; this.value = {...DEFAULTS}; this.read(); }
+  read() {try {this.value = normalizeSettings(JSON.parse(fs.readFileSync(this.filename, 'utf8')));} catch {this.value = {...DEFAULTS};} return this.value;}
+  save(changes) {
+    const keys = Object.keys(changes || {});
+    if (!changes || keys.some(k => !Object.hasOwn(DEFAULTS, k))) throw new Error('Unknown desktop setting.');
+    const next = normalizeSettings({...this.value, ...changes});
+    if (Object.hasOwn(changes, 'port') && changes.port !== next.port) throw new Error('Port must be an integer from 1024 to 65535.');
+    for (const key of ['closeToTray','launchAtLogin','notifications']) if (Object.hasOwn(changes,key) && typeof changes[key] !== 'boolean') throw new Error('Invalid desktop setting.');
+    fs.mkdirSync(path.dirname(this.filename), {recursive:true,mode:0o700});
+    const temporary = this.filename + '.tmp-' + crypto.randomUUID();
+    fs.writeFileSync(temporary, JSON.stringify(next, null, 2), {mode:0o600});
+    fs.renameSync(temporary, this.filename); this.value = next; return next;
+  }
+}
+
+function visibleBounds(saved, displays) {
+  if (!saved) return {width:1500, height:1000};
+  const visible = displays.some(({workArea:a}) => Math.max(saved.x,a.x) < Math.min(saved.x+saved.width,a.x+a.width)-100 && Math.max(saved.y,a.y) < Math.min(saved.y+saved.height,a.y+a.height)-100);
+  if (!visible) return {width:Math.min(1500,displays[0]?.workArea.width||1500),height:Math.min(1000,displays[0]?.workArea.height||1000)};
+  return saved;
+}
+
+function safeUpdateURL(value) {
+  try {const u=new URL(value);return u.protocol==='https:' && !u.username && !u.password && !u.hash && u.hostname!=='localhost' && !/^127\.|^\[::1\]$/.test(u.hostname);} catch {return false;}
+}
+function trustedPage(value, backendURL, localFiles=[]) {
+  try {const u=new URL(value);if (backendURL && u.origin===new URL(backendURL).origin && u.protocol==='http:') return true;
+    return u.protocol==='file:' && localFiles.some(file=>u.href.split('#')[0]===pathToFileURL(file).href);
+  } catch {return false;}
+}
+function notification(event, now=Date.now()/1000) {
+  if (!event || (typeof event.id!=='string' && !Number.isInteger(event.id)) || !/^[A-Za-z0-9:._-]{1,160}$/.test(String(event.id))) return null;
+  const stamp=typeof event.timestamp==='number'?event.timestamp:Date.parse(event.timestamp)/1000;
+  const groups={signals:['Trading signal','A recorded trading signal is ready to inspect. No order was authorized.'],theses:['Research thesis','A research thesis update is available.'],research:['Research30 alert','Check the research collector health and recorded gaps.'],risk:['Risk protection','A risk-control event is ready to inspect.'],system:['System health','An operational health event requires attention.'],paper:['Paper simulation','A simulated trading event was recorded.']};
+  const copy=NOTIFICATIONS[event.kind]||groups[event.category];
+  if(!copy || !Number.isFinite(stamp) || Math.abs(now-stamp)>300)return null;
+  return {id:String(event.id),kind:event.kind,title:copy[0],body:copy[1]};
+}
+function checkPort(port) {return new Promise((resolve,reject)=>{const server=net.createServer();server.once('error',()=>reject(new Error('The selected local port is already in use. Stop the older VILLAINTRADE backend or choose another desktop port.')));server.listen({host:'127.0.0.1',port,exclusive:true},()=>server.close(resolve));});}
+
+class BackendSupervisor extends EventEmitter {
+  constructor({command,args=[],env={},spawnFn=spawn,fetchFn=fetch,readyTimeout=90000,stopTimeout=15000,crashLimit=3,retryDelay=n=>Math.min(1000*2**n,15000)}) {
+    super();Object.assign(this,{command,args,env,spawnFn,fetchFn,readyTimeout,stopTimeout,crashLimit,retryDelay});
+    this.child=null;this.stopping=false;this.retries=[];this.timer=null;this.ready=false;this.options=null;
+  }
+  status(phase, detail) {this.emit('status',{phase,detail,time:Date.now()});}
+  async start(options) {
+    if (this.child) return;
+    this.options=options;this.stopping=false;this.ready=false;
+    const {port,dataDir}=options;
+    await checkPort(port);
+    this.nonce=crypto.randomBytes(32).toString('hex');this.instanceId=crypto.createHash('sha256').update(this.nonce).digest('hex');
+    this.url='http://127.0.0.1:'+port;this.status('STARTING','Starting and verifying the managed local backend…');
+    const child=this.spawnFn(this.command,[...this.args,'--port',String(port),'--data-dir',dataDir,'--parent-pid',String(process.pid)],{
+      env:{...process.env,...this.env,VT_PORT:String(port),VT_DATA_DIR:dataDir,VT_DESKTOP_NONCE:this.nonce,VT_ENABLE_LIVE_EXECUTION:'false'},
+      stdio:['ignore','pipe','pipe'],windowsHide:true,cwd:path.dirname(this.command)
+    });this.child=child;
+    // Do not forward arbitrary provider errors or raw process output to logs/UI.
+    child.stdout?.resume();child.stderr?.resume();
+    let launchFailed=false;
+    child.once('error',()=>{launchFailed=true;if(this.child===child)this.child=null;this.status('ERROR','The managed backend could not start. Verify the installed sidecar and antivirus quarantine history.');});
+    child.once('exit',(code)=>{
+      if (this.child===child) this.child=null;this.ready=false;
+      if (this.stopping) return;
+      this.status('ERROR','The managed backend exited (code '+String(code ?? 'signal')+'). Account data has not been reset.');
+      const now=Date.now();this.retries=this.retries.filter(t=>now-t<300000);
+      if (this.retries.length>=this.crashLimit) {this.status('STOPPED','Automatic recovery paused after repeated failures. Use Retry after checking diagnostics.');return;}
+      this.retries.push(now);
+      this.timer=setTimeout(()=>{this.timer=null;this.start(this.options).catch(()=>this.status('STOPPED','Recovery could not start the backend. Use Retry or change the local port.'));},this.retryDelay(this.retries.length));
+    });
+    const deadline=Date.now()+this.readyTimeout;
+    while (Date.now()<deadline && this.child===child && !this.stopping) {
+      try {
+        const response=await this.fetchFn(this.url+'/api/final/health',{signal:AbortSignal.timeout(1500),redirect:'error'});
+        const data=await response.json();
+        if (response.ok && data.app==='VILLAINTRADE' && data.instance_id===this.instanceId) {
+          this.ready=true;this.status('READY','Local backend verified. Your existing account and research controls are available.');this.emit('ready',this.url);return;
+        }
+        if (response.ok && data.instance_id!==this.instanceId) throw new Error('IDENTITY_MISMATCH');
+      } catch(error) {if (error.message==='IDENTITY_MISMATCH') {await this.stop();throw new Error('A different service answered on the selected port. VILLAINTRADE refused to attach.');}}
+      await new Promise(resolve=>setTimeout(resolve,200));
+    }
+    if (this.child===child && !this.stopping) {await this.stop();throw new Error('Backend readiness timed out. Check the selected data folder, matching master.key, installed dependencies and database health.');}
+    if(launchFailed)throw new Error('The managed backend executable could not be launched. Reinstall the complete signed application or check antivirus quarantine.');
+  }
+  async stop() {
+    this.stopping=true;clearTimeout(this.timer);this.timer=null;this.ready=false;
+    const child=this.child;if (!child)return;
+    this.status('STOPPING','Saving state and stopping the backend…');
+    try {await this.fetchFn(this.url+'/api/desktop/shutdown',{method:'POST',headers:{'X-VT-Desktop-Nonce':this.nonce},signal:AbortSignal.timeout(2000),redirect:'error'});} catch {}
+    if (this.child===child) await new Promise(resolve=>{
+      const timer=setTimeout(()=>{child.kill();resolve();},this.stopTimeout);
+      child.once('exit',()=>{clearTimeout(timer);resolve();});
+    });
+    if (this.child===child) this.child=null;
+  }
+  async retry() {this.retries=[];await this.stop();await this.start(this.options);}
+}
+
+module.exports={DEFAULTS,SettingsStore,normalizeSettings,visibleBounds,safeUpdateURL,trustedPage,notification,checkPort,BackendSupervisor};

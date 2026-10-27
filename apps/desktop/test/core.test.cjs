@@ -1,0 +1,67 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),net=require('node:net');
+const {once}=require('node:events');
+const {SettingsStore,normalizeSettings,visibleBounds,safeUpdateURL,trustedPage,notification,checkPort,BackendSupervisor}=require('../src/core.cjs');
+async function freePort(){const s=net.createServer();s.listen(0,'127.0.0.1');await once(s,'listening');const p=s.address().port;await new Promise(r=>s.close(r));return p;}
+const displays=[{workArea:{x:0,y:0,width:1920,height:1080}},{workArea:{x:1920,y:0,width:1920,height:1080}}];
+test('settings normalize only known bounded fields',()=>{
+  const value=normalizeSettings({port:443,notifications:'yes',dataDir:'../secret',extra:'not-kept'});
+  assert.equal(value.port,8000);assert.equal(value.notifications,false);assert.equal(value.dataDir,'');assert.equal(value.extra,undefined);
+});
+test('private atomic settings persist and reject unknown changes',()=>{
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'vt-native-test-'));
+  try{const name=path.join(tmp,'settings.json'),s=new SettingsStore(name);s.save({port:8123,notifications:true,dataDir:tmp});
+    assert.equal(new SettingsStore(name).value.port,8123);assert.equal(new SettingsStore(name).value.notifications,true);
+    assert.throws(()=>s.save({port:80}),/1024/);assert.equal(s.value.port,8123);assert.throws(()=>s.save({privateKey:'never'}),/Unknown/);
+    if(process.platform!=='win32')assert.equal(fs.statSync(name).mode&0o777,0o600);
+  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+});
+test('corrupt settings trigger explicit fresh selection rather than guessed existing data',()=>{
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'vt-native-test-'));const file=path.join(tmp,'settings.json');
+  try{fs.writeFileSync(file,'{broken');assert.equal(new SettingsStore(file).value.dataDir,'');}finally{fs.rmSync(tmp,{recursive:true,force:true});}
+});
+test('saved second-monitor placement preserved while detached monitor placement recovered',()=>{
+  const b={x:2100,y:100,width:1400,height:900};assert.deepEqual(visibleBounds(b,displays),b);
+  assert.deepEqual(visibleBounds({x:-5000,y:0,width:1400,height:900},displays),{width:1500,height:1000});
+});
+test('navigation permits only its own HTTP backend and explicit native files',()=>{
+  assert.equal(trustedPage('http://127.0.0.1:8000/','http://127.0.0.1:8000'),true);
+  for(const u of ['http://127.0.0.1:9999/','https://evil.example/','javascript:alert(1)','file:///etc/passwd'])assert.equal(trustedPage(u,'http://127.0.0.1:8000'),false);
+  assert.equal(trustedPage('file:///tmp/startup.html',null,['/tmp/startup.html']),true);
+});
+for(const value of ['http://release.example/','https://u:p@release.example/','https://localhost/','https://127.0.0.1/','https://[::1]/','javascript:alert(1)'])test('unsafe update source refused: '+value,()=>assert.equal(safeUpdateURL(value),false));
+test('explicit HTTPS release source accepted',()=>assert.equal(safeUpdateURL('https://releases.example/villaintrade'),true));
+test('notifications require fresh source identifiers and never render passed message bodies',()=>{
+  assert.equal(notification({id:'paper:3',category:'paper',kind:'simulated_entry',timestamp:100},100).title,'Paper simulation');
+  const n=notification({id:'journal:3',category:'signals',kind:'proposal_created',timestamp:100,body:'fabricated raw price'},100);assert.ok(!n.body.includes('fabricated'));
+  assert.equal(notification({id:'paper:3',category:'paper',timestamp:100},500),null);assert.equal(notification({id:'invalid/id',category:'paper',timestamp:100},100),null);assert.equal(notification({id:3,kind:'unknown',timestamp:100},100),null);
+});
+test('occupied local port rejected instead of attaching to another running service',async()=>{
+  const server=net.createServer();server.listen(0,'127.0.0.1');await once(server,'listening');
+  try{await assert.rejects(checkPort(server.address().port),/already in use/);}finally{await new Promise(r=>server.close(r));}
+});
+function supervisor(extra={}){return new BackendSupervisor({command:process.execPath,args:[path.join(__dirname,'fixtures/managed-child.cjs')],readyTimeout:3000,stopTimeout:1000,...extra});}
+test('managed process readiness checks nonce digest and graceful shutdown waits for actual exit',async()=>{
+  const manager=supervisor(),port=await freePort(),statuses=[];manager.on('status',s=>statuses.push(s.phase));
+  try{await manager.start({port,dataDir:os.tmpdir()});const child=manager.child;assert.equal(manager.ready,true);assert.ok(statuses.includes('READY'));await manager.stop();assert.equal(child.exitCode,0);assert.equal(manager.child,null);assert.equal(manager.ready,false);}finally{await manager.stop();}
+});
+test('health identity mismatch fails closed and stops the wrong responder child',async()=>{
+  const manager=supervisor({env:{VT_TEST_BAD_ID:'1'}});
+  try{await assert.rejects(manager.start({port:await freePort(),dataDir:os.tmpdir()}),/different service/);assert.equal(manager.child,null);assert.equal(manager.ready,false);}finally{await manager.stop();}
+});
+test('missing executable returns an actionable failure without waiting full readiness timeout',async()=>{
+  const manager=supervisor({command:path.join(os.tmpdir(),'vt-missing-'+Date.now())});const started=Date.now();
+  try{await assert.rejects(manager.start({port:await freePort(),dataDir:os.tmpdir()}),/could not be launched/);assert.equal(manager.child,null);assert.ok(Date.now()-started<2000);}finally{await manager.stop();}
+});
+test('crash recovery retries a bounded number then visibly stops',async()=>{
+  const manager=supervisor({env:{VT_TEST_EXIT_AFTER_MS:'300'},crashLimit:1,retryDelay:()=>10});let stopped;
+  const complete=new Promise(resolve=>stopped=resolve);manager.on('status',s=>{if(s.phase==='STOPPED')stopped(s);});
+  try{await manager.start({port:await freePort(),dataDir:os.tmpdir()});const result=await Promise.race([complete,new Promise((_,reject)=>setTimeout(()=>reject(new Error('Crash recovery did not stop')),5000))]);assert.match(result.detail,/repeated failures/);assert.equal(manager.child,null);}finally{await manager.stop();}
+});
+test('Electron security contract keeps Node out of the page and denies webview/permissions',()=>{
+  const source=fs.readFileSync(path.join(__dirname,'../src/main.cjs'),'utf8');
+  for(const expected of ['contextIsolation:true','nodeIntegration:false','sandbox:true','webSecurity:true','setPermissionRequestHandler','will-attach-webview','setWindowOpenHandler','requestSingleInstanceLock'])assert.ok(source.includes(expected),expected);
+  assert.ok(!source.includes('webSecurity:false'));
+  assert.ok(source.includes("ipcMain.handle('vt:open-browser',event=>"));assert.ok(!source.includes("ipcMain.handle('vt:open-browser',(event,url)"));
+});

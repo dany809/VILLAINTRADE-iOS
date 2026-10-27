@@ -1,0 +1,30 @@
+test_agent_analysis_staleness_is_independent_of_live_quote (test_final_execution.GatewayTests.test_agent_analysis_staleness_is_independent_of_live_quote) ... ok
+test_audit_tampering_blocks_execution (test_final_execution.GatewayTests.test_audit_tampering_blocks_execution) ... ok
+test_changed_account_or_price_blocks_order (test_final_execution.GatewayTests.test_changed_account_or_price_blocks_order) ... ok
+test_concurrent_submission_claims_are_atomic (test_final_execution.GatewayTests.test_concurrent_submission_claims_are_atomic) ... ok
+test_confirmed_order_sent_once (test_final_execution.GatewayTests.test_confirmed_order_sent_once) ... ok
+test_creates_deduplicated_persistent_proposal (test_final_execution.GatewayTests.test_creates_deduplicated_persistent_proposal) ... ok
+test_currency_conversion_requires_fresh_verified_quote (test_final_execution.GatewayTests.test_currency_conversion_requires_fresh_verified_quote) ... ok
+test_different_orders_cannot_reuse_concurrent_exposure_snapshot (test_final_execution.GatewayTests.test_different_orders_cannot_reuse_concurrent_exposure_snapshot) ... ok
+test_emergency_stop_cancels_approved_order (test_final_execution.GatewayTests.test_emergency_stop_cancels_approved_order) ... ok
+test_expired_approval_blocks_order (test_final_execution.GatewayTests.test_expired_approval_blocks_order) ... ok
+test_fresh_preflight_cannot_expand_approved_cost (test_final_execution.GatewayTests.test_fresh_preflight_cannot_expand_approved_cost) ... ok
+test_network_outage_unknown_persists_and_never_retries (test_final_execution.GatewayTests.test_network_outage_unknown_persists_and_never_retries) ... ok
+test_no_user_approval_no_broker_submission (test_final_execution.GatewayTests.test_no_user_approval_no_broker_submission) ... ok
+test_observed_daily_loss_persists_across_restart (test_final_execution.GatewayTests.test_observed_daily_loss_persists_across_restart) ... ok
+test_observed_drawdown_limit_blocks_new_orders (test_final_execution.GatewayTests.test_observed_drawdown_limit_blocks_new_orders) ... ok
+test_proposal_tampering_is_detected (test_final_execution.GatewayTests.test_proposal_tampering_is_detected) ... ok
+test_reconciliation_never_assumes_absence_means_rejected (test_final_execution.GatewayTests.test_reconciliation_never_assumes_absence_means_rejected) ... ok
+test_reconciliation_requires_matching_provider_event (test_final_execution.GatewayTests.test_reconciliation_requires_matching_provider_event) ... ok
+test_restart_preserves_crash_between_claim_and_broker_result (test_final_execution.GatewayTests.test_restart_preserves_crash_between_claim_and_broker_result) ... ok
+test_six_unanimous_unique_approvals_required (test_final_execution.GatewayTests.test_six_unanimous_unique_approvals_required) ... ok
+test_stale_future_and_nonfinite_quotes_rejected (test_final_execution.GatewayTests.test_stale_future_and_nonfinite_quotes_rejected) ... ok
+test_trade_size_and_margin_boundaries (test_final_execution.GatewayTests.test_trade_size_and_margin_boundaries) ... ok
+test_unconfirmed_broker_success_is_unknown (test_final_execution.GatewayTests.test_unconfirmed_broker_success_is_unknown) ... ok
+test_unknown_open_position_risk_blocks_order (test_final_execution.GatewayTests.test_unknown_open_position_risk_blocks_order) ... ok
+test_unverified_cost_margin_exposure_rejected (test_final_execution.GatewayTests.test_unverified_cost_margin_exposure_rejected) ... ok
+
+----------------------------------------------------------------------
+Ran 25 tests in 6.901s
+
+OK

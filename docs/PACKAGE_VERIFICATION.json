@@ -1,0 +1,23 @@
+{
+  "checked_utc": "2026-10-26T04:50:26.307189+00:00",
+  "method": "Extract ZIP into empty folder, compare implementation bytes, run all suites and real Chromium against isolated local backend; repack documentation evidence only.",
+  "packaged_tests": {
+    "tests": 593,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "packaged_test_command": "python -m pytest -q tests research30/tests warroom/tests research30_resilient/tests",
+  "upstream_warning": "Starlette TestClient httpx deprecation; no test failed.",
+  "browser_checks_passed": 26,
+  "browser_page_errors": [],
+  "implementation_files_byte_identical_to_tested_archive": 215,
+  "side_by_side_staging_tests_passed": 323,
+  "custom_source_unchanged": true,
+  "original_user_study_accessed": false,
+  "real_money_transactions": 0,
+  "private_model_broker_verification": false,
+  "native_windows_verified": false,
+  "archive_verification": "package_final.py verifies CRC and every included SHA256 against PACKAGE_MANIFEST.json; final archive independently checked before delivery.",
+  "archive_sha256_note": "Final archive digest is in adjacent .zip.sha256; per-file digests are inside the archive to avoid self-reference."
+}

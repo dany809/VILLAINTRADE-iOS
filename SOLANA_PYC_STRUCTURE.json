@@ -1,0 +1,1170 @@
+{
+  "disclaimer": "Static metadata only. No bytecode modules imported or executed; Python 3.12 sources are required for authoritative source audit. Avoid processing untrusted pyc files with marshal.",
+  "modules": [
+    {
+      "name": "solana_signer",
+      "sha256": "07879b14cfdb1202a20057567948d1cc79a50e24bab10b8e75b71996530752d3",
+      "bytes": 3900,
+      "pyc_magic": "cb0d0d0a",
+      "functions": [
+        {
+          "name": "SignerStatus",
+          "lineno": 24,
+          "global_references": [
+            "__name__",
+            "__module__",
+            "__qualname__",
+            "bool",
+            "__annotations__",
+            "str"
+          ]
+        },
+        {
+          "name": "signer_health",
+          "lineno": 30,
+          "global_references": [
+            "SignerStatus",
+            "SIGNING_ENABLED",
+            "bool",
+            "PROVIDER"
+          ]
+        },
+        {
+          "name": "sign_transaction",
+          "lineno": 43,
+          "global_references": [
+            "HTTPException"
+          ]
+        },
+        {
+          "name": "turnkey_status",
+          "lineno": 86,
+          "global_references": [
+            "bool",
+            "TURNKEY_API_PUBLIC_KEY",
+            "TURNKEY_API_PRIVATE_KEY",
+            "TURNKEY_ORGANIZATION_ID",
+            "TURNKEY_SOLANA_WALLET_ADDRESS",
+            "TURNKEY_CHAIN"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "solana_transaction_policy",
+      "sha256": "524945ae6139b2417352074dd4a02c661c656171ef51f15e27a82f923244e1bf",
+      "bytes": 11451,
+      "pyc_magic": "cb0d0d0a",
+      "functions": [
+        {
+          "name": "PolicyRejected",
+          "lineno": 27,
+          "global_references": [
+            "__name__",
+            "__module__",
+            "__qualname__"
+          ]
+        },
+        {
+          "name": "_reject",
+          "lineno": 31,
+          "global_references": [
+            "PolicyRejected"
+          ]
+        },
+        {
+          "name": "parse_public_key",
+          "lineno": 35,
+          "global_references": [
+            "Pubkey",
+            "from_string",
+            "Exception",
+            "_reject"
+          ]
+        },
+        {
+          "name": "validate_transaction_base64",
+          "lineno": 42,
+          "global_references": [
+            "isinstance",
+            "str",
+            "_reject",
+            "base64",
+            "b64decode",
+            "ValueError",
+            "binascii",
+            "Error",
+            "len",
+            "MAX_TRANSACTION_BYTES",
+            "parse_public_key",
+            "VersionedTransaction",
+            "from_bytes",
+            "Exception",
+            "message",
+            "list",
+            "account_keys",
+            "set",
+            "getattr",
+            "instructions",
+            "program_id_index",
+            "ALLOWED_PROGRAM_IDS",
+            "accounts"
+          ]
+        },
+        {
+          "name": "validate_trade_amount",
+          "lineno": 100,
+          "global_references": [
+            "Decimal",
+            "str",
+            "InvalidOperation",
+            "ValueError",
+            "TypeError",
+            "_reject",
+            "is_finite",
+            "MAX_TRANSACTION_USD"
+          ]
+        },
+        {
+          "name": "validate_fee_limit",
+          "lineno": 115,
+          "global_references": [
+            "isinstance",
+            "bool",
+            "int",
+            "_reject",
+            "MAX_TRANSACTION_FEE_LAMPORTS"
+          ]
+        },
+        {
+          "name": "policy_status",
+          "lineno": 125,
+          "global_references": [
+            "len",
+            "ALLOWED_PROGRAM_IDS",
+            "str",
+            "MAX_TRANSACTION_USD",
+            "MAX_TRANSACTION_FEE_LAMPORTS"
+          ]
+        },
+        {
+          "name": "classify_swap_instruction",
+          "lineno": 145,
+          "global_references": [
+            "isinstance",
+            "str",
+            "SUPPORTED_SWAP_PROGRAMS"
+          ]
+        },
+        {
+          "name": "validate_instruction_policy",
+          "lineno": 174,
+          "global_references": [
+            "any",
+            "isinstance",
+            "str",
+            "list",
+            "tuple",
+            "int",
+            "INSTRUCTION_POLICY_VERSION"
+          ]
+        },
+        {
+          "name": "validate_instruction_policy.<genexpr>",
+          "lineno": 199,
+          "global_references": []
+        },
+        {
+          "name": "decode_verified_swap_instruction",
+          "lineno": 234,
+          "global_references": [
+            "isinstance",
+            "str",
+            "bytes",
+            "list",
+            "tuple",
+            "dict",
+            "get",
+            "callable",
+            "Exception",
+            "issubset"
+          ]
+        },
+        {
+          "name": "validate_simulation_evidence",
+          "lineno": 292,
+          "global_references": [
+            "isinstance",
+            "dict",
+            "get",
+            "list",
+            "int",
+            "bool",
+            "len"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "solana_execution",
+      "sha256": "c8814539b00cf45014c4d21ce805f04ff0f8c9bcaae9a63c91d0d1201cc1e786",
+      "bytes": 14441,
+      "pyc_magic": "cb0d0d0a",
+      "functions": [
+        {
+          "name": "TradeProposal",
+          "lineno": 62,
+          "global_references": [
+            "__name__",
+            "__module__",
+            "__qualname__",
+            "Field",
+            "mint",
+            "str",
+            "__annotations__",
+            "side",
+            "amount_usd",
+            "Decimal",
+            "liquidity_usd",
+            "slippage_bps",
+            "int",
+            "consensus",
+            "bool",
+            "wallet_authorized"
+          ]
+        },
+        {
+          "name": "reset_daily_state",
+          "lineno": 73,
+          "global_references": [
+            "datetime",
+            "now",
+            "timezone",
+            "utc",
+            "date",
+            "isoformat",
+            "state",
+            "Decimal"
+          ]
+        },
+        {
+          "name": "adapter_status",
+          "lineno": 99,
+          "global_references": [
+            "bool",
+            "_ADAPTER_RPC_URL"
+          ]
+        },
+        {
+          "name": "SignedTransactionRequest",
+          "lineno": 117,
+          "global_references": [
+            "__name__",
+            "__module__",
+            "__qualname__",
+            "Field",
+            "signed_transaction_base64",
+            "str",
+            "__annotations__"
+          ]
+        },
+        {
+          "name": "submit_signed_transaction",
+          "lineno": 124,
+          "global_references": [
+            "_adapter_os",
+            "getenv",
+            "lower",
+            "HTTPException",
+            "base64",
+            "b64decode",
+            "signed_transaction_base64",
+            "len",
+            "_ADAPTER_MAX_TRANSACTION_BYTES",
+            "ValueError",
+            "VersionedTransaction",
+            "from_bytes",
+            "signatures",
+            "verify_with_results",
+            "binascii",
+            "Error",
+            "Exception",
+            "logger",
+            "warning",
+            "type",
+            "__name__",
+            "httpx",
+            "AsyncClient",
+            "post",
+            "_ADAPTER_RPC_URL",
+            "b64encode",
+            "decode",
+            "raise_for_status",
+            "json",
+            "get",
+            "isinstance",
+            "str",
+            "exception"
+          ]
+        },
+        {
+          "name": "execution_confirmation",
+          "lineno": 250,
+          "global_references": [
+            "Signature",
+            "from_string",
+            "Exception",
+            "HTTPException",
+            "httpx",
+            "AsyncClient",
+            "post",
+            "_ADAPTER_RPC_URL",
+            "str",
+            "raise_for_status",
+            "json",
+            "get",
+            "logger",
+            "exception"
+          ]
+        },
+        {
+          "name": "execution_health",
+          "lineno": 337,
+          "global_references": [
+            "state",
+            "LIVE_TRADING_ENABLED",
+            "MAX_DAILY_TRADES",
+            "str",
+            "MAX_TRADE_USD",
+            "MAX_DAILY_LOSS_USD"
+          ]
+        },
+        {
+          "name": "execution_status",
+          "lineno": 355,
+          "global_references": [
+            "lock",
+            "reset_daily_state",
+            "state",
+            "LIVE_TRADING_ENABLED",
+            "MAX_DAILY_TRADES",
+            "str",
+            "MAX_DAILY_LOSS_USD"
+          ]
+        },
+        {
+          "name": "propose_trade",
+          "lineno": 376,
+          "global_references": [
+            "lock",
+            "reset_daily_state",
+            "consensus",
+            "HTTPException",
+            "side",
+            "risk_passed",
+            "amount_usd",
+            "MAX_TRADE_USD",
+            "liquidity_usd",
+            "MIN_LIQUIDITY_USD",
+            "slippage_bps",
+            "MAX_SLIPPAGE_BPS",
+            "state",
+            "MAX_DAILY_TRADES",
+            "MAX_DAILY_LOSS_USD",
+            "datetime",
+            "now",
+            "timezone",
+            "utc",
+            "isoformat",
+            "mint",
+            "str",
+            "LIVE_TRADING_ENABLED",
+            "wallet_authorized",
+            "append"
+          ]
+        },
+        {
+          "name": "record_trade_result",
+          "lineno": 468,
+          "global_references": [
+            "HTTPException"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "solana_swap",
+      "sha256": "99fc7ad9b9c4101228e70741afc53c4accc7fe1d3159fab21dd581a0f9de8a94",
+      "bytes": 12656,
+      "pyc_magic": "cb0d0d0a",
+      "functions": [
+        {
+          "name": "SwapPrepareRequest",
+          "lineno": 49,
+          "global_references": [
+            "__name__",
+            "__module__",
+            "__qualname__",
+            "Field",
+            "wallet_address",
+            "str",
+            "__annotations__",
+            "input_mint",
+            "output_mint",
+            "amount_atomic",
+            "int",
+            "slippage_bps"
+          ]
+        },
+        {
+          "name": "validate_address",
+          "lineno": 57,
+          "global_references": [
+            "MINT_RE",
+            "fullmatch",
+            "HTTPException"
+          ]
+        },
+        {
+          "name": "jupiter_headers",
+          "lineno": 65,
+          "global_references": [
+            "JUPITER_API_KEY"
+          ]
+        },
+        {
+          "name": "swap_health",
+          "lineno": 74,
+          "global_references": [
+            "SWAP_PREPARATION_ENABLED"
+          ]
+        },
+        {
+          "name": "simulate_solana_transaction",
+          "lineno": 87,
+          "global_references": [
+            "binascii",
+            "base64",
+            "b64decode",
+            "ValueError",
+            "Error",
+            "HTTPException",
+            "len",
+            "_SOLANA_SIMULATION_RPC_URL",
+            "startswith",
+            "httpx",
+            "AsyncClient",
+            "post",
+            "raise_for_status",
+            "json",
+            "isinstance",
+            "dict",
+            "get",
+            "Exception",
+            "logger",
+            "warning",
+            "type",
+            "__name__"
+          ]
+        },
+        {
+          "name": "inspect_unsigned_swap_transaction",
+          "lineno": 172,
+          "global_references": [
+            "base64",
+            "binascii",
+            "solders.transaction",
+            "VersionedTransaction",
+            "SOLANA_WALLET_ADDRESS",
+            "HTTPException",
+            "b64decode",
+            "len",
+            "ValueError",
+            "from_bytes",
+            "message",
+            "Error",
+            "Exception",
+            "logger",
+            "warning",
+            "type",
+            "__name__",
+            "account_keys",
+            "str",
+            "instructions",
+            "signatures"
+          ]
+        },
+        {
+          "name": "prepare_swap",
+          "lineno": 226,
+          "global_references": [
+            "SWAP_PREPARATION_ENABLED",
+            "HTTPException",
+            "validate_address",
+            "wallet_address",
+            "input_mint",
+            "output_mint",
+            "jupiter_headers",
+            "httpx",
+            "AsyncClient",
+            "get",
+            "JUPITER_BASE",
+            "amount_atomic",
+            "slippage_bps",
+            "status_code",
+            "logger",
+            "warning",
+            "json",
+            "isinstance",
+            "dict",
+            "int",
+            "post",
+            "Exception",
+            "exception",
+            "str",
+            "base64",
+            "b64decode",
+            "len",
+            "ValueError",
+            "simulate_solana_transaction"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "solana_trade_coordinator",
+      "sha256": "2a116bb68d927e53f82f1173396de2c719968c7b5be440a5b2e68305a04ac4d6",
+      "bytes": 7076,
+      "pyc_magic": "cb0d0d0a",
+      "functions": [
+        {
+          "name": "CoordinatorRequest",
+          "lineno": 22,
+          "global_references": [
+            "__name__",
+            "__module__",
+            "__qualname__",
+            "Field",
+            "token_address",
+            "str",
+            "__annotations__",
+            "trade_amount_usd",
+            "Decimal"
+          ]
+        },
+        {
+          "name": "extract_decision",
+          "lineno": 27,
+          "global_references": [
+            "isinstance",
+            "str",
+            "strip",
+            "upper",
+            "dict",
+            "extract_decision"
+          ]
+        },
+        {
+          "name": "coordinator_health",
+          "lineno": 48,
+          "global_references": []
+        },
+        {
+          "name": "coordinate_analysis",
+          "lineno": 58,
+          "global_references": [
+            "AnalysisRequest",
+            "token_address",
+            "trade_amount_usd",
+            "analyze_token",
+            "isinstance",
+            "dict",
+            "HTTPException",
+            "get",
+            "extract_decision",
+            "deterministic_risk_check",
+            "Decimal",
+            "str",
+            "KeyError",
+            "InvalidOperation",
+            "TypeError",
+            "ValueError",
+            "is_finite",
+            "TradeProposal",
+            "propose_trade",
+            "Exception",
+            "logger",
+            "exception"
+          ]
+        },
+        {
+          "name": "coordinator_swap_parameters",
+          "lineno": 151,
+          "global_references": [
+            "strip",
+            "upper",
+            "HTTPException",
+            "isinstance",
+            "str",
+            "re",
+            "fullmatch",
+            "_coordinator_os",
+            "getenv",
+            "bool",
+            "int"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "solana_routes",
+      "sha256": "4906bbdca956a58001a6b75d654fede56dd97a344578757a1db0bc49befd5a1d",
+      "bytes": 4610,
+      "pyc_magic": "cb0d0d0a",
+      "functions": [
+        {
+          "name": "solana_health",
+          "lineno": 12,
+          "global_references": [
+            "httpx",
+            "AsyncClient",
+            "post",
+            "SOLANA_RPC_URL",
+            "raise_for_status",
+            "json",
+            "get",
+            "RuntimeError",
+            "str",
+            "Exception"
+          ]
+        },
+        {
+          "name": "solana_balance",
+          "lineno": 41,
+          "global_references": [
+            "len",
+            "HTTPException",
+            "httpx",
+            "AsyncClient",
+            "post",
+            "SOLANA_RPC_URL",
+            "raise_for_status",
+            "json",
+            "get",
+            "Exception"
+          ]
+        },
+        {
+          "name": "solana_transaction",
+          "lineno": 75,
+          "global_references": [
+            "len",
+            "HTTPException",
+            "httpx",
+            "AsyncClient",
+            "post",
+            "SOLANA_RPC_URL",
+            "raise_for_status",
+            "json",
+            "get",
+            "Exception"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "solana_agents",
+      "sha256": "0263b00a74d5718ef7822dbe9c233a585be7ddc1d62281d4ee969fb0a2ca8f51",
+      "bytes": 25351,
+      "pyc_magic": "cb0d0d0a",
+      "functions": [
+        {
+          "name": "AnalyzeRequest",
+          "lineno": 130,
+          "global_references": [
+            "__name__",
+            "__module__",
+            "__qualname__",
+            "Field",
+            "mint",
+            "str",
+            "__annotations__"
+          ]
+        },
+        {
+          "name": "now_iso",
+          "lineno": 134,
+          "global_references": [
+            "datetime",
+            "now",
+            "timezone",
+            "utc",
+            "isoformat"
+          ]
+        },
+        {
+          "name": "verify_agent_api_key",
+          "lineno": 138,
+          "global_references": [
+            "os",
+            "getenv",
+            "strip",
+            "HTTPException"
+          ]
+        },
+        {
+          "name": "reset_daily_counter",
+          "lineno": 150,
+          "global_references": [
+            "datetime",
+            "now",
+            "timezone",
+            "utc",
+            "date",
+            "isoformat",
+            "runtime"
+          ]
+        },
+        {
+          "name": "fetch_market_data",
+          "lineno": 158,
+          "global_references": [
+            "httpx",
+            "AsyncClient",
+            "get",
+            "raise_for_status",
+            "json",
+            "Exception",
+            "logger",
+            "warning",
+            "HTTPException",
+            "max",
+            "str",
+            "now_iso"
+          ]
+        },
+        {
+          "name": "fetch_market_data.<lambda>",
+          "lineno": 198,
+          "global_references": [
+            "float",
+            "get"
+          ]
+        },
+        {
+          "name": "run_agent",
+          "lineno": 233,
+          "global_references": [
+            "GROQ_API_KEY",
+            "httpx",
+            "AsyncClient",
+            "post",
+            "GROQ_MODEL",
+            "json",
+            "dumps",
+            "raise_for_status",
+            "get",
+            "ValueError",
+            "isinstance",
+            "str",
+            "strip",
+            "startswith",
+            "splitlines",
+            "join",
+            "loads",
+            "JSONDecodeError",
+            "find",
+            "rfind",
+            "msg",
+            "pos",
+            "dict",
+            "upper",
+            "int",
+            "max",
+            "min",
+            "list",
+            "Exception",
+            "type",
+            "__name__",
+            "logger",
+            "exception"
+          ]
+        },
+        {
+          "name": "evaluate_risk",
+          "lineno": 404,
+          "global_references": [
+            "Decimal",
+            "str",
+            "append",
+            "MIN_LIQUIDITY_USD",
+            "MIN_VOLUME_24H_USD",
+            "abs",
+            "Exception",
+            "len"
+          ]
+        },
+        {
+          "name": "analyze_market",
+          "lineno": 449,
+          "global_references": [
+            "fetch_market_data",
+            "asyncio",
+            "gather",
+            "AGENTS",
+            "run_agent",
+            "evaluate_risk",
+            "sum",
+            "next",
+            "len",
+            "append",
+            "extend",
+            "MIN_BUY_VOTES",
+            "reset_daily_counter",
+            "runtime",
+            "MAX_DAILY_PROPOSALS",
+            "now_iso",
+            "STATE_FILE",
+            "write_text",
+            "json",
+            "dumps",
+            "str",
+            "Exception",
+            "logger",
+            "exception"
+          ]
+        },
+        {
+          "name": "analyze_market.<genexpr>",
+          "lineno": 467,
+          "global_references": []
+        },
+        {
+          "name": "analyze_market.<genexpr>",
+          "lineno": 473,
+          "global_references": []
+        },
+        {
+          "name": "analyze_market.<genexpr>",
+          "lineno": 479,
+          "global_references": []
+        },
+        {
+          "name": "agent_status",
+          "lineno": 560,
+          "global_references": [
+            "runtime",
+            "get",
+            "bool",
+            "GROQ_API_KEY",
+            "AGENTS"
+          ]
+        },
+        {
+          "name": "analyze_endpoint",
+          "lineno": 584,
+          "global_references": [
+            "lock",
+            "analyze_market",
+            "mint",
+            "HTTPException",
+            "Exception",
+            "logger",
+            "exception",
+            "str",
+            "runtime"
+          ]
+        },
+        {
+          "name": "agent_history",
+          "lineno": 604,
+          "global_references": [
+            "len",
+            "runtime"
+          ]
+        },
+        {
+          "name": "start_agent_worker",
+          "lineno": 612,
+          "global_references": [
+            "worker_task",
+            "done",
+            "GROQ_API_KEY",
+            "HTTPException",
+            "runtime",
+            "asyncio",
+            "create_task"
+          ]
+        },
+        {
+          "name": "start_agent_worker.worker",
+          "lineno": 633,
+          "global_references": [
+            "max",
+            "int",
+            "os",
+            "getenv",
+            "split",
+            "strip",
+            "runtime",
+            "lock",
+            "analyze_market",
+            "Exception",
+            "str",
+            "logger",
+            "exception",
+            "asyncio",
+            "sleep"
+          ]
+        },
+        {
+          "name": "stop_agent_worker",
+          "lineno": 689,
+          "global_references": [
+            "runtime"
+          ]
+        },
+        {
+          "name": "solana_agents_health",
+          "lineno": 701,
+          "global_references": [
+            "bool",
+            "GROQ_API_KEY",
+            "len",
+            "AGENTS"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "solana_ai_engine",
+      "sha256": "e04453863fc6451a6ce543a28c7bb4c7f95d4d11c2fa0103eb2026aca19bb235",
+      "bytes": 23115,
+      "pyc_magic": "cb0d0d0a",
+      "functions": [
+        {
+          "name": "AnalysisRequest",
+          "lineno": 132,
+          "global_references": [
+            "__name__",
+            "__module__",
+            "__qualname__",
+            "Field",
+            "token_address",
+            "str",
+            "__annotations__",
+            "Decimal",
+            "trade_amount_usd"
+          ]
+        },
+        {
+          "name": "utc_now",
+          "lineno": 145,
+          "global_references": [
+            "datetime",
+            "now",
+            "timezone",
+            "utc",
+            "isoformat"
+          ]
+        },
+        {
+          "name": "parse_decimal",
+          "lineno": 149,
+          "global_references": [
+            "Decimal",
+            "str",
+            "is_finite",
+            "InvalidOperation",
+            "TypeError",
+            "ValueError"
+          ]
+        },
+        {
+          "name": "rpc_request",
+          "lineno": 162,
+          "global_references": [
+            "httpx",
+            "AsyncClient",
+            "post",
+            "SOLANA_RPC_URL",
+            "raise_for_status",
+            "json",
+            "get",
+            "HTTPException",
+            "Exception",
+            "logger",
+            "exception"
+          ]
+        },
+        {
+          "name": "get_market_data",
+          "lineno": 201,
+          "global_references": [
+            "httpx",
+            "AsyncClient",
+            "get",
+            "raise_for_status",
+            "json",
+            "Exception",
+            "logger",
+            "exception",
+            "HTTPException",
+            "sort",
+            "utc_now"
+          ]
+        },
+        {
+          "name": "get_market_data.<lambda>",
+          "lineno": 243,
+          "global_references": [
+            "parse_decimal",
+            "get"
+          ]
+        },
+        {
+          "name": "deterministic_risk_check",
+          "lineno": 282,
+          "global_references": [
+            "parse_decimal",
+            "get",
+            "append",
+            "Decimal",
+            "MAX_POSITION_USD",
+            "abs",
+            "len",
+            "str"
+          ]
+        },
+        {
+          "name": "groq_client_available",
+          "lineno": 336,
+          "global_references": [
+            "bool",
+            "GROQ_API_KEY"
+          ]
+        },
+        {
+          "name": "analyze_with_agent",
+          "lineno": 340,
+          "global_references": [
+            "GROQ_API_KEY",
+            "httpx",
+            "AsyncClient",
+            "post",
+            "GROQ_MODEL",
+            "json",
+            "dumps",
+            "raise_for_status",
+            "get",
+            "ValueError",
+            "isinstance",
+            "str",
+            "strip",
+            "startswith",
+            "splitlines",
+            "join",
+            "loads",
+            "JSONDecodeError",
+            "find",
+            "rfind",
+            "msg",
+            "pos",
+            "dict",
+            "upper",
+            "parse_decimal",
+            "max",
+            "Decimal",
+            "min",
+            "float",
+            "Exception",
+            "type",
+            "__name__",
+            "logger",
+            "exception"
+          ]
+        },
+        {
+          "name": "build_consensus",
+          "lineno": 513,
+          "global_references": [
+            "sum",
+            "list",
+            "append",
+            "len",
+            "AGENTS"
+          ]
+        },
+        {
+          "name": "build_consensus.<genexpr>",
+          "lineno": 527,
+          "global_references": []
+        },
+        {
+          "name": "ai_engine_health",
+          "lineno": 575,
+          "global_references": [
+            "len",
+            "AGENTS",
+            "groq_client_available"
+          ]
+        },
+        {
+          "name": "list_specialists",
+          "lineno": 590,
+          "global_references": [
+            "len",
+            "AGENTS"
+          ]
+        },
+        {
+          "name": "get_engine_status",
+          "lineno": 598,
+          "global_references": [
+            "state_lock",
+            "engine_state"
+          ]
+        },
+        {
+          "name": "analyze_token",
+          "lineno": 608,
+          "global_references": [
+            "get_market_data",
+            "token_address",
+            "deterministic_risk_check",
+            "trade_amount_usd",
+            "asyncio",
+            "gather",
+            "AGENTS",
+            "analyze_with_agent",
+            "build_consensus",
+            "utc_now",
+            "str",
+            "state_lock",
+            "datetime",
+            "now",
+            "timezone",
+            "utc",
+            "date",
+            "isoformat",
+            "engine_state",
+            "append"
+          ]
+        },
+        {
+          "name": "get_analysis_history",
+          "lineno": 674,
+          "global_references": [
+            "max",
+            "min",
+            "state_lock",
+            "list",
+            "reversed",
+            "engine_state",
+            "len"
+          ]
+        }
+      ]
+    }
+  ]
+}
