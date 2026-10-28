@@ -40,9 +40,10 @@ def _number(value, name, positive=False, nonnegative=False):
 
 
 class Gateway:
-    def __init__(self, db_path, security, limits=None):
+    def __init__(self, db_path, security, limits=None, *, execution_enabled=True):
         self.db_path = Path(db_path)
         self.security = security
+        self.execution_enabled = bool(execution_enabled)
         self.limits = {'max_risk_fraction': .01, 'max_total_risk_fraction': .03,
                        'max_notional_leverage': 5.0, 'max_price_age': 15.0,
                        'max_account_age': 30.0, 'max_entry_deviation_bps': 20.0,
@@ -105,12 +106,24 @@ class Gateway:
             enabled = json.loads(db.execute("SELECT value FROM gate_state WHERE key='emergency'").fetchone()[0])
             pending = db.execute("SELECT count(*) FROM gate_proposals WHERE state IN ('pending','approved')").fetchone()[0]
             unknown = db.execute("SELECT count(*) FROM gate_proposals WHERE state IN ('submitting','unknown')").fetchone()[0]
-        return {'emergency_stop': enabled, 'pending_proposals': pending,
-                'unreconciled_orders': unknown, 'audit_integrity': self.verify_audit(), 'limits': self.limits.copy()}
+        # The original bootstrap lock remains enforced. Only an explicit saved
+        # intervention is an emergency incident; startup never clears either.
+        with _connect(self.db_path) as db:
+            intervention = db.execute("SELECT kind FROM gate_events WHERE kind IN ('emergency_stop','emergency_resume') ORDER BY seq DESC LIMIT 1").fetchone()
+        integrity = self.verify_audit()
+        engaged = enabled and bool(intervention and intervention['kind'] == 'emergency_stop')
+        return {'emergency_stop': enabled, 'emergency_engaged': engaged,
+                'execution_locked': not self.execution_enabled,
+                'execution_lock_reason': 'Real-money execution is disabled in this paper-evaluation release' if not self.execution_enabled else None,
+                'emergency_reason': 'Explicit safety intervention is preserved. Authenticate with fresh password and 2FA to resume.' if engaged else None,
+                'bootstrap_order_lock': enabled and not engaged,
+                'pending_proposals': pending, 'unreconciled_orders': unknown,
+                'system_fault': not integrity or bool(unknown),
+                'audit_integrity': integrity, 'limits': self.limits.copy()}
 
     def emergency_stop(self, token, enabled=True):
         # Any authenticated user may stop immediately; resuming requires 2FA.
-        session = self.security.verify(token, require_2fa=not enabled)
+        session = self.security.verify(token, require_2fa=not enabled, require_fresh=not enabled)
         if not isinstance(enabled, bool):
             raise GatewayError('Emergency state must be boolean.')
         with _connect(self.db_path) as db:
@@ -120,6 +133,14 @@ class Gateway:
                 db.execute("UPDATE gate_proposals SET state='cancelled',updated=? WHERE state IN ('pending','approved')", (time.time(),))
             self._audit(db, 'emergency_stop' if enabled else 'emergency_resume', payload={'session_id': session['session_id']})
         return self.status()
+
+    def invalidate_pending(self, token, reason):
+        session = self.security.verify(token)
+        with _connect(self.db_path) as db:
+            db.execute('BEGIN IMMEDIATE')
+            count = db.execute("UPDATE gate_proposals SET state='cancelled',updated=? WHERE state IN ('pending','approved')", (time.time(),)).rowcount
+            self._audit(db, 'account_connection_changed', payload={'session_id': session['session_id'], 'cancelled': count, 'reason': reason})
+        return count
 
     @staticmethod
     def _decisions(decisions):
@@ -299,6 +320,8 @@ class Gateway:
         return [self._parse(r) for r in rows]
 
     def approve(self, proposal_id, token):
+        if not self.execution_enabled:
+            raise GatewayError('Live execution is locked in this paper-evaluation release.')
         session = self.security.verify(token, require_2fa=True)
         now = time.time()
         with _connect(self.db_path) as db:
@@ -393,6 +416,8 @@ class Gateway:
         return self.get_proposal(proposal_id)
 
     async def execute(self, proposal_id, token, broker):
+        if not self.execution_enabled:
+            raise GatewayError('Live execution is locked in this paper-evaluation release.')
         session = self.security.verify(token, require_2fa=True)
         if not self.verify_audit():
             raise GatewayError('Execution audit integrity check failed.')

@@ -165,9 +165,22 @@ def compact_snapshot(report: dict) -> dict:
 
 
 class ProviderError(Exception):
-    def __init__(self, code: str):
+    def __init__(self, code: str, diagnostic=None):
         self.code=code
+        self.diagnostic=diagnostic
         super().__init__(code)
+
+    def public(self):
+        return {'code':self.code,'diagnostic':self.diagnostic}
+
+
+def legacy_provider_error(exc):
+    # Preserve established legacy codes while exposing precise structured status.
+    mapping={'AI_AUTH':'GROQ_AUTH','AI_ACCESS_DENIED':'GROQ_ACCESS_DENIED',
+             'AI_MODEL_NOT_FOUND':'GROQ_MODEL','AI_RATE_LIMIT':'GROQ_RATE_LIMIT',
+             'AI_NETWORK':'GROQ_UNAVAILABLE','AI_INVALID_RESPONSE':'GROQ_BAD_RESPONSE',
+             'AI_NOT_CONFIGURED':'GROQ_NOT_CONFIGURED'}
+    return ProviderError(mapping.get(exc.code,'GROQ_PROVIDER'),exc.public())
 
 
 async def groq_reply(*, agent: str, phase: str, snapshot: dict, shared: dict[str,str],
@@ -200,31 +213,12 @@ async def groq_reply(*, agent: str, phase: str, snapshot: dict, shared: dict[str
     # so the old 190-token cap could produce cut-off or completely empty replies.
     # Keep the hard cap of ONE provider request per agent: 12 per debate, no retries.
     is_gpt_oss = model in ("openai/gpt-oss-20b", "openai/gpt-oss-120b")
-    payload={"model":model,"temperature":0.55,
-             "max_completion_tokens":1024 if is_gpt_oss else 384,
-             "messages":[{"role":"system","content":f"You are {agent}, {title}. {persona}\n{boundaries}"},
-                         {"role":"user","content":json.dumps(user,ensure_ascii=False,separators=(',',':'))}]}
-    if is_gpt_oss:
-        # Groq accepts low/medium/high for GPT-OSS, not 'none'.
-        payload["reasoning_effort"]="low"
+    from vtcore.agents import ModelProvider, ModelUnavailable
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(50,connect=8), follow_redirects=False) as client:
-            response=await client.post(GROQ_URL,json=payload,
-                                       headers={"Authorization":"Bearer "+api_key,"Content-Type":"application/json"})
-        if response.status_code in (401,403):raise ProviderError("GROQ_AUTH")
-        if response.status_code == 404:raise ProviderError("GROQ_MODEL")
-        if response.status_code == 429:raise ProviderError("GROQ_RATE_LIMIT")
-        if response.status_code >= 400:raise ProviderError("GROQ_PROVIDER")
-        try:
-            body=response.json()
-            choice=body["choices"][0]
-            message=choice["message"]["content"]
-        except (ValueError,KeyError,IndexError,TypeError):
-            raise ProviderError("GROQ_BAD_RESPONSE") from None
-        if not isinstance(message,str) or not message.strip():
-            # In particular, GPT-OSS can use up its whole token budget reasoning.
-            # Distinguish an empty completion from a network outage.
-            raise ProviderError("GROQ_EMPTY_REPLY")
+        message=await ModelProvider({'provider':'groq','model':model,'api_key':api_key}).complete_text(
+            [{'role':'system','content':f'You are {agent}, {title}. {persona}\n{boundaries}'},
+             {'role':'user','content':json.dumps(user,ensure_ascii=False,separators=(',',':'))}],
+            max_completion_tokens=1024 if is_gpt_oss else 384,temperature=.55)
         clean=message.strip().replace('\x00','').replace('\r',' ').replace('\n',' ')
         clean=re.sub(r'\s{2,}',' ',clean)
         # Preserve complete sentences when possible rather than a broken word.
@@ -233,6 +227,7 @@ async def groq_reply(*, agent: str, phase: str, snapshot: dict, shared: dict[str
             clean=(cut or clean[:MAX_REPLY_CHARS-1])+"…"
         if not clean:raise ProviderError("GROQ_EMPTY_REPLY")
         return clean
+    except ModelUnavailable as exc:raise legacy_provider_error(exc) from None
     except ProviderError:raise
     except httpx.TimeoutException:raise ProviderError("GROQ_TIMEOUT") from None
     except httpx.RequestError:raise ProviderError("GROQ_UNAVAILABLE") from None

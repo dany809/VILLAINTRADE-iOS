@@ -6,10 +6,18 @@ contextBridge.exposeInMainWorld('villaintradeDesktop',Object.freeze({
   retry:()=>ipcRenderer.invoke('vt:retry'),checkUpdates:()=>ipcRenderer.invoke('vt:updates'),
   openSettings:()=>ipcRenderer.invoke('vt:open-settings'),
   openBrowser:()=>ipcRenderer.invoke('vt:open-browser'),
+  selectTerminal:()=>ipcRenderer.invoke('vt:select-terminal'),
+  rememberDevice:value=>ipcRenderer.invoke('vt:remember-device',value),
+  restoreDevice:()=>ipcRenderer.invoke('vt:restore-device'),
+  forgetDevice:token=>ipcRenderer.invoke('vt:forget-device',token),
+  openWalletAuthorization:value=>ipcRenderer.invoke('vt:wallet-authorization',value),
+  focusWallet:()=>ipcRenderer.invoke('vt:wallet-focus'),
+  backendDiagnostics:()=>ipcRenderer.invoke('vt:backend-diagnostics'),
   onStatus:callback=>{const handler=(_event,status)=>callback(status);ipcRenderer.on('vt:status',handler);return()=>ipcRenderer.removeListener('vt:status',handler);}
 }));
 // Notifications read authenticated actual events. Session tokens stay in the
-// renderer's ephemeral session storage and are never sent through native IPC.
+// renderer's ephemeral session storage. Only explicit device enrollment sends an
+// opaque device credential through the narrowly scoped native secure-store IPC.
 window.addEventListener('DOMContentLoaded',()=>{
   if(location.protocol!=='http:'||location.hostname!=='127.0.0.1')return;
   let cursor=0,paperCursor=0,initialized=false,running=false;

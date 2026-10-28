@@ -3,7 +3,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),net=require('node:net');
 const {once}=require('node:events');
 const {pathToFileURL}=require('node:url');
-const {SettingsStore,normalizeSettings,visibleBounds,safeUpdateURL,trustedPage,notification,checkPort,BackendSupervisor}=require('../src/core.cjs');
+const {SettingsStore,normalizeSettings,visibleBounds,safeUpdateURL,trustedPage,notification,checkPort,verifyBuildIdentity,BackendSupervisor}=require('../src/core.cjs');
 async function freePort(){const s=net.createServer();s.listen(0,'127.0.0.1');await once(s,'listening');const p=s.address().port;await new Promise(r=>s.close(r));return p;}
 const displays=[{workArea:{x:0,y:0,width:1920,height:1080}},{workArea:{x:1920,y:0,width:1920,height:1080}}];
 test('settings normalize only known bounded fields',()=>{
@@ -48,6 +48,26 @@ function supervisor(extra={}){return new BackendSupervisor({command:process.exec
 test('managed process readiness checks nonce digest and graceful shutdown waits for actual exit',async()=>{
   const manager=supervisor(),port=await freePort(),statuses=[];manager.on('status',s=>statuses.push(s.phase));
   try{await manager.start({port,dataDir:os.tmpdir()});const child=manager.child;assert.equal(manager.ready,true);assert.ok(statuses.includes('READY'));await manager.stop();assert.equal(child.exitCode,0);assert.equal(manager.child,null);assert.equal(manager.ready,false);}finally{await manager.stop();}
+});
+test('simultaneous startup requests launch one backend and all await readiness',async()=>{
+  let spawned=0;const {spawn}=require('node:child_process');
+  const manager=supervisor({spawnFn:(...args)=>{spawned++;return spawn(...args);}}),options={port:await freePort(),dataDir:os.tmpdir()};
+  try{await Promise.all([manager.start(options),manager.start(options),manager.start(options)]);assert.equal(spawned,1);assert.equal(manager.ready,true);}finally{await manager.stop();}
+});
+test('stopping during asynchronous startup cannot create an orphan backend',async()=>{
+  let spawned=0;const {spawn}=require('node:child_process');const manager=supervisor({spawnFn:(...args)=>{spawned++;return spawn(...args);}});
+  const pending=manager.start({port:await freePort(),dataDir:os.tmpdir()});await manager.stop();await pending;
+  assert.equal(spawned,0);assert.equal(manager.child,null);assert.equal(manager.ready,false);
+});
+test('packaged backend identity must exactly match desktop build metadata',()=>{
+  const expected={build_id:'release123',source_commit:'abc123',source_tree_sha256:'a'.repeat(64),application_version:'20.0.0'};
+  assert.equal(verifyBuildIdentity({build_identity:{...expected}},expected),true);
+  for(const key of Object.keys(expected))assert.equal(verifyBuildIdentity({build_identity:{...expected,[key]:'old'}},expected),false);
+  assert.equal(verifyBuildIdentity({},expected),false);
+});
+test('nonce-correct but outdated packaged backend is stopped and rejected',async()=>{
+  const manager=supervisor({expectedBuildIdentity:{build_id:'current',source_commit:'abc123',source_tree_sha256:'a'.repeat(64),application_version:'20.0.0'}});
+  try{await assert.rejects(manager.start({port:await freePort(),dataDir:os.tmpdir()}),/does not match/);assert.equal(manager.child,null);assert.equal(manager.ready,false);}finally{await manager.stop();}
 });
 test('health identity mismatch fails closed and stops the wrong responder child',async()=>{
   const manager=supervisor({env:{VT_TEST_BAD_ID:'1'}});

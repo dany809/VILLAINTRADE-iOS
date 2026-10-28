@@ -29,6 +29,62 @@ class HostError(RuntimeError):
     """Safe user-facing category; never interpolate upstream secrets."""
 
 
+def build_identity():
+    """Read the identity embedded at freeze time, never a user's settings file."""
+    root = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
+    path = root / 'BUILD-IDENTITY.json'
+    if path.is_file():
+        try:
+            value = json.loads(path.read_text(encoding='utf-8'))
+            required = {'application_version', 'source_commit', 'source_tree_sha256', 'build_id'}
+            if not isinstance(value, dict) or not required <= value.keys(): raise ValueError()
+            if not re.fullmatch(r'[a-f0-9]{64}', value['source_tree_sha256']): raise ValueError()
+            if not re.fullmatch(r'[a-f0-9]{24}', value['build_id']): raise ValueError()
+            if not re.fullmatch(r'[a-f0-9]{40}|unversioned', value['source_commit']): raise ValueError()
+            return {key: value[key] for key in sorted(required)}
+        except (OSError, ValueError, TypeError, KeyError):
+            raise HostError('Packaged backend build identity is invalid. Reinstall a verified release; existing data was not changed.') from None
+    if getattr(sys, 'frozen', False):
+        raise HostError('Packaged backend build identity is missing. Reinstall a verified release; existing data was not changed.')
+    return {'application_version': '20.0.0', 'source_commit': 'development',
+        'source_tree_sha256': '', 'build_id': 'development'}
+
+
+def native_sdk_diagnostics():
+    """Import the actual native SDK without initializing or contacting a terminal.
+
+    No exception text, process path, terminal account or environment is returned.
+    The separate authenticated broker diagnostic performs read-only attachment.
+    """
+    import importlib
+    import platform
+    import struct
+    result = {'platform': platform.system(), 'python_architecture_bits': struct.calcsize('P') * 8,
+        'frozen': bool(getattr(sys, 'frozen', False)), 'terminal_initialized': False,
+        'account_queried': False, 'financial_transactions': 0}
+    if os.name != 'nt':
+        return {**result, 'module_available': False, 'code': 'MT5_WINDOWS_REQUIRED',
+            'message': 'The official MetaTrader5 Python SDK requires supported Windows x64.'}
+    try:
+        sdk = importlib.import_module('MetaTrader5')
+        version = str(getattr(sdk, '__version__', 'unknown'))
+        if not re.fullmatch(r'[A-Za-z0-9. +_-]{1,64}', version): version = 'unknown'
+        if not all(callable(getattr(sdk, key, None)) for key in ('initialize', 'shutdown', 'last_error', 'account_info', 'positions_get')):
+            return {**result, 'module_available': False, 'code': 'MT5_NATIVE_MODULE_INVALID',
+                'message': 'The bundled SDK does not expose the official native API. Reinstall the verified Windows release.'}
+        return {**result, 'module_available': True, 'code': 'MT5_NATIVE_IMPORT_OK', 'sdk_version': version,
+            'message': 'The actual running backend imported the official SDK; terminal attachment is a separate read-only test.'}
+    except ModuleNotFoundError:
+        return {**result, 'module_available': False, 'code': 'MT5_MODULE_MISSING',
+            'message': 'The running backend does not include the MetaTrader5 SDK. Reinstall the verified Windows release.'}
+    except (ImportError, OSError):
+        return {**result, 'module_available': False, 'code': 'MT5_NATIVE_LOAD_FAILED',
+            'message': 'The native MetaTrader5 dependency could not load. Use the verified x64 Windows installer and install required Windows runtimes.'}
+    except Exception:
+        return {**result, 'module_available': False, 'code': 'MT5_NATIVE_IMPORT_FAILED',
+            'message': 'The bundled MetaTrader5 SDK import failed. Run the read-only packaged diagnostics and reinstall the verified Windows release.'}
+
+
 @contextmanager
 def data_lease(directory: Path):
     """OS lock, released after a crash; a stale filename is not an active lease."""
@@ -189,7 +245,7 @@ def verify_snapshot(directory: Path):
     return False
 
 
-def backup_data(directory: Path, retain=7):
+def backup_data(directory: Path, retain=7, *, force=False):
     """One verified private snapshot/day, before migrations; never touches research DB."""
     database = directory / 'villaintrade.sqlite'
     if not database.is_file(): return {'created': False, 'reason': 'new_data_directory'}
@@ -197,7 +253,7 @@ def backup_data(directory: Path, retain=7):
     root = directory / 'desktop_backups'; restrict_directory(root)
     today = datetime.now(timezone.utc).strftime('%Y%m%d')
     key = directory / 'master.key'
-    for candidate in sorted(root.glob('native_*'), reverse=True):
+    for candidate in ([] if force else sorted(root.glob('native_*'), reverse=True)):
         # A copy can start before UTC midnight and complete after it. The
         # manifest's completion date is authoritative, not the folder label.
         try:
@@ -274,13 +330,16 @@ def install_desktop_controls(app, nonce: str, request_shutdown):
     from fastapi.responses import JSONResponse
     @app.middleware('http')
     async def desktop_controls(request, call_next):
-        if request.url.path == '/api/desktop/shutdown':
+        if request.url.path in ('/api/desktop/shutdown', '/api/desktop/diagnostics'):
             try: local = ipaddress.ip_address(request.client.host).is_loopback
             except (ValueError, AttributeError): local = request.client and request.client.host == 'testclient'
             forbidden = any(name == 'origin' or name == 'forwarded' or name.startswith('x-forwarded-') for name in request.headers)
             supplied = request.headers.get('x-vt-desktop-nonce', '')
-            if not local or forbidden or request.method != 'POST' or not nonce or not hmac.compare_digest(supplied, nonce):
+            expected_method = 'POST' if request.url.path.endswith('/shutdown') else 'GET'
+            if not local or forbidden or request.method != expected_method or not nonce or not hmac.compare_digest(supplied, nonce):
                 return JSONResponse({'detail': 'Native desktop control denied'}, status_code=403)
+            if request.url.path.endswith('/diagnostics'):
+                return JSONResponse({'build_identity': build_identity(), 'native_sdk': native_sdk_diagnostics()})
             asyncio.get_running_loop().call_later(.1, request_shutdown)
             return JSONResponse({'stopping': True, 'positions_closed': False})
         response = await call_next(request)
@@ -288,6 +347,8 @@ def install_desktop_controls(app, nonce: str, request_shutdown):
             raw = b''.join([chunk async for chunk in response.body_iterator])
             result = json.loads(raw)
             result['instance_id'] = hashlib.sha256(nonce.encode()).hexdigest()
+            result['build_identity'] = build_identity()
+            result['frozen'] = bool(getattr(sys, 'frozen', False))
             headers = dict(response.headers); headers.pop('content-length', None)
             return JSONResponse(result, headers=headers)
         return response

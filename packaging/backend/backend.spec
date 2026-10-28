@@ -11,8 +11,10 @@ try:
     sdk_datas, sdk_binaries, sdk_hidden = collect_all('MetaTrader5')
     hidden += sdk_hidden
 except ImportError:
-    pass
-data_files = [(str(root / 'public'), 'public')] + sdk_datas
+    import sys
+    if sys.platform == 'win32':
+        raise RuntimeError('Official MetaTrader5 SDK is required in every Windows release; refusing an incomplete frozen backend.')
+data_files = [(str(root / 'public'), 'public'), (str(root / 'packaging/backend/build-info/BUILD-IDENTITY.json'), '.')] + sdk_datas
 if (root / 'apps/mobile/dist/index.html').is_file():
     data_files.append((str(root / 'apps/mobile/dist'), 'apps/mobile/dist'))
 analysis = Analysis([str(root / 'backend_host.py')], pathex=[str(root)], binaries=sdk_binaries,

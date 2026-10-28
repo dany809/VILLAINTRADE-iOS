@@ -10,6 +10,12 @@ from functools import partial
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 import math
+import os
+from pathlib import Path
+import platform
+import struct
+import sys
+import weakref
 import re
 import time
 from typing import Any
@@ -33,12 +39,32 @@ FEED_ERRORS = {
     'PROVIDER_DATA_INVALID': (503, 'The provider returned incomplete or invalid market data.', 'Check another instrument and run Check feed. No price or candles were invented.'),
     'CANDLES_UNAVAILABLE': (503, 'No completed historical candles were returned for this instrument.', 'Check the exact broker symbol, enable it in Market Watch and load its history. Newly created pools may not have candle history yet.'),
     'TERMINAL_UNAVAILABLE': (503, 'The MT5 terminal could not supply market data.', 'Check that the official Windows MT5 terminal is running, connected and has this symbol in Market Watch.'),
+    'MT5_MODULE_MISSING': (503, 'The official MetaTrader5 Python module is missing.', 'Install the current VILLAINTRADE Windows release. A development Python installation does not repair the bundled application.'),
+    'MT5_NATIVE_LOAD_FAILED': (503, 'The MetaTrader5 native module could not load in this backend.', 'Use the x64 Windows installer and run Broker Diagnostics. Repair the Microsoft Visual C++ x64 runtime if its native DLL dependencies are unavailable.'),
+    'MT5_TERMINAL_MISSING': (503, 'The selected MT5 terminal executable was not found.', 'Select your installed terminal64.exe, usually C:\\Program Files\\HFM Metatrader 5\\terminal64.exe.'),
+    'MT5_PATH_INVALID': (422, 'The MT5 terminal path is invalid.', 'Browse to a local terminal64.exe file; do not select a directory, shortcut, URL, network share or command line.'),
+    'MT5_ARCHITECTURE_INVALID': (422, 'This terminal or backend is not Windows x64.', 'Select the 64-bit terminal64.exe and install the x64 VILLAINTRADE application.'),
+    'MT5_TERMINAL_AMBIGUOUS': (409, 'Several MT5 installations are available.', 'Select the intended HFM terminal64.exe explicitly. VILLAINTRADE will not guess which account to attach.'),
+    'MT5_INITIALIZATION_FAILED': (503, 'The official MT5 SDK could not initialize the selected terminal.', 'Open the selected terminal under the same Windows user, wait for it to finish updating, then run the read-only Broker Diagnostics test.'),
+    'MT5_AUTHENTICATION_FAILED': (503, 'The MT5 terminal rejected the broker login.', 'Check the selected broker server and credentials in the terminal. Attaching an already signed-in terminal does not require resubmitting a password.'),
+    'MT5_TERMINAL_DISCONNECTED': (503, 'The MT5 terminal is disconnected from its broker.', 'Check the terminal connection indicator and network. Monitoring resumes when the terminal reconnects; no orders are retried.'),
+    'MT5_SDK_COMMUNICATION_FAILED': (503, 'Communication with the native MT5 terminal failed.', 'Verify that VILLAINTRADE and MT5 run as the same Windows user and privilege level. Reconnect the selected terminal after the bounded cooldown.'),
+    'MT5_ACCOUNT_UNAVAILABLE': (503, 'The MT5 terminal returned no account information.', 'Sign in to the intended HFM account in the selected terminal and repeat the read-only connection test.'),
+    'MT5_ACCOUNT_MISMATCH': (409, 'The attached MT5 account does not match the requested account.', 'Select and sign in to the intended account, then reconnect. Account identifiers are omitted from diagnostics.'),
+    'MT5_ACCOUNT_CHANGED': (409, 'The terminal account changed after connection.', 'Reconnect explicitly to confirm the intended account. Existing account snapshots are not replaced with another account silently.'),
+    'MT5_POSITIONS_UNAVAILABLE': (503, 'MT5 position synchronization failed.', 'Wait for the terminal to reconnect and run the read-only connection test. Missing positions are never treated as an empty account.'),
+    'MT5_HISTORY_UNAVAILABLE': (503, 'MT5 deal history synchronization failed.', 'Open the terminal Account History tab, allow it to load, and repeat the read-only connection test.'),
+    'MT5_SYMBOLS_UNAVAILABLE': (503, 'The terminal returned no instrument list.', 'Wait for terminal synchronization and check Market Watch in the selected terminal.'),
+    'MT5_MARKET_DATA_UNAVAILABLE': (503, 'The terminal returned no tick for this instrument.', 'Check the exact broker symbol, Market Watch and the broker market session. No live quote was invented.'),
+    'MT5_SESSION_REPLACED': (409, 'This MT5 connection was replaced by another connection.', 'Use the current connection or reconnect explicitly. An older adapter cannot reinitialize or shut down the active terminal.'),
+    'MT5_CONNECTION_CLOSED': (409, 'This MT5 adapter is disconnected.', 'Reconnect the broker explicitly before monitoring resumes.'),
+
 }
 
 
 class BrokerError(RuntimeError):
     """Internal cause plus a fixed, credential-safe public diagnostic."""
-    def __init__(self, message, *, code=None, provider_status=None):
+    def __init__(self, message, *, code=None, provider_status=None, sdk_code=None, diagnostic_stage=None, retryable=None, retry_after=None):
         super().__init__(message)
         if code is None:
             text = str(message)
@@ -60,12 +86,19 @@ class BrokerError(RuntimeError):
                 code = 'PROVIDER_DATA_INVALID'
         self.code = code if code in FEED_ERRORS else 'PROVIDER_DATA_INVALID'
         self.provider_status = provider_status if isinstance(provider_status, int) and 100 <= provider_status <= 599 else None
+        self.sdk_code = sdk_code if isinstance(sdk_code, int) and not isinstance(sdk_code, bool) else None
+        self.diagnostic_stage = diagnostic_stage if diagnostic_stage in ('module', 'path', 'initialize', 'authentication', 'terminal', 'account_info', 'positions_get', 'history_deals_get', 'symbols_get', 'symbol_info_tick', 'sdk_call', 'session') else None
+        self.retryable = retryable if isinstance(retryable, bool) else None
+        self.retry_after = min(60.0, max(0.0, float(retry_after))) if isinstance(retry_after, (float, int)) and math.isfinite(retry_after) else None
 
     def public(self):
         status, detail, hint = FEED_ERRORS[self.code]
         value = {'detail': detail, 'code': self.code, 'hint': hint}
         if self.provider_status is not None:
             value['provider_status'] = self.provider_status
+        for key in ('sdk_code', 'diagnostic_stage', 'retryable', 'retry_after'):
+            if getattr(self, key) is not None:
+                value[key] = getattr(self, key)
         return status, value
 class ExecutionUnknown(BrokerError):
     """Submission may have reached provider. Reconcile, never automatically retry."""
@@ -259,61 +292,300 @@ class OandaBroker:
             out.append({'client_id':cid,'broker_order_id':str(r.get('orderID',r.get('id'))),'status':'filled','symbol':r.get('instrument'),'side':'buy' if units>0 else 'sell','units':abs(units),'filled_units':abs(units),'timestamp':timestamp(r['time']),'filled_price':finite(r.get('price'),'price',positive=True),'event_id':str(r.get('id')),'account_id':self.account_id,'pnl_currency':None,'realized_pnl':finite(r['pl'],'pl') if 'pl' in r else None,'fees':None,'commission':finite(r['commission'],'commission') if 'commission' in r else None,'pnl_verified':False,'costs_verified':False,'source':self.source})
         return out
 
-# The MetaTrader5 native SDK maintains process-global IPC/terminal state.
-# Keep initialization, reads and shutdown on the same dedicated worker thread.
-# asyncio.to_thread may choose a different worker for consecutive calls.
+# The official SDK has process-global IPC state. An instance lock alone cannot
+# protect it: a candidate connection can replace the terminal while an older
+# adapter polls or shuts it down. Execute initialization AND the requested read
+# atomically on the same dedicated native worker, with an explicit session owner.
 _MT5_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="vt-mt5-sdk")
+_MT5_SESSIONS = weakref.WeakKeyDictionary()
 
 
 async def _mt5_sdk_call(fn, *args, **kwargs):
     loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(_MT5_EXECUTOR, partial(fn, *args, **kwargs))
+    # Shield the native operation: a UI cancellation must not cancel queued
+    # cleanup or pretend to interrupt a running native IPC call.
+    future = loop.run_in_executor(_MT5_EXECUTOR, partial(fn, *args, **kwargs))
+    future.add_done_callback(lambda done: done.exception() if not done.cancelled() else None)
+    return await asyncio.shield(future)
+
+
+def _mt5_last_code(module):
+    """Called only on the SDK worker. Never expose native free-form error text."""
+    try:
+        value = module.last_error()[0]
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+    except Exception:
+        return None
+
+
+def _load_mt5_module():
+    try:
+        import MetaTrader5 as mt5
+    except ModuleNotFoundError as exc:
+        code = 'MT5_MODULE_MISSING' if exc.name == 'MetaTrader5' else 'MT5_NATIVE_LOAD_FAILED'
+        raise BrokerError('Official MT5 module unavailable', code=code, diagnostic_stage='module', retryable=False) from None
+    except (ImportError, OSError, RuntimeError):
+        raise BrokerError('Official MT5 native module unavailable', code='MT5_NATIVE_LOAD_FAILED', diagnostic_stage='module', retryable=False) from None
+    if struct.calcsize('P') != 8:
+        raise BrokerError('MT5 requires x64 process', code='MT5_ARCHITECTURE_INVALID', diagnostic_stage='module', retryable=False)
+    return mt5
+
+
+async def mt5_sdk_diagnostics():
+    """Actual native import inside this process; never initializes a terminal."""
+    def probe():
+        base = {'read_only': True, 'frozen': bool(getattr(sys, 'frozen', False)),
+                'python_version': platform.python_version(), 'process_bits': struct.calcsize('P') * 8,
+                'platform': platform.system()}
+        try:
+            module = _load_mt5_module()
+            return {**base, 'native_loaded': True, 'sdk_version': str(getattr(module, '__version__', 'unknown'))[:64],
+                    'code': None, 'terminal_connected': None,
+                    'message': 'Native SDK imported in this backend; terminal authentication was not tested.'}
+        except BrokerError as exc:
+            return {**base, 'native_loaded': False, **exc.public()[1]}
+    return await _mt5_sdk_call(probe)
+
+
+def validate_mt5_terminal_path(value):
+    """Accept a local, real Windows x64 terminal executable, never shell input."""
+    if not isinstance(value, str) or not value.strip() or len(value) > 4096 or '\x00' in value:
+        raise BrokerError('Invalid MT5 executable path', code='MT5_PATH_INVALID', diagnostic_stage='path', retryable=False)
+    value = value.strip()
+    path = Path(value)
+    if value.startswith(('\\\\', '//')) or not path.is_absolute() or path.name.lower() != 'terminal64.exe':
+        code = 'MT5_ARCHITECTURE_INVALID' if path.name.lower() == 'terminal.exe' else 'MT5_PATH_INVALID'
+        raise BrokerError('Invalid MT5 executable selection', code=code, diagnostic_stage='path', retryable=False)
+    try:
+        path = path.resolve(strict=True)
+        if not path.is_file():
+            raise BrokerError('MT5 executable is not a file', code='MT5_PATH_INVALID', diagnostic_stage='path', retryable=False)
+        with path.open('rb') as handle:
+            header = handle.read(64)
+            if len(header) != 64 or header[:2] != b'MZ':
+                raise BrokerError('MT5 executable is not a PE file', code='MT5_PATH_INVALID', diagnostic_stage='path', retryable=False)
+            offset = int.from_bytes(header[60:64], 'little')
+            if offset < 64 or offset > 16 * 1024 * 1024:
+                raise BrokerError('MT5 executable has an invalid PE header', code='MT5_PATH_INVALID', diagnostic_stage='path', retryable=False)
+            handle.seek(offset)
+            pe = handle.read(6)
+            if pe[:4] != b'PE\0\0':
+                raise BrokerError('MT5 executable has no PE header', code='MT5_PATH_INVALID', diagnostic_stage='path', retryable=False)
+            if pe[4:6] != b'\x64\x86':
+                raise BrokerError('MT5 executable is not x64', code='MT5_ARCHITECTURE_INVALID', diagnostic_stage='path', retryable=False)
+    except FileNotFoundError:
+        raise BrokerError('MT5 executable missing', code='MT5_TERMINAL_MISSING', diagnostic_stage='path', retryable=False) from None
+    except OSError:
+        raise BrokerError('MT5 executable unreadable', code='MT5_PATH_INVALID', diagnostic_stage='path', retryable=False) from None
+    return str(path)
 
 
 class MT5Broker:
-    """Official local MetaTrader5 terminal integration. HFM uses its real MT5 server.
+    """Official local MT5 integration with one process-global native session.
 
-    Calls are serialized per instance. Broker credentials are never sent to AI.
-    MT4 has no equivalent public official Python API and is not emulated here.
+    Replacement is deliberate. A retired adapter can neither reinitialize nor
+    shut down a newer session. Credentials stay in the encrypted broker layer.
+    Read reconnection is bounded; transaction submissions are never retried.
     """
-    source='metatrader5-terminal'
-    def __init__(self,login=None,password=None,server=None,path=None,*,module=None):
-        self.login=login;self._password=password;self.server=server;self.path=path;self._module=module;self._lock=asyncio.Lock();self._ready=False
-    async def _call(self,name,*args,**kwargs):
+    source = 'metatrader5-terminal'
+
+    def __init__(self, login=None, password=None, server=None, path=None, *, module=None):
+        self.login = login
+        self._password = password
+        self.server = server
+        self.path = path or None
+        self._module = module
+        self._injected_module = module is not None
+        self._lock = asyncio.Lock()
+        self._ready = False
+        self._closed = False
+        self._replaced = False
+        self._account_identity = None
+        self._selection = 'explicit' if path else 'sdk_auto_attach'
+        self._last_sdk_code = None
+        self._retry_at = 0.0
+        self._initializations = 0
+        self._last_failure = None
+
+    def _worker_module(self):
+        if self._module is None:
+            self._module = _load_mt5_module()
+        return self._module
+
+    def _worker_failure(self, code, stage, *, retryable=False, retry_after=None):
+        self._last_sdk_code = _mt5_last_code(self._module)
+        if self._last_sdk_code == -6:
+            code = 'MT5_AUTHENTICATION_FAILED'
+            stage = 'authentication'
+            retryable = False
+        elif self._last_sdk_code in (-10000, -10001, -10002, -10003, -10004, -10005):
+            code = 'MT5_SDK_COMMUNICATION_FAILED'
+            retryable = True
+            # The next idempotent read may reconnect, once, after a cooldown.
+            # The worker serializes that reinitialization with all other calls.
+            self._ready = False
+            self._retry_at = time.monotonic() + 1.0
+            retry_after = 1.0
+        error = BrokerError('MT5 ' + stage + ' failed', code=code,
+                            sdk_code=self._last_sdk_code, diagnostic_stage=stage,
+                            retryable=retryable, retry_after=retry_after)
+        self._last_failure = error
+        return error
+
+    def _worker_initialize(self, module):
+        if self._closed:
+            raise BrokerError('MT5 adapter closed', code='MT5_CONNECTION_CLOSED', diagnostic_stage='session', retryable=False)
+        state = _MT5_SESSIONS.get(module)
+        owner = state() if state is not None else None
+        if self._replaced or (self._ready and owner is not self):
+            self._ready = False
+            raise BrokerError('MT5 session replaced', code='MT5_SESSION_REPLACED', diagnostic_stage='session', retryable=False)
+        if self._ready:
+            return
+        if time.monotonic() < self._retry_at:
+            error = self._last_failure
+            raise BrokerError('MT5 reconnect cooldown', code=error.code if error else 'MT5_SDK_COMMUNICATION_FAILED',
+                              sdk_code=self._last_sdk_code, diagnostic_stage=error.diagnostic_stage if error else 'session',
+                              retryable=error.retryable if error else True, retry_after=self._retry_at-time.monotonic())
+        options = {'timeout': 10000}
+        if self.login is not None:
+            try:
+                if isinstance(self.login, bool) or int(self.login) <= 0:
+                    raise ValueError()
+                options['login'] = int(self.login)
+            except (ValueError, TypeError, OverflowError):
+                raise BrokerError('MT5 login must be a positive integer', code='MT5_AUTHENTICATION_FAILED', diagnostic_stage='authentication', retryable=False) from None
+        if self._password:
+            options['password'] = self._password
+        if self.server:
+            options['server'] = self.server
+        if self.path:
+            self.path = validate_mt5_terminal_path(self.path)
+        elif not self._injected_module and os.name == 'nt':
+            from .services import mt5_availability
+            paths = mt5_availability()['terminal_paths']
+            if len(paths) > 1:
+                raise BrokerError('Explicit MT5 installation required', code='MT5_TERMINAL_AMBIGUOUS', diagnostic_stage='path', retryable=False)
+            if len(paths) == 1:
+                self.path = validate_mt5_terminal_path(paths[0])
+                self._selection = 'single_installation'
+        # initialize can replace IPC state even when it fails. Invalidate the
+        # previous owner first, so it cannot unknowingly poll another account.
+        if owner is not None and owner is not self:
+            owner._ready = False
+            owner._replaced = True
+        _MT5_SESSIONS[module] = weakref.ref(self)
+        try:
+            self._initializations += 1
+            ok = module.initialize(*([self.path] if self.path else []), **options)
+        except Exception:
+            self._retry_at = time.monotonic() + 1.0
+            raise self._worker_failure('MT5_INITIALIZATION_FAILED', 'initialize', retryable=True, retry_after=1.0) from None
+        if not ok:
+            self._retry_at = time.monotonic() + 1.0
+            raise self._worker_failure('MT5_INITIALIZATION_FAILED', 'initialize', retryable=True, retry_after=1.0)
+        self._ready = True
+        self._retry_at = 0.0
+        self._last_failure = None
+
+    def _worker_call(self, name, args, kwargs):
+        module = self._worker_module()
+        self._worker_initialize(module)
+        # The terminal normally reconnects itself. Do not repeatedly shut down
+        # or reinitialize a valid IPC session because the broker is offline.
+        terminal_fn = getattr(module, 'terminal_info', None)
+        if callable(terminal_fn):
+            try:
+                terminal = terminal_fn()
+            except Exception:
+                raise self._worker_failure('MT5_SDK_COMMUNICATION_FAILED', 'terminal', retryable=True) from None
+            if terminal is None:
+                raise self._worker_failure('MT5_SDK_COMMUNICATION_FAILED', 'terminal', retryable=True)
+            if getattr(terminal, 'connected', None) is False:
+                raise BrokerError('MT5 terminal disconnected', code='MT5_TERMINAL_DISCONNECTED',
+                                  sdk_code=_mt5_last_code(module), diagnostic_stage='terminal', retryable=True, retry_after=2.0)
+        fn = getattr(module, name, None)
+        if not callable(fn):
+            raise BrokerError('MT5 SDK function unavailable', code='MT5_NATIVE_LOAD_FAILED', diagnostic_stage='module', retryable=False)
+        try:
+            result = fn(*args, **kwargs)
+        except Exception:
+            raise self._worker_failure('MT5_SDK_COMMUNICATION_FAILED', 'sdk_call', retryable=name != 'order_send') from None
+        failure_codes = {'account_info': 'MT5_ACCOUNT_UNAVAILABLE', 'positions_get': 'MT5_POSITIONS_UNAVAILABLE',
+                         'history_deals_get': 'MT5_HISTORY_UNAVAILABLE', 'symbols_get': 'MT5_SYMBOLS_UNAVAILABLE',
+                         'symbol_info_tick': 'MT5_MARKET_DATA_UNAVAILABLE'}
+        if result is None and name in failure_codes:
+            raise self._worker_failure(failure_codes[name], name, retryable=True)
+        return result
+
+    async def _call(self, name, *args, **kwargs):
         async with self._lock:
-            if self._module is None:
-                try:import MetaTrader5 as mt5
-                except ImportError:raise BrokerError('MetaTrader5 package and Windows terminal required') from None
-                self._module=mt5
-            mt5=self._module
-            if not self._ready:
-                options={}
-                if self.login is not None:options['login']=int(self.login)
-                if self._password:options['password']=self._password
-                if self.server:options['server']=self.server
-                try:ok=await asyncio.wait_for(_mt5_sdk_call(mt5.initialize,*([self.path] if self.path else []),**options),timeout=15)
-                except asyncio.TimeoutError:raise BrokerError('MetaTrader5 initialization timed out') from None
-                if not ok:
-                    failure=mt5.last_error()[0] if callable(getattr(mt5,'last_error',None)) else None
-                    raise BrokerError('MetaTrader5 initialization/authentication failed',code='PROVIDER_AUTH_FAILED' if failure==-6 else 'TERMINAL_UNAVAILABLE')
-                self._ready=True
-            fn=getattr(mt5,name,None)
-            if fn is None:raise BrokerError('MetaTrader5 function unavailable')
-            try:return await asyncio.wait_for(_mt5_sdk_call(fn,*args,**kwargs),timeout=15)
-            except Exception:raise BrokerError('MetaTrader5 terminal operation failed') from None
+            try:
+                return await asyncio.wait_for(_mt5_sdk_call(self._worker_call, name, args, kwargs), timeout=20)
+            except asyncio.TimeoutError:
+                raise BrokerError('MT5 native request timed out', code='MT5_SDK_COMMUNICATION_FAILED',
+                                  diagnostic_stage='sdk_call', retryable=True, retry_after=2.0) from None
+
+    def _worker_close(self):
+        self._closed = True
+        module = self._module
+        state = _MT5_SESSIONS.get(module) if module is not None else None
+        owner = state() if state is not None else None
+        if owner is self:
+            try:
+                shutdown = getattr(module, 'shutdown', None)
+                if callable(shutdown):
+                    shutdown()
+            finally:
+                _MT5_SESSIONS.pop(module, None)
+        self._ready = False
+        self._password = None
+
     async def close(self):
         async with self._lock:
-            if self._module is not None and self._ready:
-                try:await asyncio.wait_for(_mt5_sdk_call(self._module.shutdown),timeout=5)
-                except Exception:pass
-            self._ready=False
-            self._password=None
+            try:
+                await asyncio.wait_for(_mt5_sdk_call(self._worker_close), timeout=20)
+            except Exception:
+                # Credentials are forgotten even if the native process stalled.
+                self._ready = False
+                self._password = None
+                self._closed = True
+
+    async def diagnostics(self):
+        """Authenticated callers get safe read-only probes, never account IDs."""
+        result = {'provider': 'mt5', 'read_only': True, 'source': self.source,
+                  'frozen': bool(getattr(sys, 'frozen', False)), 'process_bits': struct.calcsize('P') * 8,
+                  'terminal_selection': self._selection, 'checks': [], 'status': 'connected'}
+        operations = [('account', self.account), ('positions', self.positions),
+                      ('history', self.history), ('instruments', self.instruments)]
+        for name, operation in operations:
+            try:
+                data = await operation()
+                check = {'name': name, 'status': 'passed'}
+                if isinstance(data, list):
+                    check['count'] = len(data)
+                result['checks'].append(check)
+            except BrokerError as exc:
+                result['checks'].append({'name': name, 'status': 'failed', **exc.public()[1]})
+                result['status'] = 'failed'
+                # Missing authentication/session/native libraries cannot be
+                # repaired by hammering three more terminal calls.
+                if exc.code not in ('MT5_HISTORY_UNAVAILABLE', 'MT5_SYMBOLS_UNAVAILABLE', 'MT5_POSITIONS_UNAVAILABLE'):
+                    break
+        result['terminal_selection'] = self._selection
+        result['sdk_version'] = str(getattr(self._module, '__version__', 'unknown'))[:64]
+        result['initialization_count'] = self._initializations
+        result['sdk_code'] = self._last_sdk_code
+        return result
 
     async def account(self):
         a=await self._call('account_info')
-        if a is None:
-            self._ready=False
-            raise BrokerError('MT5 account unavailable',code='TERMINAL_UNAVAILABLE')
+        identity = (str(a.login), str(getattr(a, 'server', '')))
+        if (self.login is not None and str(a.login) != str(int(self.login))) or (self.server and getattr(a, 'server', None) and str(a.server).casefold() != str(self.server).casefold()):
+            raise BrokerError('MT5 account identity mismatch', code='MT5_ACCOUNT_MISMATCH', diagnostic_stage='account_info', retryable=False)
+        if self._account_identity is not None and identity != self._account_identity:
+            raise BrokerError('MT5 account changed', code='MT5_ACCOUNT_CHANGED', diagnostic_stage='account_info', retryable=False)
+        self._account_identity = identity
         return {'account_id':str(a.login),'currency':a.currency,'balance':finite(a.balance,'balance'),'equity':finite(a.equity,'equity'),'available_margin':finite(a.margin_free,'available_margin'),'free_margin':finite(a.margin_free,'free_margin'),'margin_used':finite(a.margin,'margin_used',nonnegative=True),'unrealized_pnl':finite(a.profit,'profit'),'unrealized_pnl_verified':True,'source':self.source,'timestamp':time.time(),'positions_verified':False,'open_risk_amount':None}
     async def positions(self):
         rows=await self._call('positions_get')

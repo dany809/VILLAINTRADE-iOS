@@ -74,18 +74,34 @@ function notification(event, now=Date.now()/1000) {
   return {id:String(event.id),kind:event.kind,title:copy[0],body:copy[1]};
 }
 function checkPort(port) {return new Promise((resolve,reject)=>{const server=net.createServer();server.once('error',()=>reject(new Error('The selected local port is already in use. Stop the older VILLAINTRADE backend or choose another desktop port.')));server.listen({host:'127.0.0.1',port,exclusive:true},()=>server.close(resolve));});}
+function verifyBuildIdentity(data,expected){
+  if(!expected)return true; // Source development has no packaged identity.
+  const actual=data?.build_identity;
+  return !!actual && ['build_id','source_commit','source_tree_sha256','application_version'].every(key=>typeof expected[key]==='string'&&actual[key]===expected[key]);
+}
 
 class BackendSupervisor extends EventEmitter {
-  constructor({command,args=[],env={},spawnFn=spawn,fetchFn=fetch,readyTimeout=90000,stopTimeout=15000,crashLimit=3,retryDelay=n=>Math.min(1000*2**n,15000)}) {
-    super();Object.assign(this,{command,args,env,spawnFn,fetchFn,readyTimeout,stopTimeout,crashLimit,retryDelay});
-    this.child=null;this.stopping=false;this.retries=[];this.timer=null;this.ready=false;this.options=null;
+  constructor({command,args=[],env={},spawnFn=spawn,fetchFn=fetch,expectedBuildIdentity=null,readyTimeout=90000,stopTimeout=15000,crashLimit=3,retryDelay=n=>Math.min(1000*2**n,15000)}) {
+    super();Object.assign(this,{command,args,env,spawnFn,fetchFn,expectedBuildIdentity,readyTimeout,stopTimeout,crashLimit,retryDelay});
+    this.child=null;this.stopping=false;this.retries=[];this.timer=null;this.ready=false;this.options=null;this.startPromise=null;this.generation=0;this.health=null;
   }
   status(phase, detail) {this.emit('status',{phase,detail,time:Date.now()});}
-  async start(options) {
+  start(options){
+    // IPC, startup and a crash-recovery timer can request launch together. Share
+    // the complete readiness operation, including the asynchronous port check.
+    if(this.startPromise)return this.startPromise;
+    if(this.child)return Promise.resolve();
+    const pending=this._start(options);
+    this.startPromise=pending.finally(()=>{this.startPromise=null;});
+    return this.startPromise;
+  }
+  async _start(options) {
     if (this.child) return;
-    this.options=options;this.stopping=false;this.ready=false;
+    this.options=options;this.stopping=false;this.ready=false;this.health=null;
+    const generation=++this.generation;
     const {port,dataDir}=options;
     await checkPort(port);
+    if(this.stopping||generation!==this.generation)return;
     this.nonce=crypto.randomBytes(32).toString('hex');this.instanceId=crypto.createHash('sha256').update(this.nonce).digest('hex');
     this.url='http://127.0.0.1:'+port;this.status('STARTING','Starting and verifying the managed local backend…');
     const child=this.spawnFn(this.command,[...this.args,'--port',String(port),'--data-dir',dataDir,'--parent-pid',String(process.pid)],{
@@ -111,27 +127,37 @@ class BackendSupervisor extends EventEmitter {
         const response=await this.fetchFn(this.url+'/api/final/health',{signal:AbortSignal.timeout(1500),redirect:'error'});
         const data=await response.json();
         if (response.ok && data.app==='VILLAINTRADE' && data.instance_id===this.instanceId) {
+          if(!verifyBuildIdentity(data,this.expectedBuildIdentity))throw new Error('BUILD_IDENTITY_MISMATCH');
+          this.health={build_identity:data.build_identity||null,version:data.version||null,packaged:data.packaged??null};
           this.ready=true;this.status('READY','Local backend verified. Your existing account and research controls are available.');this.emit('ready',this.url);return;
         }
         if (response.ok && data.instance_id!==this.instanceId) throw new Error('IDENTITY_MISMATCH');
-      } catch(error) {if (error.message==='IDENTITY_MISMATCH') {await this.stop();throw new Error('A different service answered on the selected port. VILLAINTRADE refused to attach.');}}
+      } catch(error) {if (['IDENTITY_MISMATCH','BUILD_IDENTITY_MISMATCH'].includes(error.message)) {await this.stop();throw new Error(error.message==='BUILD_IDENTITY_MISMATCH'?'The installed backend build does not match this desktop release. Reinstall the complete current installer; your account data has not been reset.':'A different service answered on the selected port. VILLAINTRADE refused to attach.');}}
       await new Promise(resolve=>setTimeout(resolve,200));
     }
     if (this.child===child && !this.stopping) {await this.stop();throw new Error('Backend readiness timed out. Check the selected data folder, matching master.key, installed dependencies and database health.');}
     if(launchFailed)throw new Error('The managed backend executable could not be launched. Reinstall the complete signed application or check antivirus quarantine.');
   }
   async stop() {
-    this.stopping=true;clearTimeout(this.timer);this.timer=null;this.ready=false;
+    this.stopping=true;this.generation++;clearTimeout(this.timer);this.timer=null;this.ready=false;
     const child=this.child;if (!child)return;
     this.status('STOPPING','Saving state and stopping the backend…');
-    try {await this.fetchFn(this.url+'/api/desktop/shutdown',{method:'POST',headers:{'X-VT-Desktop-Nonce':this.nonce},signal:AbortSignal.timeout(2000),redirect:'error'});} catch {}
-    if (this.child===child) await new Promise(resolve=>{
-      const timer=setTimeout(()=>{child.kill();resolve();},this.stopTimeout);
-      child.once('exit',()=>{clearTimeout(timer);resolve();});
+    // Register before requesting shutdown: a fast graceful exit must not be
+    // missed, and a replacement must not start until the old process is gone.
+    const exited=new Promise((resolve,reject)=>{
+      let forceTimer;
+      const deadline=setTimeout(()=>{
+        child.kill();
+        forceTimer=setTimeout(()=>reject(new Error('The previous backend did not exit. Close it before retrying; a second writer was not started.')),5000);
+      },this.stopTimeout);
+      child.once('exit',()=>{clearTimeout(deadline);clearTimeout(forceTimer);resolve();});
+      if(child.exitCode!==null||child.signalCode){clearTimeout(deadline);resolve();}
     });
+    try {await this.fetchFn(this.url+'/api/desktop/shutdown',{method:'POST',headers:{'X-VT-Desktop-Nonce':this.nonce},signal:AbortSignal.timeout(2000),redirect:'error'});} catch {}
+    await exited;
     if (this.child===child) this.child=null;
   }
-  async retry() {this.retries=[];await this.stop();await this.start(this.options);}
+  async retry() {this.retries=[];await this.stop();await this.startPromise;await this.start(this.options);}
 }
 
-module.exports={DEFAULTS,SettingsStore,normalizeSettings,visibleBounds,safeUpdateURL,trustedPage,notification,checkPort,BackendSupervisor};
+module.exports={DEFAULTS,SettingsStore,normalizeSettings,visibleBounds,safeUpdateURL,trustedPage,notification,checkPort,verifyBuildIdentity,BackendSupervisor};

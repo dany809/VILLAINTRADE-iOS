@@ -23,25 +23,43 @@ async function run(){
   fs.writeFileSync(path.join(nativeDirectory,'desktop-settings.json'),JSON.stringify({dataDir:backendDirectory,port,closeToTray:false,notifications:false,launchAtLogin:false}),{mode:0o600});
   const args=installed?[]:[path.resolve(__dirname,'..')];args.push('--user-data-dir='+nativeDirectory);
   if(process.platform==='linux')args.push('--no-sandbox');
-  app=await electron.launch({executablePath:installed||require('electron'),args,cwd:path.resolve(__dirname,'..'),timeout:90000,chromiumSandbox:process.platform!=='linux',env:{...process.env,VT_DESKTOP_TEST_MODE:installed?'0':'1',VT_DESKTOP_TEST_USER_DATA_DIR:nativeDirectory,VT_DESKTOP_TEST_DATA_DIR:backendDirectory,VT_DESKTOP_TEST_PORT:String(port),VT_AI_PROVIDER:'ollama',VT_AI_MODEL:'',VT_AI_API_KEY:'',GROQ_API_KEY:'',VT_ENABLE_LIVE_EXECUTION:'false',VT_RESEARCH30_DB_PATH:path.join(tmp,'unavailable-original-study.sqlite')}});
+  const launchOptions={executablePath:installed||require('electron'),args,cwd:path.resolve(__dirname,'..'),timeout:90000,chromiumSandbox:process.platform!=='linux',env:{...process.env,VT_DESKTOP_TEST_MODE:installed?'0':'1',VT_DESKTOP_TEST_USER_DATA_DIR:nativeDirectory,VT_DESKTOP_TEST_DATA_DIR:backendDirectory,VT_DESKTOP_TEST_PORT:String(port),VT_AI_PROVIDER:'ollama',VT_AI_MODEL:'',VT_AI_API_KEY:'',GROQ_API_KEY:'',VT_ENABLE_LIVE_EXECUTION:'false',VT_RESEARCH30_DB_PATH:path.join(tmp,'unavailable-original-study.sqlite')}};
+  app=await electron.launch(launchOptions);
   const identity=await app.evaluate(({app})=>({packaged:app.isPackaged,userData:app.getPath('userData'),version:app.getVersion(),platform:process.platform,noSandbox:app.commandLine.hasSwitch('no-sandbox')}));
   const resolvedUser=path.resolve(identity.userData),resolvedExpected=path.resolve(nativeDirectory);
   assert.equal(process.platform==='win32'?resolvedUser.toLowerCase():resolvedUser,process.platform==='win32'?resolvedExpected.toLowerCase():resolvedExpected,'Electron must honor the isolated user-data profile');
   assert.equal(identity.packaged,!!installed,'Packaged acceptance must launch actual installed executable');
   if(process.platform==='win32')assert.equal(identity.noSandbox,false,'Windows acceptance must preserve Chromium sandbox');
   checks.push('Application identity and isolated user-data directory verified before account setup');
-  const window=await app.firstWindow();window.on('pageerror',e=>errors.push(e.message));
+  let window=await app.firstWindow();window.on('pageerror',e=>errors.push(e.message));
   await window.waitForURL('http://127.0.0.1:'+port+'/',{timeout:120000});
   await window.locator('#auth-dialog').waitFor({state:'visible'});checks.push(installed?'Installed native window automatically starts its actual bundled frozen backend':'Native development window automatically starts an actual isolated Python backend');
   const exposure=await window.evaluate(()=>({node:typeof require,process:typeof process,native:typeof window.villaintradeDesktop}));if(exposure.node!=='undefined'||exposure.process!=='undefined'||exposure.native!=='object')throw new Error('Renderer isolation failed');checks.push('Node and process unavailable to the renderer; only the narrow native bridge is exposed');
   const password='Native-e2e-'+crypto.randomUUID();await window.locator('#auth-password').fill(password);await window.locator('#auth-submit').click();
   await window.locator('#totp-enrollment').waitFor({state:'visible'});const secret=(await window.locator('#totp-secret').innerText()).trim();await window.locator('#totp-code').fill(code(secret));await window.locator('#totp-form button[type=submit]').click();await window.locator('#auth-dialog').waitFor({state:'visible'});await window.locator('#auth-password').fill(password);await window.locator('#auth-totp').fill(code(secret,30));await window.locator('#auth-submit').click();await window.locator('#auth-dialog').waitFor({state:'hidden'});checks.push('Real password setup, authenticator enrollment and two-factor login succeed in the native window');
+  const nativeIdentity=await window.evaluate(()=>window.villaintradeDesktop.get());
+  if(installed){assert.ok(nativeIdentity.expectedBackendIdentity?.build_id);assert.deepEqual(nativeIdentity.backendIdentity,nativeIdentity.expectedBackendIdentity);checks.push('Installed backend source/build identity matches the desktop package metadata');}
+  let rememberedSaved=false;
+  if(process.platform==='win32'){
+    assert.equal(nativeIdentity.rememberedLogin.available,true,'Actual Windows DPAPI storage must be available');
+    await window.evaluate(async()=>{const token=sessionStorage.getItem('vt_session');const response=await fetch('/api/final/auth/device/enroll',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:'{}'});if(!response.ok)throw new Error('Device enrollment failed: '+response.status);const result=await response.json();await window.villaintradeDesktop.rememberDevice({device_token:result.device_token,expires_at:result.expires_at});});
+    assert.equal((await window.evaluate(()=>window.villaintradeDesktop.get())).rememberedLogin.saved,true);
+    const files=fs.readdirSync(nativeDirectory).filter(name=>/^remembered-device-[a-f0-9]{64}\.bin$/.test(name));assert.equal(files.length,1);
+    const encrypted=fs.readFileSync(path.join(nativeDirectory,files[0]));assert.ok(encrypted.length>20);assert.equal(encrypted.includes(Buffer.from(password)),false);assert.equal(encrypted.includes(Buffer.from('device_token')),false);
+    rememberedSaved=true;checks.push('Actual Windows safeStorage/DPAPI encrypts an opt-in revocable device credential; no password or plaintext credential is persisted');
+  }else{checks.push('Remembered-login availability reports actual platform secure-store support; no plaintext fallback used');}
   await window.locator('.nav[data-page=agents]').click();await window.waitForFunction(()=>window.VT_V11_AGENTS&&window.VT_V11_AGENTS.ready());if(await window.locator('#const-stage .node').count()!==6)throw new Error('Original planetary agents missing');checks.push('Unchanged V11 planetary renderer displays all six individual agents');
   for(const name of ['command','warroom','markets','accounts','strategy','performance','security','research']){await window.locator('.nav[data-page='+name+']').click();await window.locator('#page-'+name).waitFor({state:'visible'});if(!await window.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))throw new Error('Native layout overflow: '+name);}checks.push('All nine existing workspaces render in the native desktop window without horizontal overflow');
   await window.locator('.nav[data-page=research]').click();await window.locator('#research-health').filter({hasText:'JOURNAL_UNAVAILABLE'}).waitFor({state:'visible'});if(fs.existsSync(path.join(tmp,'unavailable-original-study.sqlite')))throw new Error('Original journal replaced');checks.push('Research30 missing-journal state is honest and creates no replacement study');
   await window.locator('.nav[data-page=warroom]').click();await window.locator('#warroom-message').fill(fixtureMessage);await window.locator('#warroom-message-form button[type=submit]').click();
   await window.waitForFunction(async message=>{const token=sessionStorage.getItem('vt_session');const response=await fetch('/api/final/warroom',{headers:{Authorization:'Bearer '+token}});return response.ok&&(await response.json()).messages.some(event=>event.kind==='user_message'&&event.payload?.message===message);},fixtureMessage);
   checks.push('Credential-free engineering message persisted in actual authenticated War Room journal');
+  const previousBackend=await window.evaluate(async()=>{const state=await window.villaintradeDesktop.get();return state.backendProcessId;});assert.ok(Number.isInteger(previousBackend));
+  process.kill(previousBackend);
+  await window.waitForFunction(async old=>{const current=await window.villaintradeDesktop.get();return current.backendReady&&current.backendProcessId!==old;},previousBackend,{timeout:60000});
+  await window.waitForFunction(async message=>{const token=sessionStorage.getItem('vt_session');if(!token)return false;try{const response=await fetch('/api/final/warroom',{headers:{Authorization:'Bearer '+token}});return response.ok&&(await response.json()).messages.some(event=>event.payload?.message===message);}catch{return false;}},fixtureMessage,{timeout:60000});
+  checks.push('An actual backend process crash recovers automatically with a new single managed process and preserves authenticated journal history');
+
   await window.locator('.nav[data-page=command]').click();fs.mkdirSync(path.dirname(reportPath),{recursive:true});await window.screenshot({path:path.join(path.dirname(reportPath),installed?'windows-installed-preview.png':'desktop-native-preview.png'),fullPage:true});
   await window.evaluate(()=>window.villaintradeDesktop.openSettings());let settings;
   for(let n=0;n<50;n++){settings=app.windows().find(w=>w.url().endsWith('/settings.html'));if(settings)break;await new Promise(r=>setTimeout(r,100));}
@@ -55,6 +73,21 @@ async function run(){
   await app.close();app=null;
   let stopped=false;for(let n=0;n<40;n++){try{await fetch('http://127.0.0.1:'+port+'/api/final/health',{signal:AbortSignal.timeout(300)});}catch{stopped=true;break;}await new Promise(r=>setTimeout(r,100));}
   if(!stopped)throw new Error('Managed Python backend survived native quit');checks.push('Application quit gracefully stops its actual managed Python backend');
+  if(rememberedSaved){
+    app=await electron.launch(launchOptions);window=await app.firstWindow();window.on('pageerror',e=>errors.push(e.message));
+    await window.waitForURL('http://127.0.0.1:'+port+'/',{timeout:120000});
+    await window.waitForFunction(()=>!!sessionStorage.getItem('vt_session'),null,{timeout:30000});
+    await window.locator('#auth-dialog').waitFor({state:'hidden'});
+    const restored=await window.evaluate(async()=>{const token=sessionStorage.getItem('vt_session');const result=await fetch('/api/final/state',{headers:{Authorization:'Bearer '+token}});if(!result.ok)throw new Error('Restored session invalid');return result.json();});
+    assert.equal(restored.auth?.two_factor,false,'Remembered monitoring access must not silently restore privileged two-factor authorization');
+    checks.push('A real Windows application restart restores a normal authenticated monitoring session from DPAPI; privileged two-factor authority is not restored');
+    await window.locator('#logout').click();await window.locator('#auth-dialog').waitFor({state:'visible'});
+    assert.equal((await window.evaluate(()=>window.villaintradeDesktop.get())).rememberedLogin.saved,false);
+    checks.push('Explicit native logout revokes/removes remembered device access and returns to authenticated login');
+    await app.close();app=null;
+    let restartStopped=false;for(let n=0;n<40;n++){try{await fetch('http://127.0.0.1:'+port+'/api/final/health',{signal:AbortSignal.timeout(300)});}catch{restartStopped=true;break;}await new Promise(r=>setTimeout(r,100));}assert.equal(restartStopped,true);
+  }
+
   if(errors.length)throw new Error('Native renderer errors: '+errors.join('; '));checks.push('No uncaught renderer JavaScript errors');
   const files={};for(const name of ['villaintrade.sqlite','master.key']){const file=path.join(backendDirectory,name);assert.ok(fs.existsSync(file));files[name]=crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');}
   const report={type:`Actual ${process.platform} Electron ${installed?'installed package and bundled frozen':'development window and real'} backend acceptance`,checks,passed:checks.length,page_errors:errors,platform:process.platform,packaged:identity.packaged,version:identity.version,user_data_isolated:true,native_windows_verified:process.platform==='win32',windows_installer_verified:false,backend_directory:backendDirectory,backend_files_sha256:files,journal_fixture_sha256:crypto.createHash('sha256').update(fixtureMessage).digest('hex'),financial_transactions:0,provider_credentials_used:false,chromium_no_sandbox_test_override:process.platform==='linux',limitations:['No actual broker authentication or financial order submitted','Native notification delivery and Windows login autostart require separate checks',...(process.platform==='win32'?[]:['Windows installer/signature/MT5 terminal not exercised on Linux']),...(installed?[]:['Development smoke does not itself verify an installed package'])]};fs.writeFileSync(reportPath,JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));

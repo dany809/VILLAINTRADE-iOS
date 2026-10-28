@@ -1,8 +1,8 @@
 'use strict';
 const path = require('node:path');
 const fs = require('node:fs');
-const crypto = require('node:crypto');
 const {safeUpdateURL} = require('./src/core.cjs');
+const {verifyBackendManifest}=require('./src/build-verification.cjs');
 const publisher = process.env.VT_UPDATE_PUBLISHER || '';
 const updateURL = process.env.VT_UPDATE_URL || '';
 if (updateURL && (!safeUpdateURL(updateURL) || !publisher || !(process.env.CSC_LINK || process.env.WIN_CSC_LINK))) {
@@ -14,19 +14,14 @@ const manifestPath=path.join(backend,'BUILD-MANIFEST.json');
 if(!fs.existsSync(manifestPath))throw new Error('Native backend build manifest is missing; rebuild with scripts/build-backend.py.');
 const manifest=JSON.parse(fs.readFileSync(manifestPath,'utf8'));
 const windowsBuild=process.platform==='win32'||process.argv.some(value=>['--win','--windows','-w'].includes(value)||value.startsWith('--win='));
-if(windowsBuild&&(!manifest.windows_compiled||manifest.platform!=='Windows'||!fs.existsSync(path.join(backend,'villaintrade-backend.exe'))))throw new Error('Windows packaging requires a Windows-compiled Python sidecar. A Linux binary cannot be installed as a Windows executable. Run the Windows CI build.');
-for(const [name,digest]of Object.entries(manifest.files||{})){
-  const file=path.resolve(backend,name);
-  if(!file.startsWith(backend+path.sep)||!fs.existsSync(file)||crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')!==digest)throw new Error('Backend build integrity verification failed: '+name);
-}
-if(windowsBuild&&fs.readFileSync(path.join(backend,'villaintrade-backend.exe')).subarray(0,2).toString()!=='MZ')throw new Error('Windows sidecar is not a native PE executable.');
+const buildIdentity=verifyBackendManifest({manifest,backend,sourceRoot:path.resolve(__dirname,'../..'),windowsBuild});
 module.exports = {
   appId: 'com.villaintrade.desktop', productName: 'VILLAINTRADE',
-  artifactName: 'VILLAINTRADE-Setup.${ext}',
+  artifactName: 'VILLAINTRADE-FINAL-Setup.${ext}',
   directories: {output: 'dist', buildResources: '../../assets/branding'},
   files: ['src/**/*', 'package.json'], asar: true,
   extraResources: [{from: backend, to: 'backend'}, {from: '../../assets/branding/app-icon.png', to: 'app-icon.png'}],
-  extraMetadata: {villaintradeRelease: {updateURL, publisher, signatureRequired: true}},
+  extraMetadata: {villaintradeRelease: {updateURL, publisher, signatureRequired: true},villaintradeBackend:buildIdentity},
   win: {target: ['nsis'], icon: '../../assets/branding/app-icon.ico', verifyUpdateCodeSignature: true,
     ...(publisher ? {publisherName: [publisher]} : {})},
   nsis: {oneClick: false, allowToChangeInstallationDirectory: true, perMachine: false,

@@ -4,13 +4,14 @@ on:
   pull_request:
     branches: ['main']
   push:
-    branches: ['repair/windows-*']
+    branches: ['repair/windows-*', 'release/production-stabilization-*']
     tags: ['v*']
     paths:
       - backend_host.py
       - final_app.py
       - vtcore/**
       - tests/**
+      - warroom/**
       - research30/**
       - research30_resilient/**
       - requirements*.txt
@@ -32,6 +33,9 @@ jobs:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -57,6 +61,12 @@ jobs:
           npm run build
       - name: Backend regression suite
         run: python -m pytest -q tests research30/tests warroom/tests research30_resilient/tests --junitxml=windows-backend-tests.xml
+      - name: Audit complete mobile dependency graph
+        working-directory: apps/mobile
+        shell: pwsh
+        run: |
+          npm audit --json | Set-Content ../../docs/WINDOWS_MOBILE_NPM_AUDIT.json
+          if ($LASTEXITCODE -ne 0) { throw 'Mobile dependency security audit failed.' }
       - name: Freeze Windows backend
         run: python scripts/build-backend.py
       - name: Exercise actual frozen Windows backend and restart
@@ -66,6 +76,12 @@ jobs:
         run: |
           npm ci
           npm test
+      - name: Audit complete desktop dependency graph
+        working-directory: apps/desktop
+        shell: pwsh
+        run: |
+          npm audit --json | Set-Content ../../docs/WINDOWS_DESKTOP_NPM_AUDIT.json
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop dependency security audit failed.' }
       - name: Native desktop window and managed backend acceptance
         working-directory: apps/desktop
         shell: pwsh
@@ -89,7 +105,7 @@ jobs:
           python -m pip freeze | Set-Content packaging/backend/WINDOWS_BUILD_DEPENDENCIES.txt
       - name: Install, launch, reinstall and uninstall actual NSIS artifact with isolated data
         shell: pwsh
-        run: ./packaging/backend/smoke_windows_installer.ps1 -InstallerPath apps/desktop/dist/VILLAINTRADE-Setup.exe -ReportPath docs/WINDOWS_INSTALLER_ACCEPTANCE.json
+        run: ./packaging/backend/smoke_windows_installer.ps1 -InstallerPath apps/desktop/dist/VILLAINTRADE-FINAL-Setup.exe -ReportPath docs/WINDOWS_INSTALLER_ACCEPTANCE.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -101,6 +117,9 @@ jobs:
             apps/desktop/dist/*.yml
             apps/desktop/dist/SHA256SUMS.txt
             windows-backend-tests.xml
+            packaging/backend/dist/villaintrade-backend/BUILD-MANIFEST.json
+            docs/WINDOWS_MOBILE_NPM_AUDIT.json
+            docs/WINDOWS_DESKTOP_NPM_AUDIT.json
             docs/WINDOWS_SIDECAR_SMOKE.json
             docs/DESKTOP_NATIVE_E2E.json
             docs/WINDOWS_INSTALLED_E2E.json
@@ -118,22 +137,22 @@ jobs:
           # PR workflows otherwise archive GitHub's synthetic merge commit.
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Export source at this exact commit
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Export clean source at this exact commit
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p handoff
-          git archive --format=zip --output=handoff/VILLAINTRADE-CODEX-SOURCE-2026-10-28.zip HEAD
-          cd handoff
-          sha256sum VILLAINTRADE-CODEX-SOURCE-2026-10-28.zip > SHA256SUMS.txt
-          unzip -t VILLAINTRADE-CODEX-SOURCE-2026-10-28.zip | tail -n 1
-          printf "source_commit=%s\\n" "$(git rev-parse HEAD)" > SOURCE-COMMIT.txt
+          python scripts/package_final_source.py --output handoff/VILLAINTRADE-FINAL-SOURCE.zip > handoff/SOURCE-EXPORT-VERIFICATION.json
+          cp handoff/VILLAINTRADE-FINAL-SOURCE.zip.sha256 handoff/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: VILLAINTRADE-CODEX-SOURCE
+          name: VILLAINTRADE-FINAL-SOURCE
           path: |
-            handoff/VILLAINTRADE-CODEX-SOURCE-2026-10-28.zip
+            handoff/VILLAINTRADE-FINAL-SOURCE.zip
             handoff/SHA256SUMS.txt
-            handoff/SOURCE-COMMIT.txt
+            handoff/SOURCE-EXPORT-VERIFICATION.json
           if-no-files-found: error
           retention-days: 30

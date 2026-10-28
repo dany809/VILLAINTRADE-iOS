@@ -163,7 +163,10 @@ class Ecosystem:
             if not isinstance(mint,str) or not re.fullmatch(r'[1-9A-HJ-NP-Za-km-z]{32,44}',mint):raise HTTPException(422,'Invalid Solana mint')
             return runtime.research19.queue_assessment(mint)
         if operation=='paper.configure':
-            self.fields(payload,('config',),('config',));result=runtime.paper.configure(payload['config'])
+            self.fields(payload,('config',),('config',))
+            if isinstance(payload['config'],dict) and payload['config'].get('enabled') is True and runtime.gateway.status().get('emergency_engaged'):
+                raise HTTPException(409,'Explicit emergency stop is engaged; reset it on the authenticated desktop first.')
+            result=runtime.paper.configure(payload['config'])
             if result['enabled']:await runtime.start()
             return result
         if operation=='paper.close':

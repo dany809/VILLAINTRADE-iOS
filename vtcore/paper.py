@@ -9,7 +9,7 @@ DEFAULTS={'enabled':False,'initial_balance':10000.,'currency':'USD','risk_fracti
 def number(value,name,positive=True):
     if isinstance(value,bool):raise PaperError('Invalid '+name)
     try:x=float(value)
-    except (TypeError,ValueError):raise PaperError('Invalid '+name) from None
+    except (TypeError,ValueError,OverflowError):raise PaperError('Invalid '+name) from None
     if not math.isfinite(x) or (x<=0 if positive else x<0):raise PaperError('Invalid '+name)
     return x
 
@@ -55,6 +55,7 @@ class PaperEngine:
         if not isinstance(quote,dict) or not quote.get('source'):raise PaperError('A sourced real market observation is required')
         ts=number(quote.get('timestamp') or quote.get('observed_at'),'observation timestamp')
         if not -2<=time.time()-ts<=30:raise PaperError('Paper market observation is stale')
+        if (quote.get('bid') is None)!=(quote.get('ask') is None):raise PaperError('A bid/ask observation must contain both sides')
         if quote.get('bid') is not None and quote.get('ask') is not None:
             bid=number(quote['bid'],'bid');ask=number(quote['ask'],'ask')
         else:
@@ -81,12 +82,18 @@ class PaperEngine:
         with self.db() as db:equity=self._equity(db)
         risk_per_unit=(abs(entry-stop)+(entry+stop)*(c['fee_bps']+c['slippage_bps'])/10000)*unit_size
         units=min(equity*c['risk_fraction']/risk_per_unit,equity*c['max_leverage']/(entry*unit_size))
-        step=number(spec.get('unit_step',.000001),'unit step');units=math.floor(units/step)*step
-        if units<number(spec.get('min_units',step),'minimum units'):raise PaperError('Paper size below instrument minimum')
+        step=number(spec.get('unit_step',.000001),'unit step')
+        minimum=number(spec.get('min_units',step),'minimum units')
+        maximum=number(spec['max_units'],'maximum units') if spec.get('max_units') is not None else None
+        if maximum is not None:
+            if maximum<minimum:raise PaperError('Invalid instrument size range')
+            units=min(units,maximum)
+        units=math.floor(units/step)*step
+        if units<minimum:raise PaperError('Paper size below instrument minimum')
         costs=(entry+target)*unit_size*c['fee_bps']/10000
         rr=(abs(target-entry)*unit_size-costs)/risk_per_unit
         if rr<c['min_rr']:raise PaperError('Net paper reward/risk below limit')
-        return {'market':market,'symbol':symbol,'side':side,'entry':entry,'stop_loss':stop,'take_profit':target,'units':units,'unit_size':unit_size,'risk_amount':units*risk_per_unit,'net_rr':rr,'signal_id':str(strategy.get('setup_id') or strategy.get('timestamp')),'source':quote['source'],'simulated':True,'cost_assumptions':{k:c[k] for k in ('fee_bps','spread_bps','slippage_bps')},'strategy':'liquidity-sweep','created':time.time()}
+        return {'market':market,'symbol':symbol,'side':side,'entry':entry,'stop_loss':stop,'take_profit':target,'units':units,'unit_size':unit_size,'instrument_limits':{'unit_step':step,'min_units':minimum,'max_units':maximum},'risk_amount':units*risk_per_unit,'net_rr':rr,'signal_id':str(strategy.get('setup_id') or strategy.get('timestamp')),'source':quote['source'],'simulated':True,'cost_assumptions':{k:c[k] for k in ('fee_bps','spread_bps','slippage_bps')},'strategy':'liquidity-sweep','created':time.time()}
     def submit(self,order,decisions,quote):
         c=self.config()
         if not c['enabled']:raise PaperError('Paper trading is disabled')
@@ -110,6 +117,15 @@ class PaperEngine:
             if sum(o['risk_amount'] for o in open_orders if o['market']==order['market'])+risk>equity*c['max_correlated_risk']:raise PaperError('Paper same-market exposure limit exceeded')
             if len(current)>=c['max_positions']:raise PaperError('Paper position limit reached')
             entry=number(order['entry'],'entry');unit=number(order.get('unit_size',1),'unit size');size=number(order['units'],'units')
+            # Recheck the broker contract copied by prepare; a prepared order
+            # must not grow beyond volume caps or leave the volume grid later.
+            # Older persisted orders remain readable and deduplicated above.
+            limits=order.get('instrument_limits')
+            if limits is not None:
+                if not isinstance(limits,dict):raise PaperError('Invalid paper instrument limits')
+                step=number(limits.get('unit_step'),'unit step');minimum=number(limits.get('min_units'),'minimum units')
+                maximum=number(limits['max_units'],'maximum units') if limits.get('max_units') is not None else None
+                if size<minimum or (maximum is not None and size>maximum+step*1e-8) or abs(size/step-round(size/step))>1e-7:raise PaperError('Paper quantity outside instrument limits')
             stop=number(order['stop_loss'],'stop');target=number(order['take_profit'],'target')
             if order.get('side') not in ('buy','sell') or not (stop<entry<target if order['side']=='buy' else target<entry<stop):raise PaperError('Invalid paper order structure')
             actual_risk=(abs(entry-stop)+(entry+stop)*(c['fee_bps']+c['slippage_bps'])/10000)*size*unit
@@ -119,7 +135,11 @@ class PaperEngine:
             if abs(entry-market_entry)/entry*10000>max(20,c['slippage_bps']*2):raise PaperError('Paper entry moved beyond assumed slippage')
             if sum(o['entry']*o['units']*o.get('unit_size',1) for o in open_orders)+entry*size*unit>equity*c['max_leverage']*1.000001:raise PaperError('Paper notional leverage limit exceeded')
             fee=entry*size*unit*c['fee_bps']/10000;pid=identity[:24]
-            db.execute('INSERT INTO final_paper_positions(id,signal_id,state,order_json,entry,units,stop,target,entry_fee,mark,created) VALUES(?,?,\'open\',?,?,?,?,?,?,?,?)',(pid,identity,json.dumps(order,allow_nan=False),entry,size,number(order['stop_loss'],'stop'),number(order['take_profit'],'target'),fee,market_entry,time.time()))
+            # An open position is valued at the price available to liquidate it:
+            # bid for buys, ask for sells. Using the entry side hides the spread
+            # until the next quote and overstates immediate equity/risk capacity.
+            liquidation_mark=bid if order['side']=='buy' else ask
+            db.execute('INSERT INTO final_paper_positions(id,signal_id,state,order_json,entry,units,stop,target,entry_fee,mark,created) VALUES(?,?,\'open\',?,?,?,?,?,?,?,?)',(pid,identity,json.dumps(order,allow_nan=False),entry,size,number(order['stop_loss'],'stop'),number(order['take_profit'],'target'),fee,liquidation_mark,time.time()))
             db.execute('UPDATE final_paper_account SET cash=cash-?,peak=?,day=?,day_equity=? WHERE id=1',(fee,peak,day,start))
             self._event(db,'simulated_entry',{'id':pid,'order':order,'agents':decisions,'entry_fee':fee})
         return {'id':pid,'state':'open','simulated':True}
@@ -143,9 +163,20 @@ class PaperEngine:
         return closed
     def state(self):
         with self.db() as db:
-            rows=[dict(p) for p in db.execute('SELECT * FROM final_paper_positions ORDER BY created DESC LIMIT 1000')]
+            # The bounded display window must never truncate live simulation
+            # positions or the all-history performance aggregates. Otherwise an
+            # old open position can disappear from the runtime monitoring loop.
+            positions=[dict(p) for p in db.execute("SELECT * FROM final_paper_positions WHERE state='open' ORDER BY created DESC")]
+            trades=[dict(p) for p in db.execute("SELECT * FROM final_paper_positions WHERE state='closed' ORDER BY created DESC LIMIT 1000")]
             cash=db.execute('SELECT cash FROM final_paper_account').fetchone()[0];equity=self._equity(db)
             curve=[dict(r) for r in db.execute('SELECT timestamp,equity FROM final_paper_equity ORDER BY id DESC LIMIT 2000')][::-1]
-        for r in rows:r['order']=json.loads(r.pop('order_json'))
-        trades=[r for r in rows if r['state']=='closed'];pnl=[r['net_pnl'] for r in trades];wins=[x for x in pnl if x>0];loss=[x for x in pnl if x<0]
-        return {'mode':'PAPER_SIMULATION','simulated':True,'config':self.config(),'balance':cash,'equity':equity,'positions':[r for r in rows if r['state']=='open'],'history':trades,'equity_curve':curve,'statistics':{'trades':len(trades),'realized_net_pnl':sum(pnl),'fees':sum(r['entry_fee']+(r['exit_fee'] or 0) for r in rows),'win_rate':len(wins)/len(pnl) if pnl else None,'average_win':sum(wins)/len(wins) if wins else None,'average_loss':sum(loss)/len(loss) if loss else None,'profit_factor':sum(wins)/-sum(loss) if loss else None,'expectancy':sum(pnl)/len(pnl) if pnl else None},'limitations':['Simulated fills use observed ticks and explicit cost assumptions, not actual transactions.','No partial fills, depth/impact or guaranteed stop execution is modeled.','Same-market risk grouping is a conservative cap, not a statistical correlation matrix.','No profitability or broker readiness is established.']}
+            totals=db.execute("""SELECT count(*) AS trades,coalesce(sum(net_pnl),0) AS pnl,
+                coalesce(sum(CASE WHEN net_pnl>0 THEN 1 ELSE 0 END),0) AS wins,
+                coalesce(sum(CASE WHEN net_pnl<0 THEN 1 ELSE 0 END),0) AS losses,
+                coalesce(sum(CASE WHEN net_pnl>0 THEN net_pnl ELSE 0 END),0) AS gross_wins,
+                coalesce(sum(CASE WHEN net_pnl<0 THEN net_pnl ELSE 0 END),0) AS gross_losses
+                FROM final_paper_positions WHERE state='closed'""").fetchone()
+            fees=db.execute('SELECT coalesce(sum(entry_fee+coalesce(exit_fee,0)),0) FROM final_paper_positions').fetchone()[0]
+        for r in positions+trades:r['order']=json.loads(r.pop('order_json'))
+        count=totals['trades'];wins=totals['wins'];losses=totals['losses']
+        return {'mode':'PAPER_SIMULATION','simulated':True,'config':self.config(),'balance':cash,'equity':equity,'positions':positions,'history':trades,'history_window':{'limit':1000,'returned':len(trades),'total':count,'truncated':count>len(trades)},'equity_curve':curve,'statistics':{'trades':count,'realized_net_pnl':totals['pnl'],'fees':fees,'win_rate':wins/count if count else None,'average_win':totals['gross_wins']/wins if wins else None,'average_loss':totals['gross_losses']/losses if losses else None,'profit_factor':totals['gross_wins']/-totals['gross_losses'] if losses else None,'expectancy':totals['pnl']/count if count else None},'limitations':['Simulated fills use observed ticks and explicit cost assumptions, not actual transactions.','No partial fills, depth/impact or guaranteed stop execution is modeled.','Same-market risk grouping is a conservative cap, not a statistical correlation matrix.','History display is limited to the latest 1000 closed trades; statistics cover the complete ledger.','No profitability or broker readiness is established.']}

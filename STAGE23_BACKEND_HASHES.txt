@@ -1,10 +1,10 @@
-# Desktop R1 current-source checksums; main.py adds the read-only desktop router.
-# Source-code integrity from full integrated Stage 21/22 copy; Stage 23 changes UI only.
+# Current release source checksums. Original baseline is preserved in docs/PRE_STABILIZATION_BACKEND_HASHES.txt.
+# Intentional stabilization changes: legacy AI paths share provider quota, validation and safe diagnostics.
 main.py  b5b2414aad762483b127ee36575e2ed044273116da6f7b0a98b0e9c40da05543
 security_gate.py  4a571f30ce0f2284fabb1e1aa66576bd51a42781f5afbe5c1f41b9f6e350c0d0
-warroom/engine.py  f9d767493f34e9a5b79f06949d2d70941b337b39f36169156d5ef0f3586093e7
-warroom/routes.py  96eab00f4828624ff1cd6607ad73552ed87e021eea70b5993f697cda48f7bf1c
-warroom/stage20.py  db88ff0eb2518285a1b5df7a08969e346012efa174d82150b0d1301e55840c2e
+warroom/engine.py  05c416726701b1da4ffb84c0fddf5c88a2b56b49a0051c2ba210295209ab1178
+warroom/routes.py  8b64f0744d6ab01d9d2d1354e707f3533c2784f799dad9213a3de22528ac1b3a
+warroom/stage20.py  08355839675e244ca21c1067270bde5a4ada497b1431d4c6c3809e7eee3ad246
 warroom/stage21.py  2f3f5099a585e0fb7a83b503a29256159d30365a26c50d549d84a40dfae0cfbd
 warroom/stage22.py  90fdfe08af772ad1a00241f3c885e0e81a572a8fd8f0a84d97e5b50948886879
 devnet_lab.py  8c6e04e594e136659e233e398a545a2a154046865882ea31a49b56f921f8d10a

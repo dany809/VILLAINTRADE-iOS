@@ -13,9 +13,12 @@ def main():
     parser=argparse.ArgumentParser();parser.add_argument('--binary',required=True,type=Path);parser.add_argument('--report',type=Path);args=parser.parse_args()
     if not args.binary.is_file():raise SystemExit('Frozen executable is missing; no successful package is claimed.')
     checks=[]
+    manifest=json.loads((args.binary.parent/'BUILD-MANIFEST.json').read_text(encoding='utf-8'))
+    expected_identity=manifest['build_identity']
+    actual_sdk=None
     with tempfile.TemporaryDirectory(prefix='vt-frozen-smoke-') as isolated:
         directory=Path(isolated)/'private-data';nonce=secrets.token_hex(32);first_key=None
-        for cycle in range(2):
+        for cycle in range(3):
             with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
             env={**os.environ,'VT_DESKTOP_NONCE':nonce,'VT_ENABLE_LIVE_EXECUTION':'false','VT_AI_PROVIDER':'ollama','VT_AI_MODEL':'','VT_AI_API_KEY':'','VT_RESEARCH30_DB_PATH':str(Path(isolated)/'missing-study.sqlite')}
             process=subprocess.Popen([str(args.binary.resolve()),'--port',str(port),'--data-dir',str(directory),'--parent-pid',str(os.getpid())],env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
@@ -32,6 +35,22 @@ def main():
                 assert health['instance_id']==hashlib.sha256(nonce.encode()).hexdigest()
                 assert health['live_execution_enabled'] is False
                 assert health['research30_integrated'] is True
+                assert health['frozen'] is True, 'Smoke must exercise the actual frozen executable'
+                assert health['build_identity']==expected_identity, 'Running backend identity differs from the built payload manifest'
+                diagnostic=request(url+'/api/desktop/diagnostics',nonce=nonce)
+                assert diagnostic['build_identity']==expected_identity
+                actual_sdk=diagnostic['native_sdk']
+                assert not actual_sdk['terminal_initialized'] and not actual_sdk['account_queried']
+                if os.name=='nt':
+                    assert actual_sdk['module_available'] and actual_sdk['code']=='MT5_NATIVE_IMPORT_OK', 'Official MT5 native module failed inside actual frozen executable'
+                    assert actual_sdk['sdk_version']=='5.0.6231'
+                with socket.socket() as duplicate_sock:
+                    duplicate_sock.bind(('127.0.0.1',0));duplicate_port=duplicate_sock.getsockname()[1]
+                duplicate=subprocess.Popen([str(args.binary.resolve()),'--port',str(duplicate_port),'--data-dir',str(directory),'--parent-pid',str(os.getpid())],env=env,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                try:
+                    assert duplicate.wait(timeout=30)==2, 'A duplicate frozen backend accepted the same writable database'
+                finally:
+                    if duplicate.poll() is None:duplicate.kill();duplicate.wait(timeout=5)
                 try:request(url+'/api/desktop/shutdown',nonce='wrong-token',method='POST')
                 except urllib.error.HTTPError as exc:assert exc.code==403
                 else:raise AssertionError('Incorrect native shutdown token was accepted.')
@@ -39,11 +58,16 @@ def main():
                 if first_key is None:first_key=key
                 else:assert key==first_key,'Restart replaced the existing encryption key'
                 assert not (Path(isolated)/'missing-study.sqlite').exists()
-                result=request(url+'/api/desktop/shutdown',nonce=nonce,method='POST')
-                assert result['stopping'] and not result['positions_closed']
-                process.wait(timeout=15)
-                assert process.returncode==0
-                checks.append({'cycle':cycle+1,'booted':True,'instance_verified':True,'incorrect_shutdown_rejected':True,'live_execution_disabled':True,'original_study_created':False,'graceful_shutdown':True,'matching_key_preserved':True})
+                if cycle==1:
+                    # Terminate the actual native process without app shutdown;
+                    # next cycle must recover its OS lock and preserved vault.
+                    process.kill();process.wait(timeout=15)
+                else:
+                    result=request(url+'/api/desktop/shutdown',nonce=nonce,method='POST')
+                    assert result['stopping'] and not result['positions_closed']
+                    process.wait(timeout=15)
+                    assert process.returncode==0
+                checks.append({'cycle':cycle+1,'booted':True,'instance_verified':True,'build_identity_verified':True,'duplicate_database_owner_rejected':True,'incorrect_shutdown_rejected':True,'live_execution_disabled':True,'original_study_created':False,'graceful_shutdown':cycle!=1,'forced_crash':cycle==1,'matching_key_preserved':True})
             finally:
                 if process.poll() is None:
                     process.terminate()
@@ -78,7 +102,7 @@ child.terminate();raise SystemExit('Parent-exit child failed readiness')
         checks.append({'parent_exit':'actual separate parent process exited after verified readiness','backend_stopped_serving':True,'passed':True})
         manifests=list((directory/'desktop_backups').glob('native_*/verification.json'))
         assert len(manifests)==1 and json.loads(manifests[0].read_text())['original_database_modified'] is False
-    report={'type':'Actual frozen executable smoke test','binary':str(args.binary),'checks':checks,'verified_backup_after_restart':True,'financial_transactions':0,'real_broker_authentication':False,'private_model_credentials_used':False,'passed':True}
+    report={'type':'Actual frozen executable smoke test','binary':str(args.binary),'build_identity':expected_identity,'native_sdk':actual_sdk,'crash_recovery_verified':True,'checks':checks,'verified_backup_after_restart':True,'financial_transactions':0,'real_broker_authentication':False,'private_model_credentials_used':False,'passed':True}
     if args.report:
         args.report.parent.mkdir(parents=True,exist_ok=True);args.report.write_text(json.dumps(report,indent=2))
     print(json.dumps(report,indent=2))

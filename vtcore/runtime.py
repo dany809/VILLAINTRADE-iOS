@@ -76,9 +76,11 @@ class Runtime:
         self.data_dir = Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.db_path = self.data_dir / "villaintrade.sqlite"
+        from .migrations import prepare_schema_migration
+        prepare_schema_migration(self.data_dir, {'auth_devices', 'auth_device_sessions', 'auth_device_attempts'})
         self.store = Store(self.db_path)
         self.security = Security(self.db_path, self.data_dir)
-        self.gateway = Gateway(self.db_path, self.security)
+        self.gateway = Gateway(self.db_path, self.security, execution_enabled=False)
         from .paper import PaperEngine
         self.paper=PaperEngine(self.db_path)
         self.network = AgentNetwork(self.store, ModelProvider(self.ai_config()))
@@ -86,6 +88,9 @@ class Runtime:
         self.task = None
         self.account_task = None
         self.scan_lock = asyncio.Lock()
+        self.connection_lock = asyncio.Lock()
+        self.account_diagnostic = None
+        self.sync_tasks = set()
         self.last_error = None
         self.clients = set()
         self.message_tasks = set()
@@ -126,6 +131,12 @@ class Runtime:
                     self.account_error = "Saved broker connection unavailable; reconnect required"
         if self.store.get("monitor_enabled", False):
             await self.start()
+        elif self.broker or self.paper.state()['positions'] or self.paper.config()['enabled']:
+            self.ensure_account_monitor()
+
+    def ensure_account_monitor(self):
+        if not self.account_task or self.account_task.done():
+            self.account_task = asyncio.create_task(self._account_loop(), name="account-reconciliation")
 
     async def shutdown(self):
         await self.research19.close()
@@ -161,9 +172,9 @@ class Runtime:
                 index=('Alpha','Bravo','Charlie','Delta','Echo','Foxtrot').index(agent)
                 try:
                     answer=await network.provider.infer(ROLES[index][1],context)
-                    answer=dict(answer,decision='abstain',approved=False)
+                    answer=dict(answer,decision='abstain',approved=False,model_generated=True)
                 except ModelUnavailable as exc:
-                    answer={'decision':'abstain','approved':False,'confidence':0,'reason':str(exc),'evidence_keys':[],'diagnostic_code':exc.code}
+                    answer={'decision':'abstain','approved':False,'confidence':0,'reason':str(exc),'evidence_keys':[],'diagnostic_code':exc.code,'diagnostic':exc.public(),'model_generated':False}
                 answer.update(agent_id=index+1,name=ROLES[index][0],role=ROLES[index][0],timestamp=time.time())
                 self.store.event('agent_message',answer)
                 await self.publish({'type':'agent_message','data':answer})
@@ -180,6 +191,10 @@ class Runtime:
         return True
 
     async def connect(self, provider, credentials, persist=True):
+        async with self.connection_lock:
+            return await self._connect(provider, credentials, persist)
+
+    async def _connect(self, provider, credentials, persist=True):
         from .brokers import OandaBroker, MT5Broker
         if provider == "oanda":
             allowed = {"token", "account_id"}
@@ -203,16 +218,14 @@ class Runtime:
                 await candidate.close()
             raise
         if self.broker and hasattr(self.broker, "close"):
-            if provider=='mt5' and self.store.get('connected_provider')=='mt5' and isinstance(self.broker,MT5Broker) and isinstance(candidate,MT5Broker):
-                # Both adapters share the official process-global terminal. Do
-                # not shut down the terminal just initialized by the replacement.
-                self.broker._ready=False
-                self.broker._password=None
-            else:await self.broker.close()
+            # MT5 adapter ownership is coordinated on the SDK's single worker;
+            # a replaced owner cannot shut down the replacement's global session.
+            await self.broker.close()
         self.broker = candidate
         self.store.set("connected_provider", provider)
         self._account_snapshot(account, positions)
-        self.store.event("account_connected", {"provider": provider, "account_id": account["account_id"]})
+        self.store.event("account_connected", {"provider": provider})
+        self.ensure_account_monitor()
         return _public_account(account)
 
     @staticmethod
@@ -241,8 +254,25 @@ class Runtime:
         self.store.set("account", account)
         self.store.set("positions", _public_positions(positions))
         self.account_error = None
+        self.account_diagnostic = None
 
     async def sync_account(self):
+        async def serialized():
+            async with self.connection_lock:
+                await self._sync_account()
+        task = asyncio.create_task(serialized(), name='broker-read-only-sync')
+        self.sync_tasks.add(task)
+        try:
+            await task
+        except asyncio.CancelledError:
+            # Disconnect cancels the in-flight observation before closing its
+            # adapter; cancelling the owning monitor still propagates normally.
+            if asyncio.current_task().cancelling():
+                raise
+        finally:
+            self.sync_tasks.discard(task)
+
+    async def _sync_account(self):
         broker = self.broker
         if not broker:
             return
@@ -255,8 +285,10 @@ class Runtime:
         except Exception as exc:
             if self.broker is not broker:
                 return
-            self.account_error = "Broker synchronization failed: " + type(exc).__name__
-            self.store.event("account_sync_failed", {"error_type": type(exc).__name__})
+            from .brokers import BrokerError
+            self.account_diagnostic = exc.public()[1] if isinstance(exc, BrokerError) else {'code': 'ACCOUNT_SYNC_FAILED', 'detail': 'Account synchronization failed; retry the read-only broker diagnostic. ' + type(exc).__name__}
+            self.account_error = self.account_diagnostic['detail']
+            self.store.event("account_sync_failed", {"error_type": type(exc).__name__, "diagnostic": self.account_diagnostic})
 
     async def sync_phantom(self):
         """Refresh public account evidence only; no signing material is accepted."""
@@ -285,6 +317,15 @@ class Runtime:
             self.store.event("readonly_wallet_sync_failed", {"error_type": type(exc).__name__})
 
     async def disconnect(self):
+        reads = tuple(self.sync_tasks)
+        for task in reads:
+            task.cancel()
+        if reads:
+            await asyncio.gather(*reads, return_exceptions=True)
+        async with self.connection_lock:
+            await self._disconnect()
+
+    async def _disconnect(self):
         provider = self.store.get("connected_provider")
         if self.broker and hasattr(self.broker, "close"):
             await self.broker.close()
@@ -310,10 +351,15 @@ class Runtime:
 
     async def stop(self):
         self.store.set("monitor_enabled", False)
-        for task in (self.task, self.account_task):
-            if task:
-                task.cancel()
-        await asyncio.gather(*(t for t in (self.task, self.account_task) if t), return_exceptions=True)
+        # Stopping analysis must not strand open simulated positions or stop
+        # read-only reconciliation of a connected account.
+        if self.task:
+            self.task.cancel()
+            await asyncio.gather(self.task, return_exceptions=True)
+        if not (self.broker or self.paper.config()['enabled'] or self.paper.state()['positions']):
+            if self.account_task:
+                self.account_task.cancel()
+                await asyncio.gather(self.account_task, return_exceptions=True)
         for agent in self.network.statuses:
             agent["status"] = "inactive"
         return {"monitoring": False}
@@ -482,8 +528,13 @@ class Runtime:
     async def paper_scan(self,watch,quote,result,service,cfg):
         from .paper import PaperError
         market,symbol,timeframe=watch['market'],watch['symbol'],watch.get('timeframe','5m')
+        stamp = result.get('timestamp')
+        if result.get('valid') is True and (isinstance(stamp, bool) or not isinstance(stamp, (int, float)) or not math.isfinite(stamp) or not -2 <= time.time() - stamp <= 2 * INTERVALS[timeframe]):
+            return {'strategy': result, 'agents': [], 'blockers': ['Paper confirmation is stale or has an invalid timestamp'], 'paper': True}
         self.store.set('desk:'+market,{'quote':quote,'strategy':result,'symbol':symbol,'mode':'PAPER_SIMULATION','timestamp':time.time()})
         self.paper.mark(market,symbol,quote)
+        if self.gateway.status().get('emergency_engaged'):
+            return {'strategy': result, 'agents': [], 'blockers': ['Explicit emergency stop is engaged'], 'paper': True}
         if result.get('valid') is not True:
             for a in self.network.statuses:a['status']='awaiting_setup'
             return {'strategy':result,'agents':[],'ai_deferred':'No qualifying setup','paper':True}
@@ -507,7 +558,7 @@ class Runtime:
             fresh,high,low=await asyncio.gather(service.quote(market,symbol),service.candles(market,symbol,'1h',100),service.candles(market,symbol,timeframe,300))
             check=analyze_strategy(_latest_contiguous(high,3600),_latest_contiguous(low,INTERVALS[timeframe]),cfg)
             fields=('setup_id','side','entry','stop_loss','take_profit','timestamp')
-            if time.time()-started>120 or check.get('valid') is not True or any(check.get(k)!=result.get(k) for k in fields):raise PaperError('Paper setup changed during consensus')
+            if self.gateway.status().get('emergency_engaged') or time.time()-started>120 or not -2 <= time.time()-float(check.get('timestamp',0)) <= 2*INTERVALS[timeframe] or check.get('valid') is not True or any(check.get(k)!=result.get(k) for k in fields):raise PaperError('Paper setup changed during consensus')
             self.store.event('paper_order_recorded',self.paper.submit(order,votes,fresh))
         return {'strategy':result,'agents':votes,'paper':True}
 
@@ -520,8 +571,8 @@ class Runtime:
         return {"agents": self.network.statuses, "account": account, "positions": self.store.get("positions", []),
                 "position_history": self.store.get("position_history", []), "proposals": self.gateway.list_proposals(),
                 "executions": [p for p in self.gateway.list_proposals() if p["state"] in {"filled", "submitted", "rejected", "unknown", "submitting"}],
-                "health": {**gate, "monitoring": bool(self.task and not self.task.done()), "provider_configured": ModelProvider(self.ai_config()).configured, "ai_cooldown":getattr(ModelProvider(self.ai_config()),"cooldown_info",lambda:{"active":False})(), "last_cycle": self.store.get("last_cycle"), "error": self.last_error, "audit_integrity": gate["audit_integrity"] and self.store.verify_journal()},
-                "warroom": self.store.events(100), "connection": {"provider": self.store.get("connected_provider"), "health": "disconnected" if not connected else "error" if self.account_error else "connected", "error": self.account_error},
+                "health": {**gate, "monitoring": bool(self.task and not self.task.done()), "account_monitoring": bool(self.account_task and not self.account_task.done()), "paper_enabled": self.paper.config()["enabled"], "monitoring_operational": not bool(self.account_error), "live_execution_enabled": False, "provider_configured": ModelProvider(self.ai_config()).configured, "ai_cooldown":getattr(ModelProvider(self.ai_config()),"cooldown_info",lambda:{"active":False})(), "last_cycle": self.store.get("last_cycle"), "error": self.last_error, "audit_integrity": gate["audit_integrity"] and self.store.verify_journal()},
+                "warroom": self.store.events(100), "connection": {"provider": self.store.get("connected_provider"), "health": "disconnected" if not connected else "error" if self.account_error else "connected", "error": self.account_error, "diagnostic": self.account_diagnostic},
                 "markets": {m: self.store.get("desk:" + m) for m in ("crypto", "forex", "gold")},
                 "performance": compute_performance(self.store.get("position_history", []), account),"paper":self.paper.state(),
                 "research30":self.research19.status(),"strategy": configuration(self.store.get("strategy", {})), "watchlist": self.store.get("watchlist", DEFAULT_WATCH), "phantom": self.store.get("phantom")}

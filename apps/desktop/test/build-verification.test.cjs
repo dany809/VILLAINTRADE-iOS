@@ -1,0 +1,11 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
+const {verifyBackendManifest}=require('../src/build-verification.cjs');
+const hash=value=>crypto.createHash('sha256').update(value).digest('hex');
+function fixture(){const root=fs.mkdtempSync(path.join(os.tmpdir(),'vt-build-test-')),backend=path.join(root,'backend'),sourceRoot=path.join(root,'source');fs.mkdirSync(backend);fs.mkdirSync(sourceRoot);fs.writeFileSync(path.join(backend,'villaintrade-backend.exe'),'MZengineering-only-PE-fixture');fs.writeFileSync(path.join(sourceRoot,'backend.py'),'print("engineering fixture")');const identity={build_id:'engineering-build-id',source_commit:'abc123',source_tree_sha256:hash('source-fixture'),application_version:'20.0.0'};return {root,backend,sourceRoot,windowsBuild:true,manifest:{platform:'Windows',windows_compiled:true,source_unchanged_during_build:true,build_identity:identity,files:{'villaintrade-backend.exe':hash('MZengineering-only-PE-fixture')},source_inputs:{'backend.py':hash('print("engineering fixture")')}},clean(){fs.rmSync(root,{recursive:true,force:true});}};}
+test('packaging accepts only unchanged frozen payload and current source identity',()=>{const f=fixture();try{assert.deepEqual(verifyBackendManifest(f),f.manifest.build_identity);}finally{f.clean();}});
+test('a newer repaired source cannot silently ship an old backend binary',()=>{const f=fixture();try{fs.writeFileSync(path.join(f.sourceRoot,'backend.py'),'print("new repaired source")');assert.throws(()=>verifyBackendManifest(f),/source integrity/);}finally{f.clean();}});
+test('changed native payload cannot be packaged under an old valid manifest',()=>{const f=fixture();try{fs.appendFileSync(path.join(f.backend,'villaintrade-backend.exe'),'changed');assert.throws(()=>verifyBackendManifest(f),/payload integrity/);}finally{f.clean();}});
+test('missing identity, empty sources, unsafe paths, and non-Windows build are refused',()=>{
+  for(const mutate of [f=>{delete f.manifest.build_identity;},f=>{f.manifest.source_inputs={};},f=>{f.manifest.files={'../outside':'0'.repeat(64)};},f=>{f.manifest.platform='Linux';}]){const f=fixture();try{mutate(f);assert.throws(()=>verifyBackendManifest(f));}finally{f.clean();}}
+});

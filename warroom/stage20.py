@@ -17,7 +17,7 @@ from typing import Awaitable, Callable
 
 import httpx
 
-from .engine import AGENT_INFO, GROQ_URL, MAX_REPLY_CHARS, MODEL_PATTERN, ProviderError, Journal, now_utc
+from .engine import AGENT_INFO, GROQ_URL, MAX_REPLY_CHARS, MODEL_PATTERN, ProviderError, Journal, now_utc, legacy_provider_error
 
 OLLAMA_CHAT_URL = 'http://127.0.0.1:11434/api/chat'
 OLLAMA_TAGS_URL = 'http://127.0.0.1:11434/api/tags'
@@ -85,35 +85,14 @@ async def provider_chat(*, provider: str, speaker: str, messages: list[dict],
             raise ProviderError('GROQ_NOT_CONFIGURED')
         if not MODEL_PATTERN.fullmatch(groq_model):
             raise ProviderError('INVALID_MODEL_CONFIG')
-        gpt_oss = groq_model in ('openai/gpt-oss-20b', 'openai/gpt-oss-120b')
-        payload = {
-            'model': groq_model, 'messages': messages, 'temperature': 0.5,
-            'max_completion_tokens': 900 if gpt_oss else 370,
-        }
-        if gpt_oss:
-            payload['reasoning_effort'] = 'low'
+        from vtcore.agents import ModelProvider, ModelUnavailable
+        gpt_oss=groq_model in ('openai/gpt-oss-20b','openai/gpt-oss-120b')
         try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(60, connect=7), follow_redirects=False) as client:
-                response = await client.post(GROQ_URL, json=payload, headers={
-                    'Authorization': 'Bearer ' + groq_key, 'Content-Type': 'application/json'})
-            if response.status_code in (401, 403):
-                raise ProviderError('GROQ_AUTH')
-            if response.status_code == 404:
-                raise ProviderError('GROQ_MODEL')
-            if response.status_code == 429:
-                raise ProviderError('GROQ_RATE_LIMIT')
-            if response.status_code >= 400:
-                raise ProviderError('GROQ_PROVIDER')
-            try:
-                return _one_line(response.json()['choices'][0]['message']['content'])
-            except (ValueError, KeyError, IndexError, TypeError):
-                raise ProviderError('GROQ_BAD_RESPONSE') from None
-        except ProviderError:
-            raise
-        except httpx.TimeoutException:
-            raise ProviderError('GROQ_TIMEOUT') from None
-        except httpx.RequestError:
-            raise ProviderError('GROQ_UNAVAILABLE') from None
+            text=await ModelProvider({'provider':'groq','model':groq_model,'api_key':groq_key}).complete_text(
+                messages,max_completion_tokens=1024 if gpt_oss else 370,temperature=.5)
+            return _one_line(text)
+        except ModelUnavailable as exc:
+            raise legacy_provider_error(exc) from None
     if provider != 'local':
         raise ProviderError('INVALID_PROVIDER')
     if not LOCAL_MODEL_PATTERN.fullmatch(local_model):

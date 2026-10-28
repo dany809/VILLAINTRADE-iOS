@@ -312,6 +312,7 @@ class Research19:
                 finding={'agent_id':index+1,'name':name,'research_classification':content['classification'],'assessment':content,'reason':json.dumps(content,ensure_ascii=False),'confidence':result['confidence'],'evidence_keys':result['evidence_keys'],'model_generated':True}
             except (ModelUnavailable,ValueError,TypeError,KeyError) as exc:
                 finding={'agent_id':index+1,'name':name,'research_classification':None,'model_generated':False,'reason':'Research model unavailable; no thesis opinion invented.','diagnostic_code':exc.code if isinstance(exc,ModelUnavailable) else 'AI_INVALID_RESPONSE'}
+                if isinstance(exc,ModelUnavailable):finding['diagnostic']=exc.public();finding['reason']=exc.public()['message']
             finding.update(decision='research_only',approved=False,timestamp=time.time(),mint=mint,research_only=True)
             findings.append(finding);self.runtime.store.event('agent_message',finding)
             self.runtime.network.statuses[index]['last_decision']=finding;self.runtime.network.statuses[index]['status']='ready' if finding['model_generated'] else 'unavailable'

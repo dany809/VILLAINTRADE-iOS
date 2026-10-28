@@ -119,7 +119,7 @@ async def stage20_chat(room_id: str, payload: ChatRequest):
         raise HTTPException(422, str(exc)) from None
     except ProviderError as exc:
         status_code = 429 if exc.code in ('GROQ_RATE_LIMIT','CHAT_TURN_LIMIT','CHAT_ALREADY_RUNNING') else 503
-        raise HTTPException(status_code, exc.code) from None
+        raise HTTPException(status_code, exc.public()) from None
 
 
 @router.get('/stage20/history/{room_id}')

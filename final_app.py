@@ -33,6 +33,14 @@ class Password(Body):
     totp: str | None = Field(default=None, max_length=6)
 
 
+class DeviceCredential(Body):
+    device_token: str = Field(min_length=40, max_length=128)
+
+
+class AITest(Body):
+    all_agents: bool = True
+
+
 class Totp(Body):
     code: str = Field(pattern=r"^\d{6}$")
 
@@ -165,7 +173,7 @@ def create_app(data_dir=None):
     @app.get(api + "/health")
     async def health():
         status = runtime.security.status()
-        return {"status": "running", "app": "VILLAINTRADE", "version": "20.0.0", "research30_integrated":True, "timestamp": time.time(), "setup_required": not status["configured"], "auth_configured": status["configured"], "live_execution_enabled": os.getenv("VT_ENABLE_LIVE_EXECUTION", "false").lower() == "true", "production_certified": False}
+        return {"status": "running", "app": "VILLAINTRADE", "version": "20.0.0", "research30_integrated":True, "timestamp": time.time(), "setup_required": not status["configured"], "auth_configured": status["configured"], "live_execution_enabled": False, "production_certified": False}
 
     @app.get(api + "/auth/status")
     async def auth_status():
@@ -179,6 +187,22 @@ def create_app(data_dir=None):
     @app.post(api + "/auth/login")
     async def login(body: Password):
         return await asyncio.to_thread(runtime.security.login, body.password, body.totp)
+
+    @app.post(api + "/auth/device/enroll")
+    async def device_enroll(token=Depends(session)):
+        result = await asyncio.to_thread(runtime.security.enroll_device, token)
+        runtime.store.event('remembered_device_enrolled', {'expires_at': result['expires_at']})
+        return result
+
+    @app.post(api + "/auth/device/unlock")
+    async def device_unlock(body: DeviceCredential):
+        return await asyncio.to_thread(runtime.security.unlock_device, body.device_token)
+
+    @app.post(api + "/auth/device/revoke")
+    async def device_revoke(body: DeviceCredential, token=Depends(session)):
+        result = await asyncio.to_thread(runtime.security.revoke_device, token, body.device_token)
+        runtime.store.event('remembered_device_revoked', {})
+        return result
 
     @app.post(api + "/auth/logout")
     async def logout(token=Depends(session)):
@@ -227,6 +251,7 @@ def create_app(data_dir=None):
 
     @app.post(api + "/settings/ai")
     async def settings(body: AISettings, token=Depends(session)):
+        runtime.security.verify(token, require_fresh=True, require_2fa=runtime.security.status()["two_factor_enabled"])
         config=body.model_dump()
         old=runtime.ai_config()
         saved=runtime.security.credentials.get('ai.'+body.provider) or {}
@@ -247,35 +272,30 @@ def create_app(data_dir=None):
                 "requests_per_minute":config.get('requests_per_minute',12),"max_tokens":config.get('max_tokens',650),"scan_interval_seconds":config.get('scan_interval_seconds',60)}
 
     @app.post(api + '/settings/ai/test')
-    async def test_ai(token=Depends(session)):
-        from vtcore.agents import ModelProvider,ModelUnavailable
+    async def test_ai(body: AITest | None = None, token=Depends(session)):
+        from vtcore.agents import ModelProvider, ModelUnavailable
+        provider = ModelProvider(runtime.ai_config())
         try:
-            result=await ModelProvider(runtime.ai_config()).infer('Connection diagnostic',{'strategy':{'valid':False},'execution_ready':False,'diagnostic':'Respond with valid JSON and abstain. This is a connection test, not market evidence.'})
-            return {'ok':True,'structured_output_valid':True,'decision':result['decision'],'execution_authorized':False}
+            result = await provider.test_connection(all_agents=body.all_agents if body else True)
+            runtime.store.set('ai_provider_test', {'provider': result['provider'], 'model': result['model'],
+                              'tested_at': result['tested_at'], 'all_six_models_responded': result['all_six_models_responded'],
+                              'structured_output_valid': result['structured_output_valid']})
+            runtime.store.event('ai_provider_verified', {'provider': result['provider'], 'model': result['model'], 'all_six': result['all_six_models_responded']})
+            return result
         except ModelUnavailable as exc:
-            return JSONResponse({'ok':False,'code':exc.code,'detail':str(exc),'cooldown':ModelProvider(runtime.ai_config()).cooldown_info()},503)
+            diagnostic = exc.public()
+            return JSONResponse({'ok': False, **diagnostic, 'detail': diagnostic['message'], 'cooldown': provider.cooldown_info(), 'execution_authorized': False}, 429 if diagnostic.get('http_status') == 429 else 503)
 
     @app.post(api+'/settings/ai/models')
-    async def models(body:ModelList,token=Depends(session)):
-        body=body.model_dump()
-        import httpx
-        from vtcore.agents import ModelProvider
-        provider=body.get('provider') or runtime.ai_config().get('provider','groq')
-        if provider not in ModelProvider.ENDPOINTS:raise HTTPException(422,'Unsupported AI provider')
-        saved=runtime.security.credentials.get('ai.'+provider) or (runtime.ai_config() if runtime.ai_config().get('provider')==provider else {})
-        key=body.get('api_key') or saved.get('api_key','') or (os.getenv('GROQ_API_KEY','') if provider=='groq' else '')
-        if not isinstance(key,str) or len(key)>1024:raise HTTPException(422,'Invalid API key field')
-        if provider!='ollama' and not key:raise HTTPException(422,'Enter a provider API key locally, or save one in Security first')
-        url=ModelProvider.ENDPOINTS[provider].replace('/chat/completions','/models')
-        headers={'Authorization':'Bearer '+key} if provider!='ollama' else {}
+    async def models(body: ModelList, token=Depends(session)):
+        from vtcore.agents import ModelProvider, ModelUnavailable
+        saved = runtime.security.credentials.get('ai.'+body.provider) or (runtime.ai_config() if runtime.ai_config().get('provider')==body.provider else {})
+        config = dict(saved, provider=body.provider, api_key=body.api_key or saved.get('api_key','') or (os.getenv('GROQ_API_KEY','') if body.provider=='groq' else ''))
         try:
-            async with httpx.AsyncClient(timeout=20) as client:response=await client.get(url,headers=headers)
-            if response.status_code in (401,403):return JSONResponse({'code':'AI_AUTH' if response.status_code==401 else 'AI_ACCESS_DENIED','detail':'Provider credentials or model access were rejected. Check this provider account; no raw response was included.'},503)
-            if response.status_code==429:return JSONResponse({'code':'AI_RATE_LIMIT','detail':'The provider model-list request was rate limited. Wait before retrying.'},429)
-            response.raise_for_status()
-            ids=[r['id'] for r in response.json().get('data',[]) if isinstance(r.get('id'),str)]
-            return {'provider':provider,'models':ids,'source':'official-provider-models-api','structured_inference_tested':False}
-        except (httpx.HTTPError,ValueError,KeyError):raise HTTPException(503,'Provider model list unavailable; check network access and provider status') from None
+            return await ModelProvider(config).discover_models()
+        except ModelUnavailable as exc:
+            diagnostic = exc.public()
+            return JSONResponse({'ok': False, **diagnostic, 'detail': diagnostic['message']}, 429 if diagnostic.get('http_status') == 429 else 503)
 
     @app.get(api+'/services/availability')
     async def services(token=Depends(session)):
@@ -286,12 +306,14 @@ def create_app(data_dir=None):
     @app.post(api + "/accounts/connect")
     async def connect(body: Connection, token=Depends(session)):
         runtime.security.verify(token, require_2fa=True)
-        runtime.gateway.emergency_stop(token, True)
+        runtime.security.verify(token, require_fresh=True, require_2fa=True)
+        runtime.gateway.invalidate_pending(token, 'broker_connect')
         try:
             account = await runtime.connect(body.provider, body.credentials)
             await runtime.sync_account()
-            return {"connected": True, "account": account}
-        except BrokerError:
+            return {"connected": True, "account": account, "synchronized": not bool(runtime.account_error), "diagnostic": runtime.account_diagnostic}
+        except BrokerError as exc:
+            runtime.account_diagnostic = exc.public()[1]
             raise
         except (TypeError, ValueError) as exc:
             raise HTTPException(422, "Invalid provider configuration or account response") from None
@@ -300,15 +322,25 @@ def create_app(data_dir=None):
 
     @app.post(api + "/accounts/disconnect")
     async def disconnect(token=Depends(session)):
-        runtime.gateway.emergency_stop(token, True)
+        runtime.gateway.invalidate_pending(token, 'broker_disconnect')
         await runtime.disconnect()
         return {"connected": False}
 
+    @app.post(api + '/accounts/diagnostics')
+    async def broker_diagnostics(token=Depends(session)):
+        from vtcore.brokers import mt5_sdk_diagnostics
+        async with runtime.connection_lock:
+            if runtime.broker and hasattr(runtime.broker, 'diagnostics'):
+                result = await runtime.broker.diagnostics()
+                return {**result, 'live_execution_enabled': False}
+            return {'status': 'not_connected', 'last_connection_diagnostic': runtime.account_diagnostic,
+                    'sdk': await mt5_sdk_diagnostics(), 'live_execution_enabled': False,
+                    'message': 'Attach the intended signed-in terminal, then run the read-only connection test.'}
+
     @app.post(api + "/accounts/phantom")
     async def phantom(body: Phantom, token=Depends(session)):
-        from vtcore.brokers import SolanaReadOnly
-        reader = SolanaReadOnly()
-        snapshot = await reader.account(body.public_key)
+        from vtcore.wallet import public_wallet_snapshot
+        snapshot = await public_wallet_snapshot(body.public_key)
         runtime.store.set("phantom", {"public_key": body.public_key, "balance": snapshot, "signing": "user_wallet_only", "ownership_verified": False})
         return {"connected": True, "snapshot": snapshot, "execution_supported": False, "ownership_verified": False}
 
@@ -334,6 +366,8 @@ def create_app(data_dir=None):
     async def paper_config(body:dict,token=Depends(session)):
         from vtcore.paper import PaperError
         try:
+            if body.get('enabled') is True and runtime.gateway.status().get('emergency_engaged'):
+                raise HTTPException(409, 'Explicit emergency stop is engaged. Fresh authenticated reset is required before new paper entries.')
             result=runtime.paper.configure(body)
             if result['enabled']:await runtime.start()
             return result
@@ -472,8 +506,7 @@ def create_app(data_dir=None):
 
     @app.post(api + "/proposals/{proposal_id}/approve")
     async def approve(proposal_id: str, token=Depends(session)):
-        if os.getenv("VT_ENABLE_LIVE_EXECUTION", "false").lower() != "true":
-            raise HTTPException(409, "Live execution is disabled by installation configuration")
+        raise HTTPException(409, "Live execution is disabled in this paper-evaluation release")
         if not runtime.broker:
             raise HTTPException(409, "A verified broker account is required")
         runtime.gateway.approve(proposal_id, token)
@@ -532,6 +565,8 @@ def create_app(data_dir=None):
     async def legacy():
         return JSONResponse({"message": "Original interfaces and research code are preserved in the source archive. Use the integrated home screen for live operations.", "source": "index.html", "v11_renderer": "/assets/v11-worlds.js"})
 
+    from vtcore.wallet import install_wallet_routes
+    install_wallet_routes(app, runtime, session)
     from vtcore.ecosystem import install_ecosystem
     install_ecosystem(app,runtime)
 

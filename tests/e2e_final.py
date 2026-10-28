@@ -140,8 +140,19 @@ def run():
                 page.locator('.nav[data-page="accounts"]').click()
                 expect(page.locator("#account-detail")).to_contain_text("No verified broker account")
                 page.locator("#connect-phantom").click()
-                expect(page.locator("#toast")).to_contain_text("Install Phantom")
-                checks.append("Disconnected broker and missing Phantom extension are reported truthfully")
+                wallet_dialog = page.locator("#phantom-connection-dialog")
+                expect(wallet_dialog).to_be_visible()
+                expect(wallet_dialog).to_contain_text("official Phantom browser extension")
+                expect(wallet_dialog).to_contain_text("No public wallet address connected")
+                # Opening the integrated dialog cannot invent a connection or
+                # open an external page without another explicit user action.
+                assert len(context.pages) == 1
+                wallet_dialog.get_by_role("button", name="Connect Phantom", exact=True).click()
+                expect(wallet_dialog).to_contain_text("Install Phantom in this browser profile")
+                expect(wallet_dialog).to_contain_text("No public wallet address connected")
+                wallet_dialog.get_by_role("button", name="Close", exact=True).click()
+                expect(wallet_dialog).not_to_be_visible()
+                checks.append("Integrated Phantom dialog explains required official approval; no extension means no invented connection or automatic browser launch")
                 page.locator("#disconnect-phantom").click()
                 expect(page.locator("#phantom-detail")).to_have_text("Phantom: not connected")
                 checks.append("Phantom disconnect clears the backend public-address snapshot without requiring wallet keys")
