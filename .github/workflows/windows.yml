@@ -53,6 +53,13 @@ jobs:
             packaging/backend/requirements-build.txt
       - name: Install pinned backend and official Windows MT5 SDK
         run: python -m pip install -r requirements-final.txt -r packaging/backend/requirements-build.txt MetaTrader5==5.0.6231
+      - name: Compile and parse native installer acceptance helpers
+        shell: pwsh
+        run: |
+          $vtTokens=$null; $vtParseErrors=$null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path packaging/backend/smoke_windows_installer.ps1),[ref]$vtTokens,[ref]$vtParseErrors) | Out-Null
+          if ($vtParseErrors.Count) { throw ($vtParseErrors | Out-String) }
+          Add-Type -Path packaging/backend/WindowsShellLink.cs
       - name: Build and test dedicated mobile web assets for bundled preview
         working-directory: apps/mobile
         run: |

@@ -8,6 +8,7 @@ param(
 $ErrorActionPreference='Stop'
 if ($env:OS -ne 'Windows_NT') { throw 'NSIS acceptance requires an actual Windows runner.' }
 if ($env:GITHUB_ACTIONS -ne 'true' -or !$env:RUNNER_TEMP) { throw 'This destructive packaging test is restricted to a disposable GitHub Actions runner. It must not run against a user installation.' }
+Add-Type -Path (Join-Path $PSScriptRoot 'WindowsShellLink.cs')
 $vtRoot=(Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $vtInstaller=(Resolve-Path -LiteralPath $InstallerPath).Path
 $vtPreviousInstaller=if ($PreviousInstallerPath) { (Resolve-Path -LiteralPath $PreviousInstallerPath).Path } else { $null }
@@ -110,10 +111,12 @@ try {
         try { $vtLinks=@(Get-ChildItem -LiteralPath $vtPath -Filter '*VILLAINTRADE*.lnk' -File -Recurse) }
         catch { $vtShortcutDiagnostics.shell_roots[-1].scan_error=$_.Exception.GetType().Name;continue }
         foreach ($vtLink in $vtLinks) {
-            $vtTarget=[string]$vtShell.CreateShortcut($vtLink.FullName).TargetPath
+            $vtAnsiTarget=[string]$vtShell.CreateShortcut($vtLink.FullName).TargetPath
+            $vtWideLink=[Villaintrade.Acceptance.WindowsShellLink]::Read($vtLink.FullName)
+            $vtTarget=$vtWideLink.Target
             $vtTargetExists=$vtTarget -and (Test-Path -LiteralPath $vtTarget -PathType Leaf)
             $vtSame=Test-VtSameFile $vtTarget $vtInstalledExe
-            $vtShortcutDiagnostics.candidates+=@(@{link=$vtLink.FullName;target=$vtTarget;target_exists=[bool]$vtTargetExists;same_installed_file=$vtSame;literal_path_match=($vtTarget -eq $vtInstalledExe)})
+            $vtShortcutDiagnostics.candidates+=@(@{link=$vtLink.FullName;target=$vtTarget;legacy_wscript_target=$vtAnsiTarget;unicode_reader='IShellLinkW/IPersistFile';target_exists=[bool]$vtTargetExists;same_installed_file=$vtSame;literal_path_match=($vtTarget -eq $vtInstalledExe)})
             if ($vtSame) { $vtShortcutFound=$true;$vtShortcutPath=$vtLink.FullName }
         }
     }
@@ -136,11 +139,13 @@ try {
     @{dataDir=$vtData;port=$vtShortcutPort;closeToTray=$false;notifications=$false;launchAtLogin=$false} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $vtProfile 'desktop-settings.json') -Encoding utf8NoBOM
     $vtTestShortcut=Join-Path $vtTemporary 'Installed shortcut 日本語.lnk'
     Copy-Item -LiteralPath $vtShortcutPath -Destination $vtTestShortcut
-    $vtLinkObject=$vtShell.CreateShortcut($vtTestShortcut)
-    $vtLinkObject.Arguments='--user-data-dir="'+$vtProfile+'"'
-    $vtLinkObject.WorkingDirectory=[Environment]::GetFolderPath('MyDocuments')
-    if (!$vtLinkObject.WorkingDirectory) { $vtLinkObject.WorkingDirectory=$vtTemporary }
-    $vtLinkObject.Save()
+    $vtShortcutArguments='--user-data-dir="'+$vtProfile+'"'
+    $vtShortcutWorkingDirectory=[Environment]::GetFolderPath('MyDocuments')
+    if (!$vtShortcutWorkingDirectory) { $vtShortcutWorkingDirectory=$vtTemporary }
+    [Villaintrade.Acceptance.WindowsShellLink]::ConfigureCopy($vtTestShortcut,$vtShortcutArguments,$vtShortcutWorkingDirectory)
+    $vtCopiedLink=[Villaintrade.Acceptance.WindowsShellLink]::Read($vtTestShortcut)
+    if (!(Test-VtSameFile $vtCopiedLink.Target $vtInstalledExe) -or $vtCopiedLink.Arguments -ne $vtShortcutArguments -or $vtCopiedLink.WorkingDirectory -ne $vtShortcutWorkingDirectory) { throw 'The Unicode test-copy shortcut did not preserve its installed target and explicit isolated profile/working directory.' }
+    $vtReport.shortcut_unicode_api_verified=$true
     $vtShortcutStart=[DateTime]::UtcNow
     Start-Process -FilePath $vtTestShortcut | Out-Null
     $vtShortcutHealthy=$false
