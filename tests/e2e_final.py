@@ -182,6 +182,13 @@ def run():
                 page.screenshot(path=str(ROOT / "docs" / "desktop-preview.png"), full_page=True)
                 assert not errors, "Browser JavaScript errors: " + json.dumps(errors)
                 checks.append("No uncaught browser JavaScript errors; desktop-preview.png captured")
+                page.set_viewport_size({"width": 1280, "height": 720})
+                page.locator("#logout").scroll_into_view_if_needed()
+                assert page.locator("#logout").evaluate("e=>{const r=e.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight;}")
+                checks.append("Lock/logout remains reachable by scrolling the sidebar on a short 720px desktop display")
+                page.locator("#logout").click()
+                expect(page.locator("#auth-dialog")).to_be_visible()
+                checks.append("Real browser logout revokes the session and opens authentication on a short display")
                 browser.close()
         finally:
             process.terminate()
