@@ -88,3 +88,15 @@ def test_native_import_failures_are_distinct_and_sanitized(monkeypatch, error, c
     assert result['code'] == code and result['module_available'] is False
     assert 'fixture private credential' not in json.dumps(result)
     assert result['terminal_initialized'] is False
+
+
+def test_transitive_native_dependency_is_distinct_from_missing_sdk(monkeypatch):
+    import importlib
+    error=ModuleNotFoundError('Untrusted error text contains a credential', name='numpy._core._multiarray_umath')
+    def fail(name):raise error
+    monkeypatch.setattr(host.os, 'name', 'nt')
+    monkeypatch.setattr(importlib, 'import_module', fail)
+    result=host.native_sdk_diagnostics()
+    assert result['code']=='MT5_NATIVE_LOAD_FAILED'
+    assert result['missing_module']=='numpy._core._multiarray_umath'
+    assert 'credential' not in json.dumps(result) and not result['module_available']

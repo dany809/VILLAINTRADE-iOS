@@ -74,9 +74,11 @@ def native_sdk_diagnostics():
                 'message': 'The bundled SDK does not expose the official native API. Reinstall the verified Windows release.'}
         return {**result, 'module_available': True, 'code': 'MT5_NATIVE_IMPORT_OK', 'sdk_version': version,
             'message': 'The actual running backend imported the official SDK; terminal attachment is a separate read-only test.'}
-    except ModuleNotFoundError:
-        return {**result, 'module_available': False, 'code': 'MT5_MODULE_MISSING',
-            'message': 'The running backend does not include the MetaTrader5 SDK. Reinstall the verified Windows release.'}
+    except ModuleNotFoundError as exc:
+        name = exc.name if isinstance(exc.name, str) and re.fullmatch(r'[A-Za-z0-9_.]{1,100}', exc.name) else None
+        dependency_missing = name is not None and name != 'MetaTrader5'
+        return {**result, 'module_available': False, 'code': 'MT5_NATIVE_LOAD_FAILED' if dependency_missing else 'MT5_MODULE_MISSING',
+            'missing_module': name, 'message': 'A bundled MT5 dependency is missing. Reinstall the verified complete Windows release.' if dependency_missing else 'The running backend does not include the MetaTrader5 SDK. Reinstall the verified Windows release.'}
     except (ImportError, OSError):
         return {**result, 'module_available': False, 'code': 'MT5_NATIVE_LOAD_FAILED',
             'message': 'The native MetaTrader5 dependency could not load. Use the verified x64 Windows installer and install required Windows runtimes.'}

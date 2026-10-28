@@ -42,7 +42,7 @@ def main():
                 actual_sdk=diagnostic['native_sdk']
                 assert not actual_sdk['terminal_initialized'] and not actual_sdk['account_queried']
                 if os.name=='nt':
-                    assert actual_sdk['module_available'] and actual_sdk['code']=='MT5_NATIVE_IMPORT_OK', 'Official MT5 native module failed inside actual frozen executable'
+                    assert actual_sdk['module_available'] and actual_sdk['code']=='MT5_NATIVE_IMPORT_OK', 'Official MT5 native module failed inside actual frozen executable: '+json.dumps(actual_sdk,sort_keys=True)
                     assert actual_sdk['sdk_version']=='5.0.6231'
                 with socket.socket() as duplicate_sock:
                     duplicate_sock.bind(('127.0.0.1',0));duplicate_port=duplicate_sock.getsockname()[1]

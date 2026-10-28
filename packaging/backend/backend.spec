@@ -10,6 +10,10 @@ try:
     import MetaTrader5
     sdk_datas, sdk_binaries, sdk_hidden = collect_all('MetaTrader5')
     hidden += sdk_hidden
+    # The native MT5 extension imports NumPy through its C API. Static Python
+    # import analysis cannot see that dependency; trigger PyInstaller's official
+    # NumPy hook so its core modules and platform DLLs are bundled together.
+    hidden += ['numpy', 'numpy._core._multiarray_umath']
 except ImportError:
     import sys
     if sys.platform == 'win32':
