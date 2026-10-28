@@ -152,11 +152,15 @@ try {
     for ($vtAttempt=0;$vtAttempt -lt 120;$vtAttempt++) {
         try {
             $vtHealth=Invoke-RestMethod -Uri "http://127.0.0.1:$vtShortcutPort/api/final/health" -TimeoutSec 2
-            if ($vtHealth.app -eq 'VILLAINTRADE' -and $vtHealth.packaged -and $vtHealth.build_identity.build_id) { $vtShortcutHealthy=$true;break }
-        } catch { }
+            $vtReport.shortcut_health=@{app=$vtHealth.app;version=$vtHealth.version;frozen=$vtHealth.frozen;build_identity=$vtHealth.build_identity;live_execution_enabled=$vtHealth.live_execution_enabled}
+            if ($vtHealth.app -eq 'VILLAINTRADE' -and $vtHealth.frozen -eq $true -and $vtHealth.build_identity.build_id) { $vtShortcutHealthy=$true;break }
+        } catch { $vtReport.shortcut_last_transport_error=$_.Exception.GetType().Name }
         Start-Sleep -Milliseconds 500
     }
-    if (!$vtShortcutHealthy) { throw 'The installed shortcut did not start its verified packaged backend from a normal user working directory.' }
+    if (!$vtShortcutHealthy) {
+        Write-Host (@{health=$vtReport.shortcut_health;transport_error=$vtReport.shortcut_last_transport_error} | ConvertTo-Json -Depth 4 -Compress)
+        throw 'The installed shortcut did not start its verified frozen backend from a normal user working directory.'
+    }
     $vtReport.shortcut_start_to_backend_ms=[Math]::Round(([DateTime]::UtcNow-$vtShortcutStart).TotalMilliseconds)
     $vtShortcutProcess=@(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($vtInstalledExe)) -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and (Test-VtSameFile $_.Path $vtInstalledExe) })
     if ($vtShortcutProcess.Count -ne 1 -or !$vtShortcutProcess[0].CloseMainWindow()) { throw 'The installed shortcut did not create exactly one normal application window.' }
