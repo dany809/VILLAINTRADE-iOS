@@ -93,7 +93,7 @@ iOS commit: `{verification['ios_source_commit']}`.
 Backend identity: `{windows['build_identity']['build_id']}`.
 Installer signing: **{windows['authenticode_status']}**.
 
-The gate independently compares frozen input hashes with delivered source, validates successful native job steps, rejects failed/skipped backend tests, checks installer/IPA bytes and includes all evidence/checksums. Post-build changes, if present, are restricted to delivery tooling/documentation. `FILES-MODIFIED.txt` lists the exact difference from the preceding stabilization source062883b. `SHA256SUMS.txt` covers every deliverable.
+The gate independently compares frozen input hashes with delivered source, validates successful native job steps, rejects failed/skipped backend tests, checks installer/IPA bytes and includes all evidence/checksums. Post-build changes, if present, are restricted to delivery tooling/documentation. `FILES-MODIFIED.txt` lists the exact difference from the preceding stabilization source062883b. `SHA256SUMS.txt` covers every deliverable. `docs/RELEASE_VALIDATION_HISTORY.md` in the source records the earlier rejected Windows candidates and their failures; they are not substituted for the accepted native runs above.
 
 ## Meaningful repairs and simplification
 

@@ -13,6 +13,15 @@ $vtInstaller=(Resolve-Path -LiteralPath $InstallerPath).Path
 $vtPreviousInstaller=if ($PreviousInstallerPath) { (Resolve-Path -LiteralPath $PreviousInstallerPath).Path } else { $null }
 $vtReportPath=if ([IO.Path]::IsPathRooted($ReportPath)) { $ReportPath } else { Join-Path $vtRoot $ReportPath }
 $vtRegistryRoots=@('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')
+function Test-VtSameFile([string]$Left,[string]$Right) {
+    # Windows shell links/process APIs may return an 8.3 alias or a different
+    # Unicode/case spelling. Compare the actual volume/file identity, never
+    # loosen this to a filename or hash-of-another-copy comparison.
+    if (!$Left -or !$Right -or !(Test-Path -LiteralPath $Left -PathType Leaf) -or !(Test-Path -LiteralPath $Right -PathType Leaf)) { return $false }
+    $vtIdentity=& python -c 'import os,sys;print(1 if os.path.samefile(sys.argv[1],sys.argv[2]) else 0)' $Left $Right
+    if ($LASTEXITCODE -ne 0) { throw 'Windows executable file-identity verification could not complete.' }
+    return ([string]$vtIdentity -eq '1')
+}
 function Get-VtRegisteredInstallations {
     $vtFound=@()
     foreach ($vtRegistry in $vtRegistryRoots) {
@@ -77,16 +86,45 @@ try {
     if (!(Test-Path (Join-Path $vtInstall 'resources/app.asar'))) { throw 'Installed application archive is missing.' }
     if (@(Get-VtRegisteredInstallations).Count -ne 1) { throw 'The isolated per-user installation was not registered exactly once.' }
     $vtReport.checks+=@('Silent per-user installer succeeds in an isolated path containing spaces and non-ASCII characters','Installed Electron archive, native executable, bundled frozen Windows backend and uninstaller exist')
-    $vtLinkRoots=@([Environment]::GetFolderPath('DesktopDirectory'),[Environment]::GetFolderPath('Programs'))
     $vtShell=New-Object -ComObject WScript.Shell
+    # NSIS obtains shell folders through Windows Shell APIs. Include their
+    # current/common and redirected equivalents; do not assume .NET returns
+    # the same folder spelling used by the installer on every runner.
+    $vtLinkRoots=@(
+        @{name='DesktopDirectory';path=[Environment]::GetFolderPath('DesktopDirectory')},
+        @{name='Programs';path=[Environment]::GetFolderPath('Programs')},
+        @{name='CommonDesktopDirectory';path=[Environment]::GetFolderPath('CommonDesktopDirectory')},
+        @{name='CommonPrograms';path=[Environment]::GetFolderPath('CommonPrograms')}
+    )
+    foreach ($vtSpecial in @('Desktop','Programs','AllUsersDesktop','AllUsersPrograms')) {
+        try { $vtLinkRoots+=@(@{name=('Shell.'+$vtSpecial);path=[string]$vtShell.SpecialFolders.Item($vtSpecial)}) } catch { }
+    }
     $vtShortcutFound=$false;$vtShortcutPath=$null
+    $vtSeenRoots=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $vtShortcutDiagnostics=[ordered]@{expected_target=$vtInstalledExe;shell_roots=@();candidates=@()}
     foreach ($vtLinkRoot in $vtLinkRoots) {
-        if (!$vtLinkRoot -or !(Test-Path -LiteralPath $vtLinkRoot)) { continue }
-        foreach ($vtLink in Get-ChildItem -LiteralPath $vtLinkRoot -Filter '*VILLAINTRADE*.lnk' -File -Recurse) {
-            if ($vtShell.CreateShortcut($vtLink.FullName).TargetPath -eq $vtInstalledExe) { $vtShortcutFound=$true;$vtShortcutPath=$vtLink.FullName }
+        $vtPath=[string]$vtLinkRoot.path
+        $vtExists=$vtPath -and (Test-Path -LiteralPath $vtPath -PathType Container)
+        $vtShortcutDiagnostics.shell_roots+=@(@{name=$vtLinkRoot.name;path=$vtPath;exists=[bool]$vtExists})
+        if (!$vtExists -or !$vtSeenRoots.Add($vtPath)) { continue }
+        try { $vtLinks=@(Get-ChildItem -LiteralPath $vtPath -Filter '*VILLAINTRADE*.lnk' -File -Recurse) }
+        catch { $vtShortcutDiagnostics.shell_roots[-1].scan_error=$_.Exception.GetType().Name;continue }
+        foreach ($vtLink in $vtLinks) {
+            $vtTarget=[string]$vtShell.CreateShortcut($vtLink.FullName).TargetPath
+            $vtTargetExists=$vtTarget -and (Test-Path -LiteralPath $vtTarget -PathType Leaf)
+            $vtSame=Test-VtSameFile $vtTarget $vtInstalledExe
+            $vtShortcutDiagnostics.candidates+=@(@{link=$vtLink.FullName;target=$vtTarget;target_exists=[bool]$vtTargetExists;same_installed_file=$vtSame;literal_path_match=($vtTarget -eq $vtInstalledExe)})
+            if ($vtSame) { $vtShortcutFound=$true;$vtShortcutPath=$vtLink.FullName }
         }
     }
-    if (!$vtShortcutFound) { throw 'The installer did not create a desktop or Start menu shortcut targeting the installed native application.' }
+    # Only installer-owned link locations and temporary CI paths are recorded.
+    # No workspace contents, credentials, account IDs or environment dump.
+    $vtReport.shortcut_diagnostics=$vtShortcutDiagnostics
+    if (!$vtShortcutFound) {
+        Write-Host ($vtShortcutDiagnostics | ConvertTo-Json -Depth 5 -Compress)
+        if (!$vtShortcutDiagnostics.candidates.Count) { throw 'The installer created no discoverable VILLAINTRADE shortcut in the Windows desktop or Start menu shell folders; see shortcut_diagnostics.' }
+        throw 'Installer shortcut candidates do not resolve to the actual installed executable file identity; see shortcut_diagnostics.'
+    }
     $vtReport.checks+=@('A normal desktop or Start menu shortcut targets the actual installed application')
     # Launch a copy of the actual installer-created shortcut with only a private
     # test profile appended. The original user's shortcuts are never edited.
@@ -115,11 +153,11 @@ try {
     }
     if (!$vtShortcutHealthy) { throw 'The installed shortcut did not start its verified packaged backend from a normal user working directory.' }
     $vtReport.shortcut_start_to_backend_ms=[Math]::Round(([DateTime]::UtcNow-$vtShortcutStart).TotalMilliseconds)
-    $vtShortcutProcess=@(Get-Process | Where-Object { $_.Path -eq $vtInstalledExe -and $_.MainWindowHandle -ne 0 })
+    $vtShortcutProcess=@(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($vtInstalledExe)) -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and (Test-VtSameFile $_.Path $vtInstalledExe) })
     if ($vtShortcutProcess.Count -ne 1 -or !$vtShortcutProcess[0].CloseMainWindow()) { throw 'The installed shortcut did not create exactly one normal application window.' }
     if (!$vtShortcutProcess[0].WaitForExit(30000)) { throw 'The installed shortcut application did not close gracefully.' }
     for ($vtAttempt=0;$vtAttempt -lt 50;$vtAttempt++) {
-        $vtRemaining=@(Get-Process -Name 'villaintrade-backend' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path $vtInstall 'resources/backend/villaintrade-backend.exe') })
+        $vtRemaining=@(Get-Process -Name 'villaintrade-backend' -ErrorAction SilentlyContinue | Where-Object { Test-VtSameFile $_.Path (Join-Path $vtInstall 'resources/backend/villaintrade-backend.exe') })
         if (!$vtRemaining.Count) { break }
         Start-Sleep -Milliseconds 200
     }
@@ -213,7 +251,7 @@ try {
     foreach ($vtName in $vtEnvironmentNames) { [Environment]::SetEnvironmentVariable($vtName,$vtBeforeEnvironment[$vtName],'Process') }
     # Restrict cleanup to executables inside this generated temporary install.
     if (!$vtReport.passed -and $vtInstalledExe) {
-        Get-Process -Name @([IO.Path]::GetFileNameWithoutExtension($vtInstalledExe),'villaintrade-backend') -ErrorAction SilentlyContinue | Where-Object { $_.Path -and ($_.Path -eq $vtInstalledExe -or $_.Path -eq (Join-Path $vtInstall 'resources/backend/villaintrade-backend.exe')) } | Stop-Process -Force -ErrorAction SilentlyContinue
+        Get-Process -Name @([IO.Path]::GetFileNameWithoutExtension($vtInstalledExe),'villaintrade-backend') -ErrorAction SilentlyContinue | Where-Object { $_.Path -and ((Test-VtSameFile $_.Path $vtInstalledExe) -or (Test-VtSameFile $_.Path (Join-Path $vtInstall 'resources/backend/villaintrade-backend.exe'))) } | Stop-Process -Force -ErrorAction SilentlyContinue
         try { Invoke-VtSilentUninstaller } catch { $vtReport.cleanup_error=$_.Exception.Message }
     }
     New-Item -ItemType Directory -Path (Split-Path -Parent $vtReportPath) -Force | Out-Null
