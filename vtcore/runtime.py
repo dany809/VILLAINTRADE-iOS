@@ -535,6 +535,8 @@ class Runtime:
         self.paper.mark(market,symbol,quote)
         if self.gateway.status().get('emergency_engaged'):
             return {'strategy': result, 'agents': [], 'blockers': ['Explicit emergency stop is engaged'], 'paper': True}
+        if not self.store.verify_journal() or not self.gateway.verify_audit() or self.gateway.status().get('system_fault'):
+            return {'strategy': result, 'agents': [], 'blockers': ['Audit integrity or unreconciled execution requires attention before new paper entries'], 'paper': True}
         if result.get('valid') is not True:
             for a in self.network.statuses:a['status']='awaiting_setup'
             return {'strategy':result,'agents':[],'ai_deferred':'No qualifying setup','paper':True}
@@ -558,6 +560,8 @@ class Runtime:
             fresh,high,low=await asyncio.gather(service.quote(market,symbol),service.candles(market,symbol,'1h',100),service.candles(market,symbol,timeframe,300))
             check=analyze_strategy(_latest_contiguous(high,3600),_latest_contiguous(low,INTERVALS[timeframe]),cfg)
             fields=('setup_id','side','entry','stop_loss','take_profit','timestamp')
+            if not self.store.verify_journal() or not self.gateway.verify_audit() or self.gateway.status().get('system_fault'):
+                raise PaperError('Audit integrity or execution state changed during paper consensus')
             if self.gateway.status().get('emergency_engaged') or time.time()-started>120 or not -2 <= time.time()-float(check.get('timestamp',0)) <= 2*INTERVALS[timeframe] or check.get('valid') is not True or any(check.get(k)!=result.get(k) for k in fields):raise PaperError('Paper setup changed during consensus')
             self.store.event('paper_order_recorded',self.paper.submit(order,votes,fresh))
         return {'strategy':result,'agents':votes,'paper':True}
@@ -571,7 +575,7 @@ class Runtime:
         return {"agents": self.network.statuses, "account": account, "positions": self.store.get("positions", []),
                 "position_history": self.store.get("position_history", []), "proposals": self.gateway.list_proposals(),
                 "executions": [p for p in self.gateway.list_proposals() if p["state"] in {"filled", "submitted", "rejected", "unknown", "submitting"}],
-                "health": {**gate, "monitoring": bool(self.task and not self.task.done()), "account_monitoring": bool(self.account_task and not self.account_task.done()), "paper_enabled": self.paper.config()["enabled"], "monitoring_operational": not bool(self.account_error), "live_execution_enabled": False, "provider_configured": ModelProvider(self.ai_config()).configured, "ai_cooldown":getattr(ModelProvider(self.ai_config()),"cooldown_info",lambda:{"active":False})(), "last_cycle": self.store.get("last_cycle"), "error": self.last_error, "audit_integrity": gate["audit_integrity"] and self.store.verify_journal()},
+                "health": {**gate, "monitoring": bool(self.task and not self.task.done()), "account_monitoring": bool(self.account_task and not self.account_task.done()), "paper_enabled": self.paper.config()["enabled"], "system_fault": gate.get("system_fault", False) or not self.store.verify_journal() or bool(self.account_error), "monitoring_operational": not bool(self.account_error), "live_execution_enabled": False, "provider_configured": ModelProvider(self.ai_config()).configured, "ai_cooldown":getattr(ModelProvider(self.ai_config()),"cooldown_info",lambda:{"active":False})(), "last_cycle": self.store.get("last_cycle"), "error": self.last_error, "audit_integrity": gate["audit_integrity"] and self.store.verify_journal()},
                 "warroom": self.store.events(100), "connection": {"provider": self.store.get("connected_provider"), "health": "disconnected" if not connected else "error" if self.account_error else "connected", "error": self.account_error, "diagnostic": self.account_diagnostic},
                 "markets": {m: self.store.get("desk:" + m) for m in ("crypto", "forex", "gold")},
                 "performance": compute_performance(self.store.get("position_history", []), account),"paper":self.paper.state(),

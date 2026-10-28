@@ -10,6 +10,7 @@ import vtcore.brokers as brokers
 import vtcore.runtime as runtime_module
 from vtcore.runtime import Runtime
 from vtcore.paper import PaperError
+from vtcore.security import _connect
 
 
 WATCH={'market':'crypto','symbol':'FIXTURE','timeframe':'5m'}
@@ -245,3 +246,62 @@ async def test_saved_broker_reconnect_starts_read_only_polling_without_ai(tmp_pa
         assert restored.gateway.execution_enabled is False
     finally:
         await restored.shutdown()
+
+
+def corrupt_control_evidence(runtime,fault):
+    """Tamper isolated persisted evidence; never patch a verifier to pass."""
+    if fault=='operational_journal':
+        runtime.store.event('engineering_fixture',{'valid':True})
+        with runtime.store.db() as db:
+            db.execute("UPDATE final_journal SET hash='tampered' WHERE id=(SELECT max(id) FROM final_journal)")
+        assert not runtime.store.verify_journal()
+    elif fault=='execution_audit':
+        with _connect(runtime.db_path) as db:
+            runtime.gateway._audit(db,'engineering_fixture')
+            db.execute("UPDATE gate_events SET hash='tampered' WHERE seq=(SELECT max(seq) FROM gate_events)")
+        assert not runtime.gateway.verify_audit()
+    else:
+        # A persisted uncertain live result must remain visible, never resolved
+        # by simulated trading or by a new set of model approvals.
+        with _connect(runtime.db_path) as db:
+            db.execute("""INSERT INTO gate_proposals
+                (id,fingerprint,created,expires,order_json,decisions_json,quote_json,
+                 account_json,integrity,state,updated)
+                VALUES('engineering-unknown','engineering-fingerprint',?,?,?,?,?,?,?,'unknown',?)""",
+                (time.time(),time.time()+300,'{}','[]','{}','{}','fixture-only',time.time()))
+        assert runtime.gateway.status()['unreconciled_orders']==1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('fault',['operational_journal','execution_audit','unreconciled_result'])
+@pytest.mark.parametrize('phase',['before_consensus','after_consensus'])
+async def test_paper_faults_block_new_risk_while_existing_position_exit_remains_possible(tmp_path,monkeypatch,fault,phase):
+    runtime=Runtime(tmp_path)
+    runtime.paper.configure({'enabled':True})
+    previous=runtime.paper.prepare(signal(),quote(),'crypto','FIXTURE')
+    old=runtime.paper.submit(previous,approvals(),quote())
+    candidate=dict(signal(),setup_id='new-engineering-sweep',entry=116,
+                   stop_loss=110,take_profit=135)
+    calls=[]
+    async def six_votes(context):
+        calls.append(context)
+        if phase=='after_consensus':corrupt_control_evidence(runtime,fault)
+        return approvals()
+    monkeypatch.setattr(runtime.network,'analyze',six_votes)
+    monkeypatch.setattr(runtime_module,'analyze_strategy',lambda *args:dict(candidate))
+    if phase=='before_consensus':
+        corrupt_control_evidence(runtime,fault)
+        result=await runtime.paper_scan(WATCH,quote(116),candidate,Feed(116),{})
+        assert calls==[]
+        assert any(any(term in message.lower() for term in ('audit','fault','integrity','unreconciled'))
+                   for message in result['blockers'])
+    else:
+        with pytest.raises(PaperError,match='(?i)audit|fault|integrity|unreconciled'):
+            await runtime.paper_scan(WATCH,quote(116),candidate,Feed(116),{})
+        assert len(calls)==1
+    state=runtime.paper.state()
+    assert not state['positions']
+    assert len(state['history'])==1 and state['history'][0]['id']==old['id']
+    assert state['history'][0]['reason']=='take_profit'
+    if fault=='unreconciled_result':
+        assert runtime.gateway.status()['unreconciled_orders']==1

@@ -2,6 +2,12 @@
 
 The native project is `apps/mobile/ios/App/App.xcodeproj`, using the shared **App** scheme. It was generated with the official Capacitor 7.6.9 CLI and uses Swift Package Manager. The dedicated mobile web interface is bundled locally; this is not a desktop page scaled down inside a browser tab. The original Windows planetary renderer is unaffected.
 
+## Current stabilization verification
+
+GitHub macOS run [40708218556](https://github.com/dany809/VILLAINTRADE-iOS/actions/runs/40708218556) successfully built the updated simulator application, ran its native XCTest suite, and compiled and validated an unsigned arm64 iPhone IPA from source `9c03af4e5547d7f142801c38553dbe40aa6a03e3`. The 49 mobile web tests and production build passed. The sole mobile behavior change distinguishes a saved emergency intervention from the default execution lock; the iPhone input-focus CSS is byte-identical to the latest input-fix branch. Owner-controlled signing and physical-device installation, biometrics, push delivery and network acceptance remain unverified. Later backend-only repairs do not change this iOS source.
+
+The original Linux-only verification notes below are historical context; the linked macOS evidence supersedes their statements that native builds/tests had not run.
+
 ## Delivered and verified scope
 
 Delivered native components include the Xcode app/target, shared scheme, origin-policy XCTest target, AppDelegate, main/launch storyboards, opaque 1024px icon, privacy manifest, APNs entitlement, SwiftPM dependency pin, native secure-session plugin, build script and macOS CI workflow. Exact npm dependencies are locked in `apps/mobile/package-lock.json`; the Capacitor Swift package is pinned to official version 7.6.9 and tag revision `ac5dacb8f1f5abf4b8297b34cfc3860d3f9202df` in `Package.resolved`.

@@ -309,6 +309,16 @@ class Security:
         digest = hashlib.sha256(credential.encode()).hexdigest()
         expires = now + 30 * 86400
         with _connect(self.db_path) as db:
+            # Revocation and credential minting have one serialization point.
+            # A prior verify cannot authorize enrollment after logout/revoke-all.
+            db.execute('BEGIN IMMEDIATE')
+            issuer = db.execute('SELECT * FROM auth_sessions WHERE hash=?', (hashlib.sha256(token.encode()).hexdigest(),)).fetchone()
+            remembered = db.execute('SELECT 1 FROM auth_device_sessions WHERE session_hash=?', (hashlib.sha256(token.encode()).hexdigest(),)).fetchone()
+            admin = db.execute('SELECT enabled FROM auth_admin WHERE id=1').fetchone()
+            now = time.time()
+            if (not issuer or issuer['revoked'] or issuer['expires'] <= now or issuer['last_used'] < now - 1200
+                    or now - issuer['created'] > 300 or remembered or (admin and admin['enabled'] and not issuer['two_factor'])):
+                raise SecurityError('Fresh password and configured two-factor authentication are required to remember this device.')
             db.execute('INSERT INTO auth_devices VALUES(?,?,?,?,0)', (digest, now, expires, now))
         return {'device_token': credential, 'expires_at': expires, 'two_factor': False}
 

@@ -1,5 +1,7 @@
 """Revocable remembered-device sessions. Credentials are isolated fixtures."""
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -181,3 +183,31 @@ def test_invalid_device_credentials_are_uniformly_rejected(auth,invalid):
     security,_,_,_=auth
     with pytest.raises(SecurityError,match='expired or revoked'):
         security.unlock_device(invalid)
+
+
+def test_revoking_all_sessions_cannot_race_into_a_new_remembered_device(auth,monkeypatch):
+    security,_,_,_=auth
+    admin=enable_2fa(auth)
+    entered=threading.Event()
+    release=threading.Event()
+    real_verify=security.verify
+    paused=[False]
+    def verify_then_pause(token,*args,**kwargs):
+        result=real_verify(token,*args,**kwargs)
+        if threading.current_thread().name.startswith('device-enrollment-fixture') and not paused[0]:
+            paused[0]=True
+            entered.set()
+            assert release.wait(timeout=5)
+        return result
+    monkeypatch.setattr(security,'verify',verify_then_pause)
+    with ThreadPoolExecutor(max_workers=1,thread_name_prefix='device-enrollment-fixture') as pool:
+        enrollment=pool.submit(security.enroll_device,admin)
+        try:
+            assert entered.wait(timeout=5)
+            security.revoke_all(admin)
+        finally:
+            release.set()
+        with pytest.raises(SecurityError):
+            enrollment.result(timeout=5)
+    with _connect(security.db_path) as db:
+        assert db.execute('SELECT count(*) FROM auth_devices WHERE revoked=0').fetchone()[0]==0
