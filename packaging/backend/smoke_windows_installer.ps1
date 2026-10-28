@@ -2,6 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$true)][string]$InstallerPath,
+    [string]$PreviousInstallerPath='',
     [string]$ReportPath='docs/WINDOWS_INSTALLER_ACCEPTANCE.json'
 )
 $ErrorActionPreference='Stop'
@@ -9,6 +10,7 @@ if ($env:OS -ne 'Windows_NT') { throw 'NSIS acceptance requires an actual Window
 if ($env:GITHUB_ACTIONS -ne 'true' -or !$env:RUNNER_TEMP) { throw 'This destructive packaging test is restricted to a disposable GitHub Actions runner. It must not run against a user installation.' }
 $vtRoot=(Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $vtInstaller=(Resolve-Path -LiteralPath $InstallerPath).Path
+$vtPreviousInstaller=if ($PreviousInstallerPath) { (Resolve-Path -LiteralPath $PreviousInstallerPath).Path } else { $null }
 $vtReportPath=if ([IO.Path]::IsPathRooted($ReportPath)) { $ReportPath } else { Join-Path $vtRoot $ReportPath }
 $vtRegistryRoots=@('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')
 function Get-VtRegisteredInstallations {
@@ -36,14 +38,15 @@ $vtReport=[ordered]@{
     passed=$false; isolated_runner=$true; preexisting_installations_found=0
     install_directory=$vtInstall; actual_installer=$vtInstaller
     financial_transactions=0; real_broker_authentication=$false; private_model_credentials_used=$false
-    checks=@(); failed_installer_rollback_injected=$false
-    limitations=@('No actual broker account or order was used.','Native notification delivery and Windows login autostart are separate acceptance checks.','A same-version reinstall verifies data separation; failure-injected installer rollback and signed automatic update acceptance are not claimed.')
+    checks=@(); failed_installer_rollback_injected=$false;version_upgrade=@{performed=$false}
+    limitations=@('No actual broker account or order was used.','Native notification delivery and Windows login autostart are separate acceptance checks.','Failure-injected installer rollback and signed automatic update acceptance are not claimed.')
 }
 $vtInstalledExe=$null;$vtUninstaller=$null
 function Invoke-VtSilentInstaller {
+    param([string]$Path=$vtInstaller)
     # NSIS /D= must be the final argument and deliberately has no surrounding
     # quotes; NSIS consumes the remainder, including spaces, as its directory.
-    $vtProcess=Start-Process -FilePath $vtInstaller -ArgumentList @('/S','/currentuser',"/D=$vtInstall") -PassThru
+    $vtProcess=Start-Process -FilePath $Path -ArgumentList @('/S','/currentuser',"/D=$vtInstall") -PassThru
     $null=$vtProcess.Handle
     if (!$vtProcess.WaitForExit(180000)) { $vtProcess.Kill(); throw 'Silent NSIS installation timed out.' }
     if ($vtProcess.ExitCode -ne 0) { throw "Silent NSIS installation failed (exit $($vtProcess.ExitCode))." }
@@ -163,6 +166,44 @@ try {
     $vtReport.data_preservation_verified=$true
     $vtReport.preserved_database_sha256=$vtNativeReport.backend_files_sha256.'villaintrade.sqlite'
     $vtReport.journal_fixture_sha256=$vtNativeReport.journal_fixture_sha256
+    if ($vtPreviousInstaller) {
+        $vtPreviousHash=(Get-FileHash -Algorithm SHA256 -LiteralPath $vtPreviousInstaller).Hash.ToLower()
+        if ($vtPreviousHash -ne '42c6761c22a525b5f1f8834fa495fca55e40b2d175989fa1839c317c69037092') { throw 'Prior installer does not match the verified immutable20.0.0 release.' }
+        $vtUpgradeWorkspace=Join-Path $vtTemporary 'upgrade-workspace 日本語 café'
+        $vtFixtureScript=Join-Path $PSScriptRoot 'upgrade_fixture.py'
+        & python $vtFixtureScript research --workspace $vtUpgradeWorkspace | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Disposable Research30 upgrade fixture creation failed.' }
+        Invoke-VtSilentInstaller -Path $vtPreviousInstaller
+        if (!(Test-Path -LiteralPath $vtInstalledExe) -or !(Test-Path -LiteralPath $vtUninstaller)) { throw 'Prior native application installation is incomplete.' }
+        $vtOldReport=Join-Path $vtRoot 'docs/WINDOWS_UPGRADE_OLD.json'
+        $vtNewReport=Join-Path $vtRoot 'docs/WINDOWS_UPGRADE_NEW.json'
+        Push-Location (Join-Path $vtRoot 'apps/desktop')
+        try {
+            & node test/upgrade-smoke.cjs --phase prepare --exe $vtInstalledExe --workspace $vtUpgradeWorkspace --expected-version '20.0.0' --report $vtOldReport
+            if ($LASTEXITCODE -ne 0) { throw 'The actual previous installed app could not prepare its authenticated isolated workspace.' }
+        } finally { Pop-Location }
+        $vtOldIdentity=Get-Content -Raw -LiteralPath $vtOldReport | ConvertFrom-Json
+        if (!$vtOldIdentity.passed -or $vtOldIdentity.source_commit -ne '3bb38979b3213430f6accdc2f721f0bcdf250974') { throw 'The previous app source identity differs from the verified20.0.0 release.' }
+        $vtUpgradeSnapshot=& python $vtFixtureScript snapshot --workspace $vtUpgradeWorkspace
+        if ($LASTEXITCODE -ne 0) { throw 'Could not snapshot the stopped previous application workspace.' }
+        Invoke-VtSilentInstaller
+        $vtBeforeLaunch=& python $vtFixtureScript before-launch --workspace $vtUpgradeWorkspace
+        if ($LASTEXITCODE -ne 0) { throw 'Version upgrade changed original database, key, research, protected session or settings before application launch.' }
+        Push-Location (Join-Path $vtRoot 'apps/desktop')
+        try {
+            & node test/upgrade-smoke.cjs --phase verify --exe $vtInstalledExe --workspace $vtUpgradeWorkspace --expected-version '21.0.0' --report $vtNewReport
+            if ($LASTEXITCODE -ne 0) { throw 'The upgraded installed app did not restore its original authenticated workspace and journal.' }
+        } finally { Pop-Location }
+        $vtNewIdentity=Get-Content -Raw -LiteralPath $vtNewReport | ConvertFrom-Json
+        $vtRecovered=& python $vtFixtureScript recovered --workspace $vtUpgradeWorkspace
+        if ($LASTEXITCODE -ne 0) { throw 'The upgraded app lost or rewrote original journal/research/settings/encrypted fixture state.' }
+        $vtReport.version_upgrade=[ordered]@{performed=$true;previous_installer_sha256=$vtPreviousHash;from_version='20.0.0';to_version='21.0.0';old_application=$vtOldIdentity;new_application=$vtNewIdentity;before_launch=($vtBeforeLaunch | ConvertFrom-Json);recovered=($vtRecovered | ConvertFrom-Json);private_fixture_data_uploaded=$false}
+        $vtReport.checks+=@('Actual immutable20.0.0 installer and packaged app create an isolated authenticated DPAPI/journal workspace','Actual21.0.0 installer upgrades20.0.0 without changing database, key, Research30, DPAPI credential or preferences before launch','Upgraded native app restores original remembered authentication and journal; encrypted fixture, Research30 dates/observations and original rows remain intact')
+        Invoke-VtSilentUninstaller
+        if (@(Get-VtRegisteredInstallations).Count) { throw 'Upgrade acceptance teardown left a registered application.' }
+        & python $vtFixtureScript recovered --workspace $vtUpgradeWorkspace | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Upgrade teardown removed preserved workspace data.' }
+    }
     $vtReport.windows_installer_verified=$true
     $vtReport.passed=$true
 } catch {

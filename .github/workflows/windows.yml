@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: ['main']
   push:
-    branches: ['repair/windows-*', 'release/production-stabilization-*', 'release/product-completion-*']
+    branches: ['repair/windows-*']
     tags: ['v*']
     paths:
       - backend_host.py
@@ -103,9 +103,19 @@ jobs:
           if (!$vtInstallers.Count) { throw 'No Windows installer was produced.' }
           $vtInstallers | ForEach-Object { (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLower()+'  '+$_.Name } | Set-Content apps/desktop/dist/SHA256SUMS.txt
           python -m pip freeze | Set-Content packaging/backend/WINDOWS_BUILD_DEPENDENCIES.txt
+      - name: Fetch previous verified installer for upgrade acceptance
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force previous-installer | Out-Null
+          gh release download production-stabilization-20261028-3bb3897 --repo $env:GITHUB_REPOSITORY --pattern VILLAINTRADE-FINAL-Setup.exe --dir previous-installer
+          if ($LASTEXITCODE -ne 0) { throw 'Previous verified installer is required for actual upgrade acceptance.' }
+          $vtPriorHash=(Get-FileHash previous-installer/VILLAINTRADE-FINAL-Setup.exe -Algorithm SHA256).Hash.ToLower()
+          if ($vtPriorHash -ne '42c6761c22a525b5f1f8834fa495fca55e40b2d175989fa1839c317c69037092') { throw 'Previous installer checksum differs from the published verified release.' }
       - name: Install, launch, reinstall and uninstall actual NSIS artifact with isolated data
         shell: pwsh
-        run: ./packaging/backend/smoke_windows_installer.ps1 -InstallerPath apps/desktop/dist/VILLAINTRADE-FINAL-Setup.exe -ReportPath docs/WINDOWS_INSTALLER_ACCEPTANCE.json
+        run: ./packaging/backend/smoke_windows_installer.ps1 -InstallerPath apps/desktop/dist/VILLAINTRADE-FINAL-Setup.exe -ReportPath docs/WINDOWS_INSTALLER_ACCEPTANCE.json -PreviousInstallerPath previous-installer/VILLAINTRADE-FINAL-Setup.exe
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -126,6 +136,8 @@ jobs:
             docs/DESKTOP_NATIVE_E2E.json
             docs/WINDOWS_INSTALLED_E2E.json
             docs/WINDOWS_INSTALLER_ACCEPTANCE.json
+            docs/WINDOWS_UPGRADE_OLD.json
+            docs/WINDOWS_UPGRADE_NEW.json
             docs/windows-installed-preview.png
             packaging/backend/WINDOWS_BUILD_DEPENDENCIES.txt
 

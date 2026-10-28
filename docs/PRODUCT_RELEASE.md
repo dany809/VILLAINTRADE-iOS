@@ -23,7 +23,7 @@ The normal installed path needs no manual Python server/browser. Desktop chooses
 
 | Workflow | Implementation and validation boundary |
 |---|---|
-| Startup/restart/update workspace | Managed process, exact frozen payload/build identity, occupied-port recovery, Unicode/space paths, backup and retained workspace; native Windows gates required before publication |
+| Startup/restart/update workspace | Managed process, exact frozen payload/build identity, occupied-port recovery, Unicode/space paths, backup and retained workspace; actual20.0.0→21.0.0 upgrade preserves authenticated DPAPI workspace, key, original rows and synthetic study; native Windows gates required before publication |
 | Auth/remembered login | Opt-in DPAPI revocable device credential, server expiry/revocation, fresh password/2FA for sensitive changes; transaction races and stale responses covered |
 | HFM/MT5 | Dedicated native worker, terminal selection, account pinning before/after operations, real read-only diagnostics, fees/history and native economics; real owner terminal acceptance pending |
 | Markets | Provider source/cache/history timestamps, closed candles, stale/invalid failure states, exact broker instruments; public Kraken read-only browser evidence; owner Forex/Gold feed pending |
@@ -53,6 +53,8 @@ Removed tracked historical ZIP/source backups, obsolete archive-transfer/baselin
 Removed the unused iOS PushNotifications dependency and remote-push entitlement; local notifications remain. Useful legacy modules and checksum fixtures are retained because imports/tests/research still reference them. No broad stage-name deletion was used. A single README and current native guides replace competing install advice.
 
 Snapshot construction now performs one complete operational journal check instead of two, with no integrity cache. Broker/paper quote polling is once per instrument per cycle; consumed setups do not repeat six AI calls. Window geometry saves are bounded and shutdown/request lifetimes are controlled. In an isolated Linux1000-event fixture over20 snapshots, median state time changed from50.73ms to27.51ms; maximum60.46→29.96ms. Traced peak Python allocation219704→225837bytes. These are controlled local measurements, not owner-machine benchmarks. Native reports additionally record actual Windows startup, health latency, crash recovery and process memory.
+
+The first version21 Windows suite completed with922 passed and one ACL-inspection failure: Windows PowerShell inherited incompatible PowerShell7 module paths and could not load Get-Acl. The inspector now selects the available host with its own module environment and retains every ACL/principal/byte assertion. Publication requires the repaired actual Windows test to pass. No installer from that failed run is accepted.
 
 ## Evaluation and recovery
 

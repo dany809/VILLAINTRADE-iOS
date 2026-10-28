@@ -5,6 +5,7 @@ import base64
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 
 import pytest
@@ -85,6 +86,8 @@ def test_actual_windows_dacl_removes_explicit_everyone_grants_and_preserves_byte
     # assertions check the effective configured principal set and protection.
     script=r'''
     $ErrorActionPreference='Stop'
+    try {
+    Import-Module Microsoft.PowerShell.Security -ErrorAction Stop
     $current=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $targets=@($env:VT_ACL_FIXTURE_PATH,(Join-Path $env:VT_ACL_FIXTURE_PATH 'master.key'))
     $result=@(foreach($path in $targets) {
@@ -93,11 +96,23 @@ def test_actual_windows_dacl_removes_explicit_everyone_grants_and_preserves_byte
       [PSCustomObject]@{protected=$acl.AreAccessRulesProtected;identities=$ids;current=$current}
     })
     ConvertTo-Json -InputObject $result -Compress
+    } catch {
+      [Console]::Error.WriteLine('Independent ACL inspection failed: '+$_.FullyQualifiedErrorId)
+      exit 1
+    }
     '''
     command=base64.b64encode(script.encode('utf-16-le')).decode()
-    result=subprocess.run(['powershell.exe','-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',command],
-                          env={**os.environ,'VT_ACL_FIXTURE_PATH':str(folder)},capture_output=True,text=True,timeout=30)
-    assert result.returncode == 0
+    # Hosted CI invokes Python from PowerShell 7. Launching Windows PowerShell
+    # 5 with its inherited PSModulePath can prevent Get-Acl's built-in module
+    # from loading. Prefer the available modern host and let either host derive
+    # its own matching default module paths; this does not change ACL checks.
+    powershell=shutil.which('pwsh') or shutil.which('powershell.exe')
+    assert powershell, 'Independent native ACL inspection requires a Windows PowerShell host.'
+    environment={key:value for key,value in os.environ.items() if key.lower()!='psmodulepath'}
+    environment['VT_ACL_FIXTURE_PATH']=str(folder)
+    result=subprocess.run([powershell,'-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',command],
+                          env=environment,capture_output=True,text=True,timeout=30)
+    assert result.returncode == 0, result.stderr[-1500:]
     for acl in json.loads(result.stdout):
         assert acl['protected'] is True
         assert set(acl['identities']) == {acl['current'],'S-1-5-18'}

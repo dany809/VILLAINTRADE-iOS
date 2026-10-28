@@ -78,7 +78,7 @@ This is the canonical release for the implemented Windows/iPhone paper-evaluatio
 | Mobile web | Actual Windows runner JUnit + production build | {windows['mobile_tests']['tests']} passed |
 | Frozen backend | Actual exe/native SDK import, restart/crash, parent exit, writer lock | Passed |
 | Native desktop | Real Electron, V11, auth/DPAPI, port recovery, Unicode workspace | Passed |
-| Installer | Actual NSIS install/launch/reinstall/uninstall; protected fixture data/key/history retained | Passed |
+| Installer | Actual NSIS clean install,20→21 upgrade, reinstall/uninstall; fixture data/key/history/session retained | Passed |
 | iPhone | macOS simulator build, native XCTest, arm64 iPhoneOS device build | Passed; IPA unsigned |
 | Dependencies | Complete desktop/mobile npm audits | Zero advisories |
 | Financial transactions | Every native report | Zero |

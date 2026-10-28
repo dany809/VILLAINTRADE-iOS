@@ -120,6 +120,14 @@ def payload(tmp_path):
                 'preserved_database_sha256':'b'*64,'journal_fixture_sha256':'d'*64,
                 'authenticode_status':'NotSigned','publisher_signed':False,'financial_transactions':0,
                 'real_broker_authentication':False,'private_model_credentials_used':False}
+    upgraded_apps={key:{'passed':True,'packaged':True,'real_windows':True,'original_journal_verified':True,'remembered_session_preserved':key=='new_application','remembered_credential_saved':True,'private_workspace':True,'graceful_shutdown_verified':True,'backend_process_exited':True,'live_execution_disabled':True,
+                       'application_version':version,'source_commit':commit,'page_errors':[],'provider_credentials_used':False,'financial_transactions':0,'build_identity':identity}
+                   for key,version,commit in [('old_application','20.0.0','3bb38979b3213430f6accdc2f721f0bcdf250974'),('new_application','21.0.0',HEAD)]}
+    preserved={'passed':True,'byte_preservation_before_launch':True,'encrypted_fixture_decrypted':True,'synthetic_research_only':True,
+               'original_database_sha256':'b'*64,'master_key_sha256':'c'*64,'research30_sha256':'e'*64}
+    acceptance['version_upgrade']={'performed':True,'from_version':'20.0.0','to_version':'21.0.0',
+        'previous_installer_sha256':'42c6761c22a525b5f1f8834fa495fca55e40b2d175989fa1839c317c69037092','private_fixture_data_uploaded':False,
+        **upgraded_apps,'before_launch':dict(preserved),'recovered':dict(preserved)}
     for name,value in [('BUILD-MANIFEST.json',build),('WINDOWS_SIDECAR_SMOKE.json',sidecar),
                        ('DESKTOP_NATIVE_E2E.json',native),('WINDOWS_INSTALLED_E2E.json',installed),
                        ('WINDOWS_INSTALLER_ACCEPTANCE.json',acceptance)]:write(root/name,value)
@@ -290,4 +298,17 @@ def test_node_direct_junit_refuses_failed_or_skipped_cases(tmp_path,content):
 def test_old_weaker_native_evidence_is_rejected(payload,file,field):
     root,checkout=payload
     value=gate.read_json(root/file);value.pop(field);write(root/file,value)
+    with pytest.raises(ValueError):gate.verify_windows_payload(root,HEAD,checkout)
+
+
+@pytest.mark.parametrize('section,field,value',[
+ ('root','performed',False),('root','previous_installer_sha256','0'*64),('root','private_fixture_data_uploaded',True),
+ ('old_application','source_commit','0'*40),('new_application','source_commit','0'*40),('new_application','passed',False),
+ ('new_application','remembered_session_preserved',False),('new_application','graceful_shutdown_verified',False),('new_application','backend_process_exited',False),('old_application','live_execution_disabled',False),('old_application','remembered_credential_saved',False),
+ ('before_launch','byte_preservation_before_launch',False),('recovered','encrypted_fixture_decrypted',False),('recovered','master_key_sha256','0'*64),
+])
+def test_previous_version_upgrade_cannot_be_claimed_from_incomplete_evidence(payload,section,field,value):
+    root,checkout=payload;report=gate.read_json(root/'WINDOWS_INSTALLER_ACCEPTANCE.json')
+    target=report['version_upgrade'] if section=='root' else report['version_upgrade'][section]
+    target[field]=value;write(root/'WINDOWS_INSTALLER_ACCEPTANCE.json',report)
     with pytest.raises(ValueError):gate.verify_windows_payload(root,HEAD,checkout)

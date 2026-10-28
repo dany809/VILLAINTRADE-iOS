@@ -37,6 +37,7 @@ WINDOWS_STEPS = (
     'Desktop shell regression tests', 'Audit complete desktop dependency graph',
     'Native desktop window and managed backend acceptance', 'Package NSIS installer',
     'Record package checksums and build dependencies',
+    'Fetch previous verified installer for upgrade acceptance',
     'Install, launch, reinstall and uninstall actual NSIS artifact with isolated data',
 )
 IOS_STEPS = {
@@ -249,6 +250,25 @@ def verify_windows_payload(root, windows_commit, checkout, minimum=772, final_co
             'Actual installed shortcut startup timing missing')
     for prefix in ('Actual installer shortcut starts its window', 'Closing the shortcut-launched window leaves no orphaned'):
         require(any(check.startswith(prefix) for check in acceptance.get('checks',[])), 'Installed shortcut/orphan acceptance missing')
+    upgrade=acceptance.get('version_upgrade',{})
+    require(upgrade.get('performed') is True and upgrade.get('from_version')=='20.0.0' and upgrade.get('to_version')=='21.0.0'
+            and upgrade.get('previous_installer_sha256')=='42c6761c22a525b5f1f8834fa495fca55e40b2d175989fa1839c317c69037092'
+            and upgrade.get('private_fixture_data_uploaded') is False, 'Actual previous-version upgrade is not verified')
+    for key,version,commit in (('old_application','20.0.0','3bb38979b3213430f6accdc2f721f0bcdf250974'),('new_application','21.0.0',windows_commit)):
+        report=upgrade.get(key,{})
+        require(all(report.get(k) is True for k in ('passed','packaged','real_windows','original_journal_verified','remembered_credential_saved','private_workspace','graceful_shutdown_verified','backend_process_exited','live_execution_disabled'))
+                and report.get('remembered_session_preserved') is (key=='new_application')
+                and report.get('application_version')==version and report.get('source_commit')==commit
+                and report.get('page_errors')==[] and report.get('provider_credentials_used') is False
+                and type(report.get('financial_transactions')) is int and report['financial_transactions']==0,
+                'Installed old/new upgrade application proof missing: '+key)
+    require(upgrade['new_application'].get('build_identity')==identity, 'Upgraded backend differs from tested frozen identity')
+    before=upgrade.get('before_launch',{});recovered=upgrade.get('recovered',{})
+    require(before.get('passed') is True and before.get('byte_preservation_before_launch') is True
+            and recovered.get('passed') is True and recovered.get('encrypted_fixture_decrypted') is True
+            and recovered.get('synthetic_research_only') is True, 'Upgrade workspace preservation was not verified')
+    for key in ('original_database_sha256','master_key_sha256','research30_sha256'):
+        require(SHA.fullmatch(before.get(key,'')) and recovered.get(key)==before[key], 'Upgrade preservation digest mismatch: '+key)
     audits={}
     for name in ('WINDOWS_MOBILE_NPM_AUDIT.json','WINDOWS_DESKTOP_NPM_AUDIT.json'):
         audit=read_json(unique(root,name));counts=audit.get('metadata',{}).get('vulnerabilities',{})
@@ -259,7 +279,7 @@ def verify_windows_payload(root, windows_commit, checkout, minimum=772, final_co
     return {'installer':installer.name,'installer_sha256':file_sha(installer),'installer_bytes':installer.stat().st_size,
             'backend':junit,'desktop_tests':verify_junit(unique(root,'desktop-unit-tests.xml'),minimum=33,allow_direct_cases=True),
             'mobile_tests':verify_junit(unique(root,'mobile-unit-tests.xml'),minimum=49),'build_identity':identity,'authenticode_status':acceptance['authenticode_status'],
-            'native_sdk':sdk,'npm_audits':audits,'financial_transactions':0}
+            'native_sdk':sdk,'npm_audits':audits,'version_upgrade':upgrade,'financial_transactions':0}
 
 
 def verify_source(archive, checkout):
