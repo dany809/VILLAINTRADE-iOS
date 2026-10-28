@@ -1,0 +1,15 @@
+
+> villaintrade-mobile@20.0.0 test
+> vitest run
+
+
+ RUN  v3.2.7 /workspace/VILLAINTRADE_ECOSYSTEM/apps/mobile
+
+ ✓ tests/api.test.ts (26 tests) 32ms
+ ✓ tests/indicators.test.ts (7 tests) 4ms
+
+ Test Files  2 passed (2)
+      Tests  33 passed (33)
+   Start at  05:17:54
+   Duration  998ms (transform 61ms, setup 0ms, collect 80ms, tests 37ms, environment 557ms, prepare 97ms)
+

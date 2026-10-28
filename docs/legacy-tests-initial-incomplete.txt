@@ -1,0 +1,4 @@
+.................................................................
+Initial run terminated after hang in first TestClient request. Isolated timeout showed AnyIO thread portal wait; no endpoint returned. Dependencies were FastAPI 0.162.0 / Starlette 1.10.0 / AnyIO 4.15.1. A compatible pinned run follows separately.
+
+Diagnosis update: root confirmed TestClient tests succeed when command is granted network capability. The initial incomplete run had network-restricted sandbox, which prevented required local AnyIO thread/event-loop communication. No dependency-version defect was established and proposed pins were not installed. Retest under the supported execution network capability is required.

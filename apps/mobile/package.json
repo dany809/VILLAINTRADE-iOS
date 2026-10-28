@@ -1,6 +1,28 @@
 {
-  "name": "villaintrade-mobile", "version": "20.0.0", "private": true, "type": "module",
-  "scripts": {"dev":"vite --host 127.0.0.1", "build":"node scripts/sync-assets.mjs && tsc --noEmit && vite build", "preview":"vite preview --host 127.0.0.1", "test":"vitest run", "ios:sync":"npm run build && cap sync ios", "ios:open":"cap open ios"},
-  "dependencies": {"@capacitor/core":"7.6.9","@capacitor/app":"7.1.2","@capacitor/local-notifications":"7.0.7","@capacitor/push-notifications":"7.0.7"},
-  "devDependencies": {"@capacitor/cli":"7.6.9","@capacitor/ios":"7.6.9","typescript":"5.9.3","vite":"6.4.5","vitest":"3.2.7","jsdom":"26.1.0","@types/node":"24.10.0"}
+  "name": "villaintrade-mobile",
+  "version": "21.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "node scripts/sync-assets.mjs && tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "vitest run",
+    "ios:sync": "npm run build && cap sync ios",
+    "ios:open": "cap open ios"
+  },
+  "dependencies": {
+    "@capacitor/app": "7.1.2",
+    "@capacitor/core": "7.6.9",
+    "@capacitor/local-notifications": "7.0.7"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "7.6.9",
+    "@capacitor/ios": "7.6.9",
+    "@types/node": "24.10.0",
+    "jsdom": "26.1.0",
+    "typescript": "5.9.3",
+    "vite": "6.4.5",
+    "vitest": "4.1.12"
+  }
 }

@@ -1,0 +1,23 @@
+/* Stage11: isolated research workbench; no global styling changes. */
+#vt-workbench{margin:22px 0;background:linear-gradient(135deg,#0d1827,#101622);border:1px solid #32526b;border-radius:13px;padding:21px;box-shadow:0 15px 38px #0002}
+#vt-workbench .wb-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:15px;margin-bottom:15px}
+#vt-workbench h2{font-size:18px;letter-spacing:.3px;margin:6px 0}
+#vt-workbench .wb-kicker{color:#8bc7e6;letter-spacing:1.4px;font-size:10px;font-weight:750}
+#vt-workbench .wb-chip{display:inline-block;border-radius:40px;border:1px solid #52667b;padding:7px 12px;font-size:11px;color:#d3e9ff}
+#vt-workbench .wb-chip.wb-on{color:#71e0b0;border-color:#19785d}
+#vt-workbench .wb-info{font-size:12px;color:#aebdd1;line-height:1.75;max-width:950px}
+#vt-workbench .wb-actions{display:flex;gap:9px;flex-wrap:wrap;margin:15px 0}
+#vt-workbench .wb-agent-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:18px 0}
+#vt-workbench .wb-agent{padding:13px;border-radius:10px;background:#0c1320;border:1px solid #26384b;min-width:0}
+#vt-workbench .wb-agent strong{color:#e9f5ff}
+#vt-workbench .wb-agent small{display:block;color:#92a9c2;margin:6px 0 12px;line-height:1.5}
+#vt-workbench .wb-agent label{color:#aebdd1;display:block;font-size:11px;margin:8px 0}
+#vt-workbench .wb-agent .wb-field{display:flex;gap:7px;align-items:center}
+#vt-workbench input[type=number]{width:120px;max-width:65%;background:#090f1a}
+#vt-workbench .wb-radar{border-top:1px solid #27374a;padding-top:13px;margin-top:17px}
+#vt-workbench .wb-alert{padding:10px;margin-top:8px;border:1px solid #334153;border-radius:8px;font-size:11px;line-height:1.65;overflow-wrap:anywhere}
+#vt-workbench .wb-alert strong{color:#e6bc71}
+#vt-workbench .wb-alert small{color:#93a7bf;display:block}
+#vt-workbench .wb-feedback{min-height:20px;color:#a2b6d0;font-size:12px}
+@media(max-width:1020px){#vt-workbench .wb-agent-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:570px){#vt-workbench .wb-agent-grid{grid-template-columns:1fr}}

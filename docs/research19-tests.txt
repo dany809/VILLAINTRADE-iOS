@@ -1,0 +1,1 @@
+This incomplete initial test attempt was interrupted by the execution environment. It is not a passed test result. See research19-full-tests.txt and XML for the completed current suite.

@@ -1,0 +1,1 @@
+{"checks": {"kraken_ticker": "passed", "public_solana_rpc": "passed", "kraken_ohlcv": "passed", "solana_pool_snapshot": "passed"}, "report": "/workspace/VILLAINTRADE_FINAL_COMPLETE/docs/PUBLIC_FEED_VERIFICATION.json", "transactions_submitted": false}

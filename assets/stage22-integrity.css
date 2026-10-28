@@ -1,0 +1,27 @@
+/* Stage22: scoped add-on; no global layout changes. */
+#page-validation .wr22{margin-top:24px;border-top:1px solid #3e6670;padding-top:20px}
+#page-validation .wr22 h4{font-size:16px;font-weight:850;letter-spacing:.4px;margin:4px 0 8px;color:#dcfff5}
+#page-validation .wr22-intro{color:#afcad2;font-size:12px;line-height:1.7;max-width:720px}
+#page-validation .wr22-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:14px 0}
+#page-validation .wr22-actions button{cursor:pointer;background:#1d4053;color:#dbf5f3;border:1px solid #467b85;border-radius:8px;padding:10px 14px;font-weight:750;font-size:11px}
+#page-validation .wr22-actions button:disabled{cursor:not-allowed;opacity:.5}
+#page-validation .wr22-status{font:11px/1.6 Consolas,monospace;color:#b3d8da;margin:5px 0 12px}
+#page-validation .wr22-panel[hidden]{display:none}
+#page-validation .wr22-panel{background:#0b1a27;border:1px solid #31515d;padding:14px;border-radius:12px}
+#page-validation .wr22-meta{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+#page-validation .wr22-meta div,#page-validation .wr22-cost,#page-validation .wr22-detail-box{background:#142e3d;border:1px solid #304f5e;border-radius:9px;padding:12px}
+#page-validation .wr22-meta small{display:block;font:800 9px Consolas,monospace;color:#80aeb9;letter-spacing:.4px}
+#page-validation .wr22-meta strong{display:block;margin-top:7px;font-size:12px;color:#ebfcfa;overflow-wrap:anywhere}
+#page-validation .wr22-cost-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:14px 0}
+#page-validation .wr22-cost h5{margin:0 0 11px;color:#8eead7;font:800 11px Consolas,monospace}
+#page-validation .wr22-line{display:flex;justify-content:space-between;gap:8px;font-size:10px;padding:8px 0;border-bottom:1px solid #25434e}
+#page-validation .wr22-line span{color:#9ab9c4}
+#page-validation .wr22-line strong{color:#ecf8f7;text-align:right;overflow-wrap:anywhere}
+#page-validation .wr22-details{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:13px}
+#page-validation .wr22-detail-box h5{color:#b1e1d8;font-size:11px;margin:0 0 8px}
+#page-validation .wr22-cautions{color:#bfcbd0;font-size:11px;line-height:1.65}
+#page-validation .wr22-cautions p{margin:6px 0}
+#page-validation .wr22-cautions b{color:#f0bf85}
+#page-validation .wr22-fingerprint{margin:7px 0 13px;font:9px Consolas,monospace;color:#94bbbd;overflow-wrap:anywhere}
+@media(max-width:800px){#page-validation .wr22-cost-grid{grid-template-columns:1fr}}
+@media(max-width:560px){#page-validation .wr22-meta{grid-template-columns:1fr 1fr}#page-validation .wr22-details{grid-template-columns:1fr}}

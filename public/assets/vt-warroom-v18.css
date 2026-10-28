@@ -1,0 +1,69 @@
+/* V18 classic council board. Isolated: never touches the V11 planets, market chart or shell. */
+#page-warroom .vt-council{--wr-bg:#0a131e;--wr-text:#d9eff0;--wr-muted:#97adb9;--wr-line:#2a4553;--wr-accent:#78e4d4;background:linear-gradient(147deg,#101e2d,#0a121d 61%,#101a2a);border:1px solid #385667;border-radius:19px;box-shadow:0 28px 70px #03050aa6;overflow:hidden;color:var(--wr-text);margin-bottom:30px}
+#page-warroom .vt-council *{box-sizing:border-box}
+#page-warroom .vt-council-hero{padding:31px 34px 26px;display:flex;justify-content:space-between;align-items:center;gap:24px;border-bottom:1px solid var(--wr-line);background:radial-gradient(ellipse at 92% -30%,#4fe0c129,transparent 65%),linear-gradient(110deg,#101d2a,#0d1422)}
+#page-warroom .vt-council-kicker{font:800 10px/1.5 Consolas,monospace;letter-spacing:2.3px;color:#7ee1d2}
+#page-warroom .vt-council-hero h2{margin:8px 0 9px;font-size:clamp(31px,3.3vw,56px);font-weight:810;letter-spacing:-2px;line-height:1.15;color:#f3fafc}
+#page-warroom .vt-council-hero h2 em{font-weight:550;color:#7ee4d3;font-style:normal}
+#page-warroom .vt-council-hero p{margin:0;color:#91b1bf;font-size:12px;line-height:1.8}
+#page-warroom .vt-council-hero-actions{display:flex;gap:9px;flex-wrap:wrap;align-items:center;justify-content:flex-end}
+#page-warroom .vt-council-pill{border:1px solid #3b6467;border-radius:999px;padding:9px 13px;background:#123239;color:#91e7d9;font:800 9px/1.4 Consolas,monospace;letter-spacing:1px;white-space:nowrap}
+#page-warroom .vt-council-pill.warn{color:#f2bf8f;border-color:#76503f;background:#30241e}
+#page-warroom .vt-council .button{width:auto;margin:0;white-space:nowrap}
+#page-warroom .vt-council-alert{margin:19px 27px 0;padding:13px 16px;border:1px solid #48634d;border-radius:9px;color:#bfdbc8;background:#1b2b27;font-size:11px;line-height:1.8}
+#page-warroom .vt-council-alert.warn{border-color:#976045;background:#2a201d;color:#f0caa8}
+#page-warroom .vt-council-layout{display:grid;grid-template-columns:minmax(0,1fr) 295px;gap:0;margin-top:20px;border-top:1px solid #274151}
+#page-warroom .vt-council-main{min-width:0;display:flex;flex-direction:column;border-right:1px solid #304959}
+#page-warroom .vt-council-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px;padding:17px 24px;background:#111f2e;border-bottom:1px solid var(--wr-line)}
+#page-warroom .vt-council-toolbar strong{display:block;font:900 12px Consolas,monospace;color:#cbf8ed;letter-spacing:.8px}
+#page-warroom .vt-council-toolbar small{display:block;margin-top:6px;font:9px Consolas,monospace;letter-spacing:.6px;color:#779cab}
+#page-warroom .vt-council-tabs{display:flex;gap:4px;padding:4px;border:1px solid #304e5e;border-radius:9px;background:#0b1825}
+#page-warroom .vt-council-tab{border:0;background:transparent;color:#86a8b7;padding:9px 12px;font:800 9px Consolas,monospace;cursor:pointer;border-radius:6px;letter-spacing:.4px}
+#page-warroom .vt-council-tab.active{background:#22404d;color:#b3ffea}
+#page-warroom .vt-council-feed{padding:25px 23px 18px;height:min(56vh,600px);min-height:370px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#356074 transparent}
+#page-warroom .vt-council-entry{display:flex;align-items:flex-start;gap:12px;margin-bottom:23px;max-width:850px;animation:wr-v18-in .24s ease-out}
+#page-warroom .vt-council-avatar{display:flex;align-items:center;justify-content:center;flex:0 0 43px;width:43px;height:43px;border:1px solid color-mix(in srgb,var(--member-color,#7ae3d3) 48%,#304758);border-radius:13px;background:color-mix(in srgb,var(--member-color,#7ae3d3) 14%,#0d1c2b);color:var(--member-color,#7ae3d3);font:850 17px Consolas,monospace}
+#page-warroom .vt-council-entry-main{min-width:0;flex:1}
+#page-warroom .vt-council-entry-by{display:flex;align-items:baseline;gap:9px;flex-wrap:wrap;margin:2px 0 8px}
+#page-warroom .vt-council-entry-by b{font-size:13px;font-weight:850;color:var(--member-color,#d3e8ef)}
+#page-warroom .vt-council-entry-by small{font:9px Consolas,monospace;color:#8baab8;letter-spacing:.6px}
+#page-warroom .vt-council-bubble{padding:15px 17px;background:#162a39;border:1px solid #335263;border-radius:3px 13px 13px 13px;line-height:1.7;font-size:12px;color:#dbe9ef;white-space:pre-wrap;overflow-wrap:anywhere}
+#page-warroom .vt-council-entry-meta{margin-top:6px;font:9px/1.6 Consolas,monospace;color:#7e9daf}
+#page-warroom .vt-council-entry.me .vt-council-bubble{background:#203d50;border-color:#457489}
+#page-warroom .vt-council-entry.me{margin-left:auto;flex-direction:row-reverse}
+#page-warroom .vt-council-entry.me .vt-council-entry-by{justify-content:flex-end}
+#page-warroom .vt-council-entry.me .vt-council-entry-meta{text-align:right}
+#page-warroom .vt-council-entry.notice .vt-council-bubble{border-color:#765a46;background:#2d2826;color:#eacbae}
+#page-warroom .vt-council-entry.notice .vt-council-avatar{color:#eec38e;border-color:#866345;background:#32281f}
+#page-warroom .vt-council-empty{border:1px dashed #3b5c69;border-radius:12px;min-height:280px;display:grid;place-content:center;text-align:center;padding:26px;color:#9cb7c2;font-size:13px;line-height:1.8}
+#page-warroom .vt-council-empty b{display:block;color:#d8f2f1;font-size:18px;margin-bottom:8px}
+#page-warroom .vt-council-compose{background:#112333;border-top:1px solid #355462;padding:22px 25px}
+#page-warroom .vt-council-compose label{display:flex;justify-content:space-between;gap:10px;margin:0 0 10px;font:850 10px Consolas,monospace;letter-spacing:1px;color:#8cdece}
+#page-warroom .vt-council-compose label span{color:#91a9b8;font-size:9px}
+#page-warroom .vt-council-compose-row{display:flex;gap:12px;align-items:stretch}
+#page-warroom .vt-council-compose textarea{margin:0;flex:1;min-width:0;min-height:84px;resize:vertical;color:#e9f8f6;border:1px solid #3b6072;border-radius:9px;background:#071621;font:12px/1.7 Arial,sans-serif}
+#page-warroom .vt-council-compose button{align-self:stretch;min-width:148px;background:#83e3d3;color:#08282a;border-color:#62caba;font-weight:800}
+#page-warroom .vt-council-compose-note{padding-top:12px;font-size:10px;line-height:1.6;color:#96b7bb}
+#page-warroom .vt-council-side{min-width:0;background:#0d1b29;padding:22px 18px;display:flex;flex-direction:column;gap:18px}
+#page-warroom .vt-council-sidebox{padding:17px;border:1px solid #324c5b;border-radius:13px;background:#122433}
+#page-warroom .vt-council-side-title{font:850 10px Consolas,monospace;letter-spacing:1px;color:#97e8d8;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#page-warroom .vt-council-side-title span{font-size:9px;color:#8cabb9}
+#page-warroom .vt-council-roster{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:15px}
+#page-warroom .vt-council-person{min-height:69px;border:1px solid #3c5463;border-radius:9px;padding:10px;background:#172e3b;color:#9ebbc5;font:800 10px Consolas,monospace;display:flex;gap:6px;flex-direction:column;align-items:flex-start}
+#page-warroom .vt-council-person b{color:var(--member-color,#bdd8e2);font-size:12px}
+#page-warroom .vt-council-person small{font-size:8px;font-weight:600;letter-spacing:.5px;line-height:1.4;color:#89adba}
+#page-warroom .vt-council-person.ready{border-color:color-mix(in srgb,var(--member-color) 57%,#243d4c);background:#1a393e}
+#page-warroom .vt-council-side-row{display:flex;justify-content:space-between;gap:10px;margin-top:14px;padding-bottom:9px;border-bottom:1px solid #2b4352;font-size:11px;color:#97aebb}
+#page-warroom .vt-council-side-row strong{color:#d5eae9;font-size:10px;text-align:right;overflow-wrap:anywhere}
+#page-warroom .vt-council-sidebox>p{font-size:10px;line-height:1.8;color:#8fa9b4;margin:18px 0}
+#page-warroom .vt-council-safety{border-color:#5d4b3c;background:#242320}
+#page-warroom .vt-council-safety>strong{font:800 10px Consolas,monospace;color:#e6c38e;letter-spacing:1px}
+#page-warroom .vt-council-safety p{color:#c6baa8;margin-bottom:0}
+@keyframes wr-v18-in{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
+@media(max-width:1090px){#page-warroom .vt-council-layout{grid-template-columns:minmax(0,1fr)}#page-warroom .vt-council-main{border-right:0}#page-warroom .vt-council-side{border-top:1px solid var(--wr-line);display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}#page-warroom .vt-council-safety{grid-column:1/-1}}
+@media(max-width:690px){#page-warroom .vt-council-hero{padding:23px 17px;flex-direction:column;align-items:flex-start}#page-warroom .vt-council-hero-actions{justify-content:flex-start}#page-warroom .vt-council-alert{margin:12px 13px 0}#page-warroom .vt-council-toolbar{padding:13px;flex-direction:column;align-items:flex-start}#page-warroom .vt-council-feed{padding:15px;min-height:310px}#page-warroom .vt-council-compose{padding:16px}#page-warroom .vt-council-compose-row{flex-direction:column}#page-warroom .vt-council-compose label{flex-direction:column}#page-warroom .vt-council-side{display:flex}}
+@media(prefers-reduced-motion:reduce){#page-warroom .vt-council-entry{animation:none}}
+
+#page-warroom .vt-council-agent-picker{display:flex;gap:14px;align-items:center;margin:0 0 13px;flex-wrap:wrap}
+#page-warroom .vt-council-agent-picker label{margin:0;color:#97bfbf;font:800 9px Consolas,monospace;letter-spacing:1px}
+#page-warroom .vt-council-agent-picker select{display:block;margin:0;max-width:360px;background:#0c1a28;color:#d4f3ef;border:1px solid #3b6370;border-radius:8px;padding:9px 11px;font-size:11px}

@@ -1,0 +1,15 @@
+# Existing uploaded main.py uses Base + 0x; these are its directly required imports.
+# Version bounds are conservative, not a verified deployment lockfile.
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30,<1
+pydantic>=2.7,<3
+httpx>=0.27,<1
+python-dotenv>=1,<2
+web3>=7,<8
+groq>=0.20,<1
+pytest>=8,<10
+
+# Optional Stage 12 dependency for isolated Devnet-only signature tests
+
+# Async regression suite, required by the shipped tests.
+pytest-asyncio>=0.24,<2

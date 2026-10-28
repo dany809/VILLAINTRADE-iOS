@@ -19,7 +19,7 @@ fi
 vt_derived="$vt_mobile_dir/build/DerivedData"
 case "$vt_mode" in
   simulator)
-    xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug \
+    xcodebuild -project ios/App/App.xcodeproj -scheme App -onlyUsePackageVersionsFromResolvedFile -configuration Debug \
       -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
       -derivedDataPath "$vt_derived" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
     printf '%s\n' "Simulator-only app: $vt_derived/Build/Products/Debug-iphonesimulator/App.app"
@@ -30,7 +30,11 @@ case "$vt_mode" in
       vt_simulator_id="$(xcrun simctl list devices available --json | python3 -c 'import json,sys; d=json.load(sys.stdin); found=[x["udid"] for items in d["devices"].values() for x in items if x.get("isAvailable") and x.get("name", "").startswith("iPhone")]; print(found[0] if found else "")')"
     fi
     [[ -n "$vt_simulator_id" ]] || { printf '%s\n' 'Install an iPhone Simulator runtime in Xcode, then rerun.' >&2; exit 2; }
-    xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug \
+    if [[ -e "$vt_mobile_dir/build/iOS-Native-Tests.xcresult" ]]; then
+      vt_previous="$(mktemp -d "$vt_mobile_dir/build/native-tests-previous-XXXXXX")"
+      mv "$vt_mobile_dir/build/iOS-Native-Tests.xcresult" "$vt_previous/"
+    fi
+    xcodebuild -project ios/App/App.xcodeproj -scheme App -onlyUsePackageVersionsFromResolvedFile -configuration Debug \
       -destination "platform=iOS Simulator,id=$vt_simulator_id" -derivedDataPath "$vt_derived" \
       -resultBundlePath "$vt_mobile_dir/build/iOS-Native-Tests.xcresult" \
       CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO test
@@ -41,7 +45,7 @@ case "$vt_mode" in
     vt_bundle="${VILLAINTRADE_BUNDLE_ID:-com.villaintrade.mobile}"
     vt_provision=()
     if [[ "${ALLOW_PROVISIONING_UPDATES:-0}" == "1" ]]; then vt_provision=(-allowProvisioningUpdates); fi
-    xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+    xcodebuild -project ios/App/App.xcodeproj -scheme App -onlyUsePackageVersionsFromResolvedFile -configuration Release \
       -destination 'generic/platform=iOS' -archivePath "$vt_mobile_dir/build/VILLAINTRADE.xcarchive" \
       "DEVELOPMENT_TEAM=$APPLE_TEAM_ID" "PRODUCT_BUNDLE_IDENTIFIER=$vt_bundle" \
       "${vt_provision[@]}" archive

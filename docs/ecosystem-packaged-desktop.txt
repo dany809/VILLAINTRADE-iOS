@@ -1,0 +1,17 @@
+{
+  "type": "Actual Linux packaged Electron + bundled PyInstaller executable",
+  "passed": 6,
+  "checks": [
+    "Actual packaged Electron executable launched with production packaged resource paths",
+    "Native first-run controls choose private workspace and automatically start bundled executable",
+    "Bundled frozen backend20.0 responds with verified native identity and live execution disabled",
+    "Preserved desktop interface renders its actual backend authentication state",
+    "Actual frozen build does not create or reset unavailable original Research30",
+    "Quitting packaged native application gracefully stops its frozen backend"
+  ],
+  "windows_verified": false,
+  "ios_verified": false,
+  "real_transactions": 0,
+  "original_user_data_accessed": false,
+  "headless_test_no_sandbox": true
+}

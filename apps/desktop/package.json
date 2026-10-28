@@ -1,0 +1,27 @@
+{
+  "name": "villaintrade-desktop",
+  "version": "21.0.0",
+  "private": true,
+  "description": "VILLAINTRADE native desktop and managed local backend",
+  "author": "VILLAINTRADE",
+  "license": "UNLICENSED",
+  "main": "src/main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.cjs",
+    "test:native": "node test/electron-smoke.cjs",
+    "build:win": "electron-builder --win nsis --x64 --config build-config.cjs",
+    "build:linux": "electron-builder --linux dir --config build-config.cjs"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  },
+  "devDependencies": {
+    "electron": "45.0.0",
+    "electron-builder": "26.18.0",
+    "playwright-core": "1.64.1"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

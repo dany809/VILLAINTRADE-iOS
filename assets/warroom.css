@@ -1,0 +1,85 @@
+/* War Room — fully isolated; no styles outside #vt-warroom. */
+#vt-warroom{--wr-muted:#92a4b6;--wr-line:#2b4151;--wr-cyan:#6fe6df;--wr-white:#e8f5fa;position:relative;overflow:hidden;margin:24px 0 30px;padding:0;background:linear-gradient(130deg,#0d1c29 0%,#0a111e 60%,#111322 100%);border:1px solid #385063;border-radius:20px;color:var(--wr-white);box-shadow:0 14px 45px #01040ab3}
+#vt-warroom *{box-sizing:border-box}
+#vt-warroom .wr-head{position:relative;display:flex;align-items:start;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:25px 28px 19px;border-bottom:1px solid #35485c;background:radial-gradient(ellipse at 83% -70%,#23c5c72b,transparent 65%)}
+#vt-warroom .wr-over{font:800 10px/1.4 Consolas,monospace;color:#7de1d8;letter-spacing:2.1px}
+#vt-warroom .wr-title{margin:5px 0 7px;font-size:clamp(26px,3vw,39px);line-height:1.2;letter-spacing:-1.4px;font-weight:840}
+#vt-warroom .wr-title span{color:#79ead1}
+#vt-warroom .wr-sub{font-size:12px;color:#a2b4c3;line-height:1.6;max-width:720px;margin:0}
+#vt-warroom .wr-badges{display:flex;flex-wrap:wrap;gap:7px;justify-content:flex-end}
+#vt-warroom .wr-pill{font:800 9px/1.4 Consolas,monospace;letter-spacing:.8px;display:inline-flex;align-items:center;gap:6px;padding:7px 9px;border-radius:20px;border:1px solid #3a5263;color:#b4d2da;background:#182938}
+#vt-warroom .wr-pill i{height:6px;width:6px;border-radius:100%;background:#7be0d3;display:block}
+#vt-warroom .wr-form{padding:18px 24px 17px;display:grid;grid-template-columns:minmax(160px,1.1fr) minmax(180px,.9fr) auto;gap:12px;align-items:end;border-bottom:1px solid #263d4d}
+#vt-warroom .wr-field{display:flex;flex-direction:column;gap:6px;min-width:0}
+#vt-warroom .wr-field span{font:800 10px Consolas,monospace;letter-spacing:.7px;color:#9fb5c5}
+#vt-warroom .wr-field input{height:41px;background:#0a1522;color:#f1fcff;border:1px solid #355065;border-radius:10px;padding:0 12px;width:100%;min-width:0;font:12px Consolas,monospace;outline-offset:3px}
+#vt-warroom .wr-field input::placeholder{color:#627b90}
+#vt-warroom .wr-btn{height:41px;border:1px solid #527f84;border-radius:10px;color:#052127;background:linear-gradient(135deg,#7befda,#59aef0);font-size:11px;font-weight:850;padding:0 16px;cursor:pointer;white-space:nowrap}
+#vt-warroom .wr-btn:hover{filter:brightness(1.1)}
+#vt-warroom .wr-btn:disabled{opacity:.47;cursor:not-allowed}
+#vt-warroom .wr-btn.wr-stop{background:#38232a;color:#edacb8;border-color:#8b515b}
+#vt-warroom .wr-toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 24px;border-bottom:1px solid #233443;background:#101d2b;color:#95b1bf;font-size:11px}
+#vt-warroom .wr-status{display:inline-flex;align-items:center;gap:7px;font:800 11px Consolas,monospace;color:#8adeca}
+#vt-warroom .wr-status:before{content:'';width:7px;height:7px;border-radius:50%;background:#65d0b5;box-shadow:0 0 0 3px #65d0b51a}
+#vt-warroom .wr-toolbar .wr-note{flex:1;min-width:140px;overflow-wrap:anywhere}
+#vt-warroom .wr-layout{display:grid;grid-template-columns:minmax(0,1fr) 270px;min-height:440px}
+#vt-warroom .wr-thread{min-width:0;border-right:1px solid #283b4c;position:relative}
+#vt-warroom .wr-threadhead{padding:16px 23px 12px;border-bottom:1px solid #263a4b;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px}
+#vt-warroom .wr-threadhead strong{font-size:12px;font-weight:820;color:#d1e8ef}
+#vt-warroom .wr-threadhead span{font:10px Consolas,monospace;color:#7994a8}
+#vt-warroom #wr-feed{height:390px;overflow:auto;overscroll-behavior:contain;padding:17px 23px 23px;scrollbar-width:thin;scrollbar-color:#37566a transparent}
+#vt-warroom .wr-empty{display:grid;place-items:center;min-height:190px;text-align:center;gap:9px;padding:25px;color:#90a8b8;font-size:13px;line-height:1.8}
+#vt-warroom .wr-empty strong{font-size:23px;color:#b9dde0}
+#vt-warroom .wr-msg{display:flex;align-items:start;gap:10px;margin-bottom:17px;max-width:740px;animation:wr-pop .22s ease-out}
+#vt-warroom .wr-avatar{display:grid;place-items:center;flex:0 0 38px;height:38px;background:color-mix(in srgb,var(--wr-agent,#80ddd9) 13%,#122535);border:1px solid color-mix(in srgb,var(--wr-agent,#80ddd9) 42%,#314759);border-radius:13px;color:var(--wr-agent,#80ddd9);font-weight:850;font-size:15px}
+#vt-warroom .wr-message{min-width:0;flex:1}
+#vt-warroom .wr-byline{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font:11px Consolas,monospace;margin:1px 0 7px}
+#vt-warroom .wr-byline b{font:850 12px/1.1 Arial,sans-serif;color:var(--wr-agent,#80ddd9)}
+#vt-warroom .wr-byline small{font-size:9px;color:#8ca5b5}
+#vt-warroom .wr-byline em{font-size:9px;font-style:normal;color:#abcdd4;background:#1c3442;border:1px solid #36535f;padding:3px 6px;border-radius:5px}
+#vt-warroom .wr-bubble{font-size:12px;line-height:1.7;color:#e2eef5;background:#162737;border:1px solid #2d465a;padding:11px 15px;border-radius:4px 13px 13px 13px;overflow-wrap:anywhere;white-space:pre-wrap}
+#vt-warroom .wr-memo{font-size:9px;color:#6f95a6;margin-top:4px}
+#vt-warroom .wr-side{min-width:0;background:#0c1927;padding:19px 15px}
+#vt-warroom .wr-side h4{font:800 10px Consolas,monospace;letter-spacing:1.2px;color:#89cccb;margin:0 0 13px}
+#vt-warroom .wr-mint{font:10px/1.6 Consolas,monospace;overflow-wrap:anywhere;color:#9fbed0;background:#142637;border:1px solid #2a4357;padding:9px;border-radius:9px;min-height:41px}
+#vt-warroom .wr-fact{display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid #243747;padding:10px 2px;font-size:11px;color:#8fa7b7}
+#vt-warroom .wr-fact b{color:#d3e7ee;word-break:break-word;text-align:right;font-weight:760}
+#vt-warroom .wr-sidehelp{font:10px/1.7 Arial,sans-serif;color:#91a8b7;margin:13px 0 16px;border-left:2px solid #3e756f;padding-left:10px}
+#vt-warroom .wr-roster{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px}
+#vt-warroom .wr-person{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:9px;font-weight:820;color:#88a3b6;border:1px solid #2b4153;border-radius:8px;background:#162534;padding:8px 4px}
+#vt-warroom .wr-person.on{color:var(--wr-agent);border-color:var(--wr-agent);background:#1a3339}
+#vt-warroom .wr-error{color:#f5b3a6;font-weight:800}
+#vt-warroom .wr-bottom{padding:14px 23px;border-top:1px solid #263d4b;display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:10px;color:#8caabb}
+#vt-warroom .wr-recent{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+#vt-warroom .wr-recent button{font:10px Consolas,monospace;cursor:pointer;background:#183143;color:#9fd0d8;border:1px solid #345568;padding:6px 9px;border-radius:8px}
+#vt-warroom .wr-recent button:hover{border-color:#86e1cf}
+@keyframes wr-pop{from{opacity:.25;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
+@media (max-width:980px){#vt-warroom .wr-form{grid-template-columns:1fr 1fr}#vt-warroom .wr-form .wr-btn{grid-column:1/-1}#vt-warroom .wr-layout{grid-template-columns:1fr}#vt-warroom .wr-thread{border-right:0}#vt-warroom .wr-side{border-top:1px solid #2a4555}#vt-warroom .wr-roster{grid-template-columns:repeat(6,1fr)}}
+@media (max-width:600px){#vt-warroom .wr-head{padding:20px 17px}#vt-warroom .wr-form{grid-template-columns:1fr;padding:17px}#vt-warroom #wr-feed{padding:15px;height:340px}#vt-warroom .wr-roster{grid-template-columns:repeat(3,1fr)}#vt-warroom .wr-toolbar{padding:12px 16px}}
+@media (prefers-reduced-motion:reduce){#vt-warroom .wr-msg{animation:none}}
+
+#vt-warroom .wr-consent{grid-column:1/-1;color:#a6bec7;font-size:10px;display:flex;align-items:center;gap:8px;line-height:1.5}#vt-warroom .wr-consent input{width:15px;height:15px;accent-color:#65ddcc;flex:none}
+
+/* STAGE 20 additions remain fully scoped to the existing #vt-warroom container. */
+#vt-warroom .wr-open-local{color:#c5efe7;background:#183b44;border-color:#4a7981}
+#vt-warroom .wr-coverage-title{margin-top:20px !important;color:#a3d1d3 !important}
+#vt-warroom .wr-coverage{display:grid;gap:7px;padding:12px;border:1px solid #314a59;background:#111f2d;border-radius:10px;margin:7px 0 17px}
+#vt-warroom .wr-coverage-line{display:flex;justify-content:space-between;gap:9px;font-size:10px;color:#94adbd}
+#vt-warroom .wr-coverage-line strong{color:#c3e3e1;text-align:right;overflow-wrap:anywhere;min-width:0}
+#vt-warroom .wr-coverage-missing{font-size:10px;line-height:1.65;color:#dfc18a;margin-top:7px;overflow-wrap:anywhere}
+#vt-warroom .wr-chat-section{border-top:1px solid #304d5a;padding:20px 24px 22px;background:linear-gradient(110deg,#102335,#0c1828)}
+#vt-warroom .wr-chat-title{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+#vt-warroom .wr-chat-title strong{font-size:14px;color:#99efe2;letter-spacing:.5px}
+#vt-warroom .wr-chat-title small{display:block;margin-top:7px;max-width:800px;color:#91b0c1;line-height:1.6}
+#vt-warroom .wr-chat-form{display:grid;grid-template-columns:1fr 1fr auto;gap:10px;align-items:end}
+#vt-warroom .wr-chat-form>label:not(.wr-consent){display:flex;flex-direction:column;gap:5px;min-width:0}
+#vt-warroom .wr-chat-form>label span{font:800 10px Consolas,monospace;letter-spacing:.8px;color:#a1b7c8}
+#vt-warroom .wr-chat-form select,#vt-warroom .wr-chat-form textarea{color:#e1f8f5;background:#0a1725;border:1px solid #385268;border-radius:8px;padding:10px;font:12px/1.6 ui-sans-serif,Arial,sans-serif;width:100%;max-width:100%}
+#vt-warroom .wr-chat-form .wr-chat-input{grid-column:1/-1}
+#vt-warroom .wr-chat-form textarea{min-height:67px;resize:vertical}
+#vt-warroom .wr-chat-consent{grid-column:1/3;align-self:center}
+#vt-warroom .wr-chat-health{grid-column:1/-1;min-height:21px;color:#9bd2d2;line-height:1.6;font-size:11px;overflow-wrap:anywhere}
+#vt-warroom .wr-user-msg{margin-left:auto;--wr-agent:#79cfff;flex-direction:row-reverse}
+#vt-warroom .wr-user-msg .wr-bubble{background:#1b3650;border-color:#436b8c}
+@media(max-width:900px){#vt-warroom .wr-chat-form{grid-template-columns:1fr 1fr}#vt-warroom .wr-chat-form .wr-btn{grid-column:1/-1}#vt-warroom .wr-chat-consent{grid-column:1/-1}}
+@media(max-width:600px){#vt-warroom .wr-chat-section{padding:18px 15px}#vt-warroom .wr-chat-form{grid-template-columns:1fr}#vt-warroom .wr-chat-consent{grid-column:1/-1}}

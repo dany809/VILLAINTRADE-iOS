@@ -1,0 +1,583 @@
+"""Primary local desktop API. Launch: uvicorn final_app:app --host 127.0.0.1."""
+from contextlib import asynccontextmanager
+from pathlib import Path
+import asyncio
+import os
+import time
+
+from dotenv import load_dotenv
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from pydantic import BaseModel, ConfigDict, Field
+
+from vtcore.runtime import Runtime, INTERVALS
+from vtcore.security import SecurityError
+from vtcore.execution import GatewayError
+from vtcore.brokers import BrokerError
+from vtcore.research19 import ResearchError
+from vtcore.strategy import configuration, StrategyDataError
+
+ROOT = Path(__file__).resolve().parent
+load_dotenv(ROOT / ".env")
+
+
+class Body(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+class Password(Body):
+    password: str = Field(min_length=1, max_length=1024)
+    totp: str | None = Field(default=None, max_length=6)
+
+
+class DeviceCredential(Body):
+    device_token: str = Field(min_length=40, max_length=128)
+
+
+class AITest(Body):
+    all_agents: bool = True
+
+
+class Totp(Body):
+    code: str = Field(pattern=r"^\d{6}$")
+
+
+class Connection(Body):
+    provider: str = Field(pattern=r"^(oanda|mt5)$")
+    credentials: dict
+
+
+class Watch(Body):
+    market: str = Field(default="crypto", pattern=r"^(crypto|forex|gold)$")
+    symbol: str = Field(default="So11111111111111111111111111111111111111112", min_length=1, max_length=80)
+    timeframe: str = Field(default="5m", pattern=r"^(1m|5m|15m)$")
+
+
+class AISettings(Body):
+    provider: str = Field(pattern=r"^(openai|groq|ollama)$")
+    model: str = Field(min_length=1, max_length=120)
+    api_key: str = Field(default="", max_length=1024)
+    requests_per_minute: int = Field(default=12,ge=1,le=120)
+    max_tokens: int = Field(default=650,ge=128,le=2000)
+    max_context_chars: int = Field(default=24000,ge=2000,le=100000)
+    scan_interval_seconds: int = Field(default=60,ge=15,le=3600)
+
+
+class ModelList(Body):
+    provider: str = Field(pattern=r'^(openai|groq|ollama)$')
+    api_key: str = Field(default='',max_length=1024)
+
+
+class Historical(Watch):
+    count: int = Field(default=1000, ge=100, le=10000)
+    config: dict = Field(default_factory=dict)
+
+
+class Emergency(Body):
+    enabled: bool = True
+
+
+class Message(Body):
+    message: str = Field(min_length=1, max_length=2000)
+    agent: str | None = Field(default=None,pattern=r'^(Alpha|Bravo|Charlie|Delta|Echo|Foxtrot)$')
+
+
+class Phantom(Body):
+    public_key: str = Field(pattern=r"^[1-9A-HJ-NP-Za-km-z]{32,44}$")
+
+
+def create_app(data_dir=None):
+    runtime = Runtime(data_dir or os.getenv("VT_DATA_DIR", str(ROOT / "data")))
+
+    @asynccontextmanager
+    async def lifespan(app):
+        await runtime.startup()
+        yield
+        await runtime.shutdown()
+
+    app = FastAPI(title="VILLAINTRADE Integrated Desktop", version="21.0.0", lifespan=lifespan)
+    app.state.runtime = runtime
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver", "[::1]"])
+
+    @app.middleware("http")
+    async def local_controls(request: Request, call_next):
+        from vtcore.ecosystem import access_error, local_origins, remote_origins
+        error = access_error(request, request.url.path)
+        if error:
+            return JSONResponse({"detail": error}, 403)
+        origin = request.headers.get("origin")
+        if request.method == "OPTIONS" and request.url.path.startswith("/api/v1/"):
+            if not origin or origin not in local_origins() | remote_origins():
+                return JSONResponse({"detail":"Untrusted preflight origin"},403)
+            return Response(status_code=204,headers={"Access-Control-Allow-Origin":origin,"Access-Control-Allow-Methods":"GET, POST, OPTIONS","Access-Control-Allow-Headers":"Authorization, Content-Type, Idempotency-Key","Access-Control-Max-Age":"600","Vary":"Origin"})
+        if request.method in {"POST", "PUT", "PATCH"}:
+            size = 0
+            chunks = []
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > 1_048_576:
+                    return JSONResponse({"detail": "Request exceeds 1 MiB"}, 413)
+                chunks.append(chunk)
+            request._body = b"".join(chunks)
+        ecosystem=getattr(app.state,"ecosystem",None)
+        desktop_change=request.method in {"POST","PUT","PATCH","DELETE"} and request.url.path.startswith("/api/final/") and not request.url.path.startswith("/api/final/auth/") and request.url.path not in {"/api/final/settings/ai/models","/api/final/settings/ai/test"}
+        urgent_stop = False
+        if request.url.path == "/api/final/emergency" and request.method == "POST":
+            try:
+                import json
+                payload = json.loads(request._body)
+                urgent_stop = isinstance(payload, dict) and payload.get("enabled", True) is True
+            except (ValueError, TypeError):
+                pass
+        if ecosystem and desktop_change and not urgent_stop:
+            async with ecosystem.lock:
+                response=await call_next(request)
+                if response.status_code<400:ecosystem.bump()
+        else:
+            response=await call_next(request)
+            if ecosystem and urgent_stop and response.status_code < 400:
+                ecosystem.bump()
+        if origin and request.url.path.startswith("/api/v1/"):
+            response.headers.update({"Access-Control-Allow-Origin":origin,"Vary":"Origin"})
+        if ecosystem:response.headers["X-VT-State-Version"]=str(ecosystem.version())
+        response.headers.update({"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY", "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws://127.0.0.1:* ws://localhost:*; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
+        return response
+
+    @app.exception_handler(SecurityError)
+    async def auth_error(request, exc):
+        return JSONResponse({"detail": str(exc)}, 401)
+
+    @app.exception_handler(GatewayError)
+    async def gate_error(request, exc):
+        return JSONResponse({"detail": str(exc)}, 409)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request, exc):
+        # Never echo submitted passwords, API tokens or rejected request bodies.
+        return JSONResponse({"detail": "Invalid request fields", "fields": [".".join(str(p) for p in e["loc"]) for e in exc.errors()]}, 422)
+
+    @app.exception_handler(StrategyDataError)
+    async def strategy_error(request, exc):
+        return JSONResponse({"detail": str(exc)}, 422)
+
+    @app.exception_handler(BrokerError)
+    async def provider_error(request,exc):
+        status,body=exc.public()
+        return JSONResponse(body,status)
+
+    @app.exception_handler(ResearchError)
+    async def research_error(request,exc):return JSONResponse({'detail':str(exc),'code':'RESEARCH30_CONTROL_BLOCKED'},409)
+
+    async def session(authorization: str = Header(default="")):
+        if not authorization.startswith("Bearer "):
+            raise HTTPException(401, "Authentication required")
+        token = authorization[7:]
+        await asyncio.to_thread(runtime.security.verify, token)
+        return token
+
+    api = "/api/final"
+
+    @app.get(api + "/health")
+    async def health():
+        status = runtime.security.status()
+        return {"status": "running", "app": "VILLAINTRADE", "version": "21.0.0", "research30_integrated":True, "timestamp": time.time(), "setup_required": not status["configured"], "auth_configured": status["configured"], "live_execution_enabled": False, "production_certified": False}
+
+    @app.get(api + "/auth/status")
+    async def auth_status():
+        status = runtime.security.status()
+        return {**status, "initialized": status["configured"], "totp_enabled": status["two_factor_enabled"]}
+
+    @app.post(api + "/auth/setup")
+    async def setup(body: Password):
+        return await asyncio.to_thread(runtime.security.setup, body.password)
+
+    @app.post(api + "/auth/login")
+    async def login(body: Password):
+        return await asyncio.to_thread(runtime.security.login, body.password, body.totp)
+
+    @app.post(api + "/auth/device/enroll")
+    async def device_enroll(token=Depends(session)):
+        result = await asyncio.to_thread(runtime.security.enroll_device, token)
+        runtime.store.event('remembered_device_enrolled', {'expires_at': result['expires_at']})
+        return result
+
+    @app.post(api + "/auth/device/unlock")
+    async def device_unlock(body: DeviceCredential):
+        return await asyncio.to_thread(runtime.security.unlock_device, body.device_token)
+
+    @app.post(api + "/auth/device/revoke")
+    async def device_revoke(body: DeviceCredential, token=Depends(session)):
+        result = await asyncio.to_thread(runtime.security.revoke_device, token, body.device_token)
+        runtime.store.event('remembered_device_revoked', {})
+        return result
+
+    @app.post(api + "/auth/logout")
+    async def logout(token=Depends(session)):
+        runtime.security.logout(token)
+        return {"logged_out": True}
+
+    @app.post(api + "/auth/totp/confirm")
+    async def confirm(body: Totp, token=Depends(session)):
+        return runtime.security.enable_totp(token, body.code)
+
+    @app.post(api + "/auth/totp/enroll")
+    async def enrollment(token=Depends(session)):
+        return runtime.security.enrollment(token)
+
+    @app.get(api + "/auth/sessions")
+    async def sessions(token=Depends(session)):
+        return runtime.security.sessions(token)
+
+    @app.post(api + "/auth/sessions/{session_id}/revoke")
+    async def revoke_one(session_id: str, token=Depends(session)):
+        runtime.security.revoke_session(token, session_id)
+        return {"revoked": True}
+
+    @app.post(api + "/auth/sessions/revoke")
+    async def revoke(token=Depends(session)):
+        runtime.security.revoke_all(token)
+        return {"revoked": True}
+
+    @app.get(api + "/state")
+    async def state(token=Depends(session)):
+        return {**await asyncio.to_thread(runtime.state), "auth": runtime.security.verify(token)}
+
+    @app.get(api + "/warroom")
+    async def warroom(token=Depends(session)):
+        return {"messages": runtime.store.events(100)}
+
+    @app.post(api + "/warroom/message")
+    async def message(body: Message, token=Depends(session)):
+        # User messages are journaled but never treated as execution instructions.
+        import re
+        if re.search(r"(?i)(private.?key|seed.?phrase|recovery.?phrase|api.?key|password)\s*[:=]", body.message) or re.search(r"\b[1-9A-HJ-NP-Za-km-z]{80,90}\b|\b0x[a-fA-F0-9]{64}\b", body.message):
+            raise HTTPException(422, "Use secure settings for credentials; never enter private keys or recovery phrases")
+        runtime.store.event("user_message", {"message": body.message, "timestamp": time.time()})
+        queued = runtime.request_discussion(body.message,agent=body.agent)
+        return {"stored": True, "discussion_queued": queued, "execution_authorized": False}
+
+    @app.post(api + "/settings/ai")
+    async def settings(body: AISettings, token=Depends(session)):
+        runtime.security.verify(token, require_fresh=True, require_2fa=runtime.security.status()["two_factor_enabled"])
+        config=body.model_dump()
+        old=runtime.ai_config()
+        saved=runtime.security.credentials.get('ai.'+body.provider) or {}
+        if not config['api_key']:
+            config['api_key']=old.get('api_key','') if old.get('provider')==body.provider else saved.get('api_key','')
+            if not config['api_key'] and body.provider=='groq':config['api_key']=os.getenv('GROQ_API_KEY','')
+        runtime.security.credentials.set('ai.'+body.provider,config)
+        runtime.security.credentials.set("ai", config)
+        runtime.store.event("ai_settings_changed", {"provider": body.provider, "model": body.model})
+        return {"configured": True, "provider": body.provider, "model": body.model}
+
+    @app.get(api + "/settings/ai")
+    async def ai_status(token=Depends(session)):
+        from vtcore.agents import ModelProvider
+        config = runtime.ai_config()
+        return {"provider": config.get("provider"), "model": config.get("model"), "configured": ModelProvider(config).configured,
+                "key_saved":bool(config.get('api_key')),"cooldown":ModelProvider(config).cooldown_info(),
+                "requests_per_minute":config.get('requests_per_minute',12),"max_tokens":config.get('max_tokens',650),"scan_interval_seconds":config.get('scan_interval_seconds',60)}
+
+    @app.post(api + '/settings/ai/test')
+    async def test_ai(body: AITest | None = None, token=Depends(session)):
+        from vtcore.agents import ModelProvider, ModelUnavailable
+        provider = ModelProvider(runtime.ai_config())
+        try:
+            result = await provider.test_connection(all_agents=body.all_agents if body else True)
+            runtime.store.set('ai_provider_test', {'provider': result['provider'], 'model': result['model'],
+                              'tested_at': result['tested_at'], 'all_six_models_responded': result['all_six_models_responded'],
+                              'structured_output_valid': result['structured_output_valid']})
+            runtime.store.event('ai_provider_verified', {'provider': result['provider'], 'model': result['model'], 'all_six': result['all_six_models_responded']})
+            return result
+        except ModelUnavailable as exc:
+            diagnostic = exc.public()
+            return JSONResponse({'ok': False, **diagnostic, 'detail': diagnostic['message'], 'cooldown': provider.cooldown_info(), 'execution_authorized': False}, 429 if diagnostic.get('http_status') == 429 else 503)
+
+    @app.post(api+'/settings/ai/models')
+    async def models(body: ModelList, token=Depends(session)):
+        from vtcore.agents import ModelProvider, ModelUnavailable
+        saved = runtime.security.credentials.get('ai.'+body.provider) or (runtime.ai_config() if runtime.ai_config().get('provider')==body.provider else {})
+        config = dict(saved, provider=body.provider, api_key=body.api_key or saved.get('api_key','') or (os.getenv('GROQ_API_KEY','') if body.provider=='groq' else ''))
+        try:
+            return await ModelProvider(config).discover_models()
+        except ModelUnavailable as exc:
+            diagnostic = exc.public()
+            return JSONResponse({'ok': False, **diagnostic, 'detail': diagnostic['message']}, 429 if diagnostic.get('http_status') == 429 else 503)
+
+    @app.get(api+'/services/availability')
+    async def services(token=Depends(session)):
+        from vtcore.services import mt5_availability
+        config=runtime.ai_config()
+        return {'mt5':mt5_availability(),'ai':{'provider':config.get('provider'),'model':config.get('model'),'key_saved':bool(config.get('api_key'))},'broker_connected':runtime.broker is not None}
+
+    @app.post(api + "/accounts/connect")
+    async def connect(body: Connection, token=Depends(session)):
+        runtime.security.verify(token, require_2fa=True)
+        runtime.security.verify(token, require_fresh=True, require_2fa=True)
+        runtime.gateway.invalidate_pending(token, 'broker_connect')
+        try:
+            account = await runtime.connect(body.provider, body.credentials)
+            await runtime.sync_account()
+            return {"connected": True, "account": account, "synchronized": not bool(runtime.account_error), "diagnostic": runtime.account_diagnostic}
+        except BrokerError as exc:
+            runtime.account_diagnostic = exc.public()[1]
+            raise
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(422, "Invalid provider configuration or account response") from None
+        except Exception as exc:
+            raise HTTPException(503, "Broker authentication/synchronization unavailable: " + type(exc).__name__) from None
+
+    @app.post(api + "/accounts/disconnect")
+    async def disconnect(token=Depends(session)):
+        runtime.gateway.invalidate_pending(token, 'broker_disconnect')
+        await runtime.disconnect()
+        return {"connected": False}
+
+    @app.post(api + '/accounts/diagnostics')
+    async def broker_diagnostics(token=Depends(session)):
+        from vtcore.brokers import mt5_sdk_diagnostics
+        async with runtime.connection_lock:
+            if runtime.broker and hasattr(runtime.broker, 'diagnostics'):
+                result = await runtime.broker.diagnostics()
+                return {**result, 'live_execution_enabled': False}
+            return {'status': 'not_connected', 'last_connection_diagnostic': runtime.account_diagnostic,
+                    'sdk': await mt5_sdk_diagnostics(), 'live_execution_enabled': False,
+                    'message': 'Attach the intended signed-in terminal, then run the read-only connection test.'}
+
+    @app.post(api + "/accounts/phantom")
+    async def phantom(body: Phantom, token=Depends(session)):
+        from vtcore.wallet import public_wallet_snapshot
+        snapshot = await public_wallet_snapshot(body.public_key)
+        runtime.store.set("phantom", {"public_key": body.public_key, "balance": snapshot, "signing": "user_wallet_only", "ownership_verified": False})
+        return {"connected": True, "snapshot": snapshot, "execution_supported": False, "ownership_verified": False}
+
+    @app.post(api + "/accounts/phantom/disconnect")
+    async def disconnect_phantom(token=Depends(session)):
+        runtime.store.set("phantom", None)
+        runtime.store.event("public_wallet_disconnected", {})
+        return {"connected": False}
+
+    @app.post(api + "/agents/start")
+    async def start(body: Watch | None = None, token=Depends(session)):
+        return await runtime.start(body.model_dump() if body else None)
+
+    @app.post(api + "/agents/stop")
+    async def stop(token=Depends(session)):
+        return await runtime.stop()
+
+    @app.get(api+'/paper')
+    async def paper_state(token=Depends(session)):
+        return runtime.paper.state()
+
+    @app.put(api+'/paper/config')
+    async def paper_config(body:dict,token=Depends(session)):
+        from vtcore.paper import PaperError
+        try:
+            if body.get('enabled') is True and runtime.gateway.status().get('emergency_engaged'):
+                raise HTTPException(409, 'Explicit emergency stop is engaged. Fresh authenticated reset is required before new paper entries.')
+            result=runtime.paper.configure(body)
+            if result['enabled']:await runtime.start()
+            return result
+        except PaperError as exc:raise HTTPException(422,str(exc)) from None
+
+    @app.post(api+'/paper/positions/{position_id}/close')
+    async def paper_close(position_id:str,token=Depends(session)):
+        position=next((p for p in runtime.paper.state()['positions'] if p['id']==position_id),None)
+        if not position:raise HTTPException(404,'Paper position not found')
+        order=position['order'];quote=await runtime.market_service().quote(order['market'],order['symbol'])
+        runtime.paper.mark(order['market'],order['symbol'],quote,close_id=position_id)
+        return runtime.paper.state()
+
+    @app.get(api + "/strategy")
+    async def strategy(token=Depends(session)):
+        return configuration(runtime.store.get("strategy", {}))
+
+    @app.put(api + "/strategy")
+    async def save_strategy(body: dict, token=Depends(session)):
+        config = configuration(body)
+        runtime.store.set("strategy", config)
+        runtime.store.event("strategy_configuration_changed", {"configuration": config})
+        return config
+
+    @app.get(api + "/markets/{market}/quote")
+    async def quote(market: str, symbol: str, token=Depends(session)):
+        try:
+            return await runtime.market_service().quote(market, symbol)
+        except BrokerError:
+            raise
+        except Exception as exc:
+            raise BrokerError('Quote response invalid',code='PROVIDER_DATA_INVALID') from None
+
+    @app.get(api + "/markets/{market}/candles")
+    async def candles(market: str, symbol: str, timeframe: str = "5m", token=Depends(session)):
+        if timeframe not in INTERVALS:
+            raise HTTPException(422, "Unsupported timeframe")
+        try:
+            rows = await runtime.market_service().candles(market, symbol, timeframe, count=300)
+            return {"candles": rows, "market": market, "symbol": symbol, "timeframe": timeframe, "fetched_at": time.time(), "source": rows[0].get("source") if rows else None}
+        except BrokerError:
+            raise
+        except Exception as exc:
+            raise BrokerError('Candle response invalid',code='PROVIDER_DATA_INVALID') from None
+
+    @app.get(api + "/markets/crypto/discover")
+    async def discover(query: str = "", token=Depends(session)):
+        return {"tokens": await runtime.market_service().discover(query[:100])}
+
+    @app.get(api + '/markets/{market}/instruments')
+    async def instruments(market:str,token=Depends(session)):
+        if market not in ('crypto','forex','gold'):raise HTTPException(422,'Unknown market')
+        if market=='crypto' and not runtime.broker:
+            return {'provider':'public-crypto','instruments':[{'symbol':'SOLUSD','description':'Kraken SOL / USD exchange spot'},{'symbol':'BTCUSD','description':'Kraken BTC / USD exchange spot'}]}
+        if not runtime.broker:raise BrokerError('Connect a supported broker',code='BROKER_REQUIRED')
+        if hasattr(runtime.broker,'instruments'):
+            rows=await runtime.broker.instruments()
+        else:
+            p=await runtime.broker._get('/accounts/'+runtime.broker.account_id+'/instruments')
+            rows=[{'symbol':r['name'],'description':r.get('displayName',r['name'])} for r in p.get('instruments',[])]
+        if market=='gold':rows=[r for r in rows if 'XAU' in r.get('symbol','').upper() or 'GOLD' in r.get('symbol','').upper()]
+        return {'provider':runtime.store.get('connected_provider'),'instruments':rows}
+
+    @app.get(api + '/markets/{market}/diagnostics')
+    async def feed_diagnostics(market:str,symbol:str,timeframe:str='5m',token=Depends(session)):
+        service=runtime.market_service()
+        async def check(kind,operation):
+            try:
+                data=await asyncio.wait_for(operation,timeout=40)
+                return (kind,{'ok':True,'data':data} if kind=='quote' else {'ok':True,'count':len(data),'last_timestamp':data[-1]['timestamp'] if data else None})
+            except BrokerError as exc:
+                return kind,{'ok':False,'error':exc.public()[1]}
+            except Exception:
+                return kind,{'ok':False,'error':{'code':'PROVIDER_UNAVAILABLE','detail':'Provider request failed; no credentials or raw provider response included.'}}
+        results=await asyncio.gather(check('quote',service.quote(market,symbol)),check('candles',service.candles(market,symbol,timeframe,100)))
+        return {'market':market,'symbol':symbol,'timeframe':timeframe,'provider':runtime.store.get('connected_provider') if market!='crypto' or symbol.startswith('#') else 'public-crypto','checks':dict(results),'checked_at':time.time()}
+
+    @app.get(api + "/markets/crypto/token-risk")
+    async def token_risk(mint: str, token=Depends(session)):
+        from vtcore.brokers import SolanaReadOnly
+        try:
+            return await SolanaReadOnly().token_risk(mint)
+        except Exception as exc:
+            raise HTTPException(503, "Token authority metadata unavailable: " + type(exc).__name__) from None
+
+    @app.get(api+'/research/journal')
+    async def research_journal(token=Depends(session)):
+        from vtcore.research_view import snapshot
+        return await asyncio.to_thread(snapshot,ROOT)
+
+    @app.get(api+'/research30/state')
+    async def research30_state(token=Depends(session)):
+        trades=[p for p in runtime.paper.state()['history'] if p['order'].get('research30')]
+        return {**await asyncio.to_thread(runtime.research19.status),'theses':await asyncio.to_thread(runtime.research19.theses),'assessments':await asyncio.to_thread(runtime.research19.assessments),'paper_attribution':{'simulated':True,'scope':'research-linked closed trades within displayed ledger history, up to 1000 records','closed_trades':len(trades),'net_pnl_after_assumed_costs':sum(p['net_pnl'] for p in trades),'actual_trading_profit':False}}
+    @app.post(api+'/research30/start')
+    async def research30_start(body:dict,token=Depends(session)):
+        if set(body)-{'path'} or (body.get('path') is not None and (not isinstance(body['path'],str) or len(body['path'])>2048)):raise HTTPException(422,'Invalid research path')
+        return await runtime.research19.start(body.get('path') or None)
+    @app.post(api+'/research30/resume')
+    async def research30_resume(token=Depends(session)):return await runtime.research19.start()
+    @app.post(api+'/research30/pause')
+    async def research30_pause(token=Depends(session)):return await runtime.research19.pause()
+    @app.get(api+'/research30/outcomes')
+    async def research30_outcomes(token=Depends(session)):return await asyncio.to_thread(runtime.research19.outcomes)
+    @app.get(api+'/research30/token/{mint}/observations')
+    async def research30_observations(mint:str,token=Depends(session)):return {'mint':mint,'observations':runtime.research19.observations(mint),'sampled_observations_not_trades':True}
+    @app.post(api+'/research30/token/{mint}/debate')
+    async def research30_debate(mint:str,token=Depends(session)):return runtime.research19.queue_assessment(mint)
+    @app.post(api+'/research30/token/{mint}/scan')
+    async def research30_scan(mint:str,token=Depends(session)):
+        if not runtime.research19.evidence(mint):raise ResearchError('No preserved thesis for this mint')
+        return await runtime.start({'market':'crypto','symbol':mint,'timeframe':'5m','source':'research30-manual'})
+
+    @app.post(api + "/research/backtest")
+    async def historical(body: Historical, token=Depends(session)):
+        from vtcore.backtest import backtest
+        try:
+            rows = await runtime.market_service().candles(body.market, body.symbol, body.timeframe, count=body.count)
+        except BrokerError:
+            raise
+        except Exception as exc:
+            raise BrokerError('History response invalid',code='PROVIDER_DATA_INVALID') from None
+        # The UI submits strategy criteria; preserve identical 1h/low-timeframe
+        # relationships in live scanning and historical evaluation.
+        config = {"strategy": dict(body.config, market=body.market),
+                  "higher_factor": 3600 // INTERVALS[body.timeframe],
+                  "lower_interval_seconds": INTERVALS[body.timeframe]}
+        for key in ("spread_bps", "fee_bps", "slippage_bps"):
+            if key in body.config:
+                config[key] = body.config[key]
+        report = await asyncio.to_thread(backtest, rows, config)
+        report.update(source=rows[0].get("source") if rows else None, market=body.market, symbol=body.symbol, fetched_at=time.time())
+        runtime.store.set("backtest:" + body.market + ":" + body.symbol, report)
+        runtime.store.remember(body.market, body.symbol, {"historical_backtest": report})
+        return report
+
+    @app.post(api + "/proposals/{proposal_id}/approve")
+    async def approve(proposal_id: str, token=Depends(session)):
+        raise HTTPException(409, "Live execution is disabled in this paper-evaluation release")
+
+    @app.post(api + "/proposals/{proposal_id}/reject")
+    async def reject(proposal_id: str, token=Depends(session)):
+        return runtime.gateway.reject(proposal_id, token)
+
+    @app.post(api + "/proposals/{proposal_id}/reconcile")
+    async def reconcile(proposal_id: str, token=Depends(session)):
+        if not runtime.broker:
+            raise HTTPException(409, "Connect the original broker account before reconciliation")
+        result = await runtime.gateway.reconcile(proposal_id, token, runtime.broker)
+        await runtime.sync_account()
+        return result
+
+    @app.post(api + "/emergency")
+    async def emergency(body: Emergency, token=Depends(session)):
+        if body.enabled:runtime.paper.configure({'enabled':False})
+        return runtime.gateway.emergency_stop(token, body.enabled)
+
+    @app.get(api + "/audit")
+    async def audit(token=Depends(session)):
+        return {"operational": runtime.store.events(1000), "execution": runtime.gateway.events(1000), "integrity": runtime.store.verify_journal() and runtime.gateway.verify_audit()}
+
+    @app.websocket(api + "/ws")
+    async def websocket(ws: WebSocket):
+        from vtcore.ecosystem import access_error
+        if access_error(ws,ws.url.path):
+            await ws.close(code=1008)
+            return
+        await ws.accept()
+        try:
+            credentials = await asyncio.wait_for(ws.receive_json(), timeout=5)
+            token = credentials.get("token", "")
+            runtime.security.verify(token)
+            runtime.clients.add(ws)
+            await ws.send_json({"type": "state", "data": runtime.state()})
+            while True:
+                await asyncio.wait_for(ws.receive_text(), timeout=60)
+                runtime.security.verify(token)
+                await ws.send_json({"type": "heartbeat", "timestamp": time.time()})
+        except Exception:
+            await ws.close(code=1008)
+        finally:
+            runtime.clients.discard(ws)
+
+    @app.get("/")
+    async def index():
+        return FileResponse(ROOT / "public" / "final.html")
+
+    @app.get("/legacy")
+    async def legacy():
+        return JSONResponse({"message": "Original interfaces and research code are preserved in the source archive. Use the integrated home screen for live operations.", "source": "index.html", "v11_renderer": "/assets/v11-worlds.js"})
+
+    from vtcore.wallet import install_wallet_routes
+    install_wallet_routes(app, runtime, session)
+    from vtcore.ecosystem import install_ecosystem
+    install_ecosystem(app,runtime)
+
+    app.mount("/assets", StaticFiles(directory=ROOT / "public" / "assets"), name="assets")
+    mobile=ROOT / "apps" / "mobile" / "dist"
+    if mobile.is_dir():app.mount("/mobile",StaticFiles(directory=mobile,html=True),name="mobile-preview")
+    return app
+
+
+app = create_app()

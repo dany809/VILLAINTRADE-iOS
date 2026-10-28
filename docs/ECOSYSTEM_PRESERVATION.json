@@ -1,0 +1,21 @@
+{
+  "baseline": "Newest completed Research30-integrated release19.2",
+  "baseline_files_preserved_byte_for_byte": 356,
+  "modified_existing_files": [
+    "package_final.py",
+    "final_app.py",
+    "ENGINEERING_REPORT.md",
+    "README_FINAL.md",
+    "COMPLETION_REPORT.md",
+    ".gitignore",
+    "tests/test_final_agents.py",
+    "vtcore/agents.py",
+    "public/assets/final.js"
+  ],
+  "baseline_files_removed": [],
+  "v11_sha256": "9579303d2c60f9a721f6bd1b7cd4fc8f6d7e572655cabe9be6cf00903dc119d8",
+  "v11_byte_identical": true,
+  "actual_windows_installation_accessed": false,
+  "original_user_research_journal_accessed": false,
+  "full_baseline_archive": "backups/before-dual-platform/VILLAINTRADE_19_2_SOURCE_OF_TRUTH.zip"
+}

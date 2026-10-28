@@ -1,0 +1,31 @@
+
+> villaintrade-desktop@20.0.0 test
+> node --test test/*.test.cjs
+
+✔ settings normalize only known bounded fields (1.028224ms)
+✔ private atomic settings persist and reject unknown changes (1.387918ms)
+✔ corrupt settings trigger explicit fresh selection rather than guessed existing data (0.257532ms)
+✔ saved second-monitor placement preserved while detached monitor placement recovered (0.624195ms)
+✔ navigation permits only its own HTTP backend and explicit native files (1.516528ms)
+✔ unsafe update source refused: http://release.example/ (0.193467ms)
+✔ unsafe update source refused: https://u:p@release.example/ (0.365282ms)
+✔ unsafe update source refused: https://localhost/ (0.088281ms)
+✔ unsafe update source refused: https://127.0.0.1/ (0.138746ms)
+✔ unsafe update source refused: https://[::1]/ (0.241478ms)
+✔ unsafe update source refused: javascript:alert(1) (0.183893ms)
+✔ explicit HTTPS release source accepted (0.105136ms)
+✔ notifications require fresh source identifiers and never render passed message bodies (0.372112ms)
+✔ occupied local port rejected instead of attaching to another running service (7.759881ms)
+✔ managed process readiness checks nonce digest and graceful shutdown waits for actual exit (257.989957ms)
+✔ health identity mismatch fails closed and stops the wrong responder child (216.79578ms)
+✔ missing executable returns an actionable failure without waiting full readiness timeout (206.143942ms)
+✔ crash recovery retries a bounded number then visibly stops (696.523699ms)
+✔ Electron security contract keeps Node out of the page and denies webview/permissions (0.574401ms)
+ℹ tests 19
+ℹ suites 0
+ℹ pass 19
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 5982.888905

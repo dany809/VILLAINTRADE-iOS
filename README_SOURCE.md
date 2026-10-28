@@ -1,3 +1,5 @@
+> Historical source-transfer guide. For the current21.0.0 product, use [README.md](README.md) and [the release scope](docs/PRODUCT_RELEASE.md).
+
 # VILLAINTRADE iOS source and Xcode project
 
 This is a source-only subset of the existing VILLAINTRADE_DUAL_PLATFORM.zip release. Every included existing file is copied byte-for-byte. The original release ZIP has not been changed.

@@ -1,0 +1,179 @@
+name: Windows desktop installer
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: ['main']
+  push:
+    branches: ['repair/windows-*']
+    tags: ['v*']
+    paths:
+      - backend_host.py
+      - final_app.py
+      - vtcore/**
+      - tests/**
+      - warroom/**
+      - research30/**
+      - research30_resilient/**
+      - requirements*.txt
+      - apps/**
+      - scripts/**
+      - packaging/**
+      - .github/workflows/windows.yml
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      PYTHONUTF8: '1'
+      VT_ENABLE_LIVE_EXECUTION: 'false'
+      VT_AI_PROVIDER: ollama
+      VT_AI_MODEL: ''
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            apps/desktop/package-lock.json
+            apps/mobile/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+          cache: pip
+          cache-dependency-path: |
+            requirements-final.txt
+            packaging/backend/requirements-build.txt
+      - name: Install pinned backend and official Windows MT5 SDK
+        run: python -m pip install -r requirements-final.txt -r packaging/backend/requirements-build.txt MetaTrader5==5.0.6231
+      - name: Compile and parse native installer acceptance helpers
+        shell: pwsh
+        run: |
+          $vtTokens=$null; $vtParseErrors=$null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path packaging/backend/smoke_windows_installer.ps1),[ref]$vtTokens,[ref]$vtParseErrors) | Out-Null
+          if ($vtParseErrors.Count) { throw ($vtParseErrors | Out-String) }
+          Add-Type -Path packaging/backend/WindowsShellLink.cs
+      - name: Build and test dedicated mobile web assets for bundled preview
+        working-directory: apps/mobile
+        run: |
+          npm ci
+          npm test -- --run --reporter=default --reporter=junit --outputFile.junit=../../mobile-unit-tests.xml
+          npm run build
+      - name: Backend regression suite
+        run: python -m pytest -q tests research30/tests warroom/tests research30_resilient/tests --junitxml=windows-backend-tests.xml
+      - name: Audit complete mobile dependency graph
+        working-directory: apps/mobile
+        shell: pwsh
+        run: |
+          npm audit --json | Set-Content ../../docs/WINDOWS_MOBILE_NPM_AUDIT.json
+          if ($LASTEXITCODE -ne 0) { throw 'Mobile dependency security audit failed.' }
+      - name: Freeze Windows backend
+        run: python scripts/build-backend.py
+      - name: Exercise actual frozen Windows backend and restart
+        run: python packaging/backend/smoke_sidecar.py --binary packaging/backend/dist/villaintrade-backend/villaintrade-backend.exe --report docs/WINDOWS_SIDECAR_SMOKE.json
+      - name: Desktop shell regression tests
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          node --test --test-reporter=spec --test-reporter=junit --test-reporter-destination=stdout --test-reporter-destination=../../desktop-unit-tests.xml test/*.test.cjs
+      - name: Audit complete desktop dependency graph
+        working-directory: apps/desktop
+        shell: pwsh
+        run: |
+          npm audit --json | Set-Content ../../docs/WINDOWS_DESKTOP_NPM_AUDIT.json
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop dependency security audit failed.' }
+      - name: Native desktop window and managed backend acceptance
+        working-directory: apps/desktop
+        shell: pwsh
+        run: |
+          $env:VT_PYTHON=Join-Path $env:pythonLocation 'python.exe'
+          node test/electron-smoke.cjs
+      - name: Package NSIS installer
+        working-directory: apps/desktop
+        env:
+          # Optional credentials must be GitHub encrypted secrets. Empty values
+          # produce a clearly unsigned development installer, never fake signing.
+          CSC_LINK: ${{ secrets.WINDOWS_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CSC_KEY_PASSWORD }}
+        run: npm run build:win
+      - name: Record package checksums and build dependencies
+        shell: pwsh
+        run: |
+          $vtInstallers=@(Get-ChildItem apps/desktop/dist -Filter '*.exe' -File)
+          if (!$vtInstallers.Count) { throw 'No Windows installer was produced.' }
+          $vtInstallers | ForEach-Object { (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLower()+'  '+$_.Name } | Set-Content apps/desktop/dist/SHA256SUMS.txt
+          python -m pip freeze | Set-Content packaging/backend/WINDOWS_BUILD_DEPENDENCIES.txt
+      - name: Fetch previous verified installer for upgrade acceptance
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force previous-installer | Out-Null
+          gh release download production-stabilization-20261028-3bb3897 --repo $env:GITHUB_REPOSITORY --pattern VILLAINTRADE-FINAL-Setup.exe --dir previous-installer
+          if ($LASTEXITCODE -ne 0) { throw 'Previous verified installer is required for actual upgrade acceptance.' }
+          $vtPriorHash=(Get-FileHash previous-installer/VILLAINTRADE-FINAL-Setup.exe -Algorithm SHA256).Hash.ToLower()
+          if ($vtPriorHash -ne '42c6761c22a525b5f1f8834fa495fca55e40b2d175989fa1839c317c69037092') { throw 'Previous installer checksum differs from the published verified release.' }
+      - name: Install, launch, reinstall and uninstall actual NSIS artifact with isolated data
+        shell: pwsh
+        run: ./packaging/backend/smoke_windows_installer.ps1 -InstallerPath apps/desktop/dist/VILLAINTRADE-FINAL-Setup.exe -ReportPath docs/WINDOWS_INSTALLER_ACCEPTANCE.json -PreviousInstallerPath previous-installer/VILLAINTRADE-FINAL-Setup.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: VILLAINTRADE-Windows-build-evidence
+          if-no-files-found: error
+          path: |
+            apps/desktop/dist/*.exe
+            apps/desktop/dist/*.blockmap
+            apps/desktop/dist/*.yml
+            apps/desktop/dist/SHA256SUMS.txt
+            windows-backend-tests.xml
+            desktop-unit-tests.xml
+            mobile-unit-tests.xml
+            packaging/backend/dist/villaintrade-backend/BUILD-MANIFEST.json
+            docs/WINDOWS_MOBILE_NPM_AUDIT.json
+            docs/WINDOWS_DESKTOP_NPM_AUDIT.json
+            docs/WINDOWS_SIDECAR_SMOKE.json
+            docs/DESKTOP_NATIVE_E2E.json
+            docs/WINDOWS_INSTALLED_E2E.json
+            docs/WINDOWS_INSTALLER_ACCEPTANCE.json
+            docs/WINDOWS_UPGRADE_OLD.json
+            docs/WINDOWS_UPGRADE_NEW.json
+            docs/windows-installed-preview.png
+            packaging/backend/WINDOWS_BUILD_DEPENDENCIES.txt
+
+  source_export:
+    name: Complete tracked source ZIP for Codex
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # PR workflows otherwise archive GitHub's synthetic merge commit.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Export clean source at this exact commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p handoff
+          python scripts/package_final_source.py --output handoff/VILLAINTRADE-FINAL-SOURCE.zip > handoff/SOURCE-EXPORT-VERIFICATION.json
+          cp handoff/VILLAINTRADE-FINAL-SOURCE.zip.sha256 handoff/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VILLAINTRADE-FINAL-SOURCE
+          path: |
+            handoff/VILLAINTRADE-FINAL-SOURCE.zip
+            handoff/SHA256SUMS.txt
+            handoff/SOURCE-EXPORT-VERIFICATION.json
+          if-no-files-found: error
+          retention-days: 30

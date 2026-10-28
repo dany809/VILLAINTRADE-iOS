@@ -1,0 +1,5 @@
+# Preservation manifests hash the exact supplied source and asset bytes.
+# Windows core.autocrlf must not rewrite them during checkout. This applies to
+# Python, V11 artwork/scripts, native projects and already-preserved archives.
+# Keep strict raw-file SHA256 verification; do not normalize data in tests.
+* -text

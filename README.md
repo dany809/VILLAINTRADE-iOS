@@ -1,15 +1,47 @@
-# VILLAINTRADE-iOS
-Native iPhone project and mobile source from the existing VILLAINTRADE release. The application source is preserved; build/export tooling is separate.
+# VILLAINTRADE 21.0.0
 
-- [Build and signing instructions](docs/IOS_NATIVE.md)
-- [Source package guide](README_SOURCE.md)
-- [Private HTTPS backend connection](docs/ecosystem/REMOTE_CONNECTION.md)
-- Xcode project: `apps/mobile/ios/App/App.xcodeproj`
+One Windows desktop application and native iPhone client share the authoritative Python backend. Real-money submission is disabled in this release. Paper orders and results are explicitly simulated; strategy profitability has not been established.
 
-The iOS app requires your authoritative VILLAINTRADE backend. It does not run MT5 or the research collector on the phone. No broker credentials, API keys or signing material belong in this repository. Native signing/device acceptance and provider connectivity must be verified separately.
+## Install and use
 
-The original complete release ZIP is intended for the private Releases section, not the Git tree.
+Download the matching Windows installer from this private repository's current release. Quit VILLAINTRADE before upgrading. Back up the selected workspace **including its matching master.key**, and separately protect the original Research30 journal. Install through the normal setup and launch the desktop shortcut. Select the existing workspace; never create a replacement to work around a missing encryption key.
 
-For a cloud-built device IPA and iPhone download instructions, read [IPHONE_CLOUD_BUILD.md](docs/IPHONE_CLOUD_BUILD.md). The manual workflow exports an unsigned device IPA; ESign still needs your compatible valid certificate and provisioning profile.
+Desktop settings show the actual selected data directory, backend port and embedded source/build identifier. The app starts and supervises its own backend. An existing workspace keeps its database, credentials and study history. New workspaces live under Electron's per-user application directory in `backend-data`; the selected path is recorded in `desktop-settings.json`. No private runtime data belongs in Git or release files.
 
-The cloud device build has now succeeded: [actual build run](https://github.com/dany809/VILLAINTRADE-iOS/actions/runs/40321512846). See [verification and outstanding limitations](docs/GITHUB_EXPORT_VERIFICATION.json). The IPA is unsigned; no physical-device installation is claimed.
+For HFM, open the intended official MT5 terminal under the same Windows user, then use Wallet & Brokers → Browse terminal → Attach signed-in terminal → Read-only diagnostics. Review terminal/account source, timestamps, positions and history. Market Watch instruments are provider-specific. No source test proves your own terminal works: compare the installed app with MT5 on your PC.
+
+Configure the AI provider privately in Security and run Test AI Provider. The six roles share evidence and infrastructure; they are not six independent sources of market truth. Missing model access produces abstention. Phantom monitoring uses an in-app dialog with explicit official-extension authorization when required; wallet secrets are never requested.
+
+## Current documentation
+
+- [Release scope, architecture and verification inventory](docs/PRODUCT_RELEASE.md)
+- [Private iPhone connection](docs/ecosystem/REMOTE_CONNECTION.md)
+- [Native iPhone build and signing](docs/IOS_NATIVE.md)
+- [Paper evaluation and upgrade recovery](docs/PRODUCT_RELEASE.md#evaluation-and-recovery)
+
+Historical stage reports describe their dated builds and are not installation instructions for this release. The source checkpoint and prior release remain available in Git/private Releases. Build artifacts and reports identify exact commits and SHA-256 values; use that identity rather than a reused filename.
+
+## Reproducible builds and tests
+
+Windows x64 requires Python3.12, Node22, and the supported MT5 terminal for actual HFM use. From this source checkout:
+
+```powershell
+.\scripts\Build-Windows.ps1
+```
+
+The build installs pinned Python dependencies and official MT5 SDK, builds locked mobile assets, freezes the backend, runs regressions and packages `apps/desktop/dist/VILLAINTRADE-FINAL-Setup.exe`. The Windows CI additionally installs, launches, reinstalls and uninstalls that actual artifact using disposable data. An unsigned installer is identified explicitly; publisher signing requires the owner's certificate.
+
+```bash
+python -m pip install -r requirements-final.txt
+python -m pytest -q tests research30/tests warroom/tests research30_resilient/tests
+cd apps/mobile
+npm ci
+npm test
+npm run build
+bash scripts/ios-build.sh simulator
+bash scripts/ios-build.sh test
+```
+
+Run the last two commands on macOS/Xcode. The device workflow builds an actual unsigned arm64 IPA; installation needs your valid certificate/provisioning profile. Simulator success does not establish physical-device acceptance. Never commit signing material.
+
+The authoritative entry point is `backend_host.py` → `final_app:app`. `main.py` and stage compatibility modules remain for tested historical research/compatibility paths; they are not a competing installed startup. Research collection runs only in the backend, and stops while its Windows host sleeps or is off.
