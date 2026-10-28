@@ -1,0 +1,122 @@
+name: Publish verified stabilization artifacts
+on:
+  workflow_dispatch:
+    inputs:
+      windows_run_id:
+        description: Successful Windows installer workflow run
+        required: true
+        default: '40711287859'
+      ios_run_id:
+        description: Successful iOS simulator and unsigned device workflow run
+        required: true
+        default: '40711300650'
+  push:
+    branches: ['release/production-stabilization-20261028']
+    paths: ['.github/workflows/publish-final-stabilization.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VT_WINDOWS_RUN: ${{ inputs.windows_run_id || '40711287859' }}
+      VT_IOS_RUN: ${{ inputs.ios_run_id || '40711300650' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/mobile/package-lock.json
+      - name: Fetch authoritative native run and job metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VT_WINDOWS_RUN" =~ ^[0-9]+$ && "$VT_IOS_RUN" =~ ^[0-9]+$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq '.private')" = true
+          mkdir -p release/evidence
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VT_WINDOWS_RUN" > release/evidence/windows-run.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VT_WINDOWS_RUN/jobs?per_page=100" > release/evidence/windows-jobs.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VT_IOS_RUN" > release/evidence/ios-run.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VT_IOS_RUN/jobs?per_page=100" > release/evidence/ios-jobs.json
+          python - <<'PY'
+          import json
+          for name in ('windows','ios'):
+              run=json.load(open(f'release/evidence/{name}-run.json'))
+              assert run['status']=='completed' and run['conclusion']=='success', 'Native workflow has not passed'
+              assert run['repository']['full_name']=='dany809/VILLAINTRADE-iOS' and run['repository']['private'] is True
+          PY
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.VT_WINDOWS_RUN }}
+          name: VILLAINTRADE-Windows-build-evidence
+          path: release/evidence/windows
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.VT_IOS_RUN }}
+          name: VILLAINTRADE-iPhone-UNSIGNED-IPA
+          path: release/evidence/ios
+      - name: Reproduce the locked mobile assets used by the backend
+        working-directory: apps/mobile
+        run: npm ci && npm run build
+      - name: Test delivery rejection rules and export committed clean source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install pytest==9.1.1
+          python -m pytest -q .github/scripts
+          python scripts/package_final_source.py --output release/VILLAINTRADE-FINAL-SOURCE.zip > release/evidence/source-export.json
+          python .github/scripts/verify_final_release.py \
+            --windows-run release/evidence/windows-run.json \
+            --windows-jobs release/evidence/windows-jobs.json \
+            --windows-artifacts release/evidence/windows \
+            --ios-run release/evidence/ios-run.json \
+            --ios-jobs release/evidence/ios-jobs.json \
+            --source-zip release/VILLAINTRADE-FINAL-SOURCE.zip \
+            --git-root . --minimum-backend-tests 773 \
+            --output release/VERIFIED-ENGINEERING-REPORT.json
+      - name: Assemble exact verified release files and checksums
+        run: python .github/scripts/assemble_final_release.py
+      - name: Publish private evaluation candidate without replacing existing assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          VT_BUILD_SHA=$(python -c "import json;print(json.load(open('release/VERIFIED-ENGINEERING-REPORT.json'))['windows_source_commit'])")
+          VT_TAG="production-stabilization-20261028-${VT_BUILD_SHA:0:7}"
+          if gh release view "$VT_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'This immutable release already exists. Its assets were not replaced.' >&2
+            exit 1
+          fi
+          gh release create "$VT_TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title 'VILLAINTRADE stabilization — Windows + iPhone evaluation candidate' \
+            --prerelease --notes-file release/ENGINEERING-REPORT.md \
+            release/VILLAINTRADE-FINAL-Setup.exe release/VILLAINTRADE-FINAL-SOURCE.zip \
+            release/VILLAINTRADE-iOS-UNSIGNED.ipa release/VILLAINTRADE-VERIFICATION.zip \
+            release/ENGINEERING-REPORT.md release/VERIFIED-ENGINEERING-REPORT.json \
+            release/FILES-MODIFIED.txt release/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: VILLAINTRADE-FINAL-DELIVERY
+          if-no-files-found: warn
+          path: |
+            release/*.exe
+            release/*.zip
+            release/*.ipa
+            release/*.md
+            release/*.json
+            release/*.txt
