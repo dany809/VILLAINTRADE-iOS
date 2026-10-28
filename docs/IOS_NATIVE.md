@@ -1,60 +1,25 @@
-# VILLAINTRADE MOBILE — native iPhone project
+# VILLAINTRADE MOBILE 21 — native iPhone application
 
-The native project is `apps/mobile/ios/App/App.xcodeproj`, using the shared **App** scheme. It was generated with the official Capacitor 7.6.9 CLI and uses Swift Package Manager. The dedicated mobile web interface is bundled locally; this is not a desktop page scaled down inside a browser tab. The original Windows planetary renderer is unaffected.
+The current project is `apps/mobile/ios/App/App.xcodeproj`, scheme **App**, marketing version **21.0.0**, build **21**. It bundles the dedicated touch interface through Capacitor7.6.9 and Swift Package Manager. The Windows V11 renderer remains separate. The shared backend API remains `/api/v1`.
 
-## Current stabilization verification
+The release verification report identifies the exact source commit, macOS workflow, simulator results and unsigned device artifact. An unsigned device IPA and simulator `.app` are different artifacts; neither is a signed installable release. The current mobile changes pass85 software tests and the production web build locally. The native configuration check passes8 structural/security checks; those checks alone do not establish native compilation. New native build evidence must come from the release's successful macOS run.
 
-GitHub macOS run [40708218556](https://github.com/dany809/VILLAINTRADE-iOS/actions/runs/40708218556) successfully built the updated simulator application, ran its native XCTest suite, and compiled and validated an unsigned arm64 iPhone IPA from source `9c03af4e5547d7f142801c38553dbe40aa6a03e3`. The 49 mobile web tests and production build passed. The sole mobile behavior change distinguishes a saved emergency intervention from the default execution lock; the iPhone input-focus CSS is byte-identical to the latest input-fix branch. Owner-controlled signing and physical-device installation, biometrics, push delivery and network acceptance remain unverified. Later backend-only repairs do not change this iOS source.
+## Requirements and one build path
 
-The original Linux-only verification notes below are historical context; the linked macOS evidence supersedes their statements that native builds/tests had not run.
-
-## Delivered and verified scope
-
-Delivered native components include the Xcode app/target, shared scheme, origin-policy XCTest target, AppDelegate, main/launch storyboards, opaque 1024px icon, privacy manifest, APNs entitlement, SwiftPM dependency pin, native secure-session plugin, build script and macOS CI workflow. Exact npm dependencies are locked in `apps/mobile/package-lock.json`; the Capacitor Swift package is pinned to official version 7.6.9 and tag revision `ac5dacb8f1f5abf4b8297b34cfc3860d3f9202df` in `Package.resolved`.
-
-`python apps/mobile/scripts/ios-verify.py` passed eight Linux structure/security checks. The Xcode OpenStep project was parsed separately and its app/test targets and build phases were inspected. `bash -n` validated the build script. These are **not Swift compilation or native runtime tests**. This Linux environment has no `xcodebuild`, iOS SDK, simulator, Apple signing profile or device. No IPA, signed archive, simulator build, TestFlight upload or physical-device biometric/APNs acceptance is claimed. The native build script exits with a clear macOS/Xcode requirement instead of manufacturing an artifact.
-
-## Secure native session storage
-
-`VillainSecurePlugin.swift` implements `registerPlugin('VillainSecure')` and is explicitly registered by `BridgeViewController`, which is the main storyboard controller. It stores only opaque authenticated backend sessions. It does not accept or bundle broker passwords, wallet recovery keys or model API credentials.
-
-Methods are:
-
-| Method | Behavior |
-|---|---|
-| `configure({origin})` | Accepts a canonical HTTPS origin without credentials, path, query or fragment. Obvious phone-loopback addresses are refused. |
-| `biometricStatus()` | Reports enrolled/available Face ID or Touch ID capability. |
-| `saveSession({origin,token,expiresAt?,biometric?})` | Stores an origin-bound session in Keychain; expiry is bounded to at most eight hours and server expiry remains authoritative. |
-| `loadSession({origin})` | Reads without prompting. A biometric-protected item returns `BIOMETRIC_REQUIRED` until explicitly unlocked. |
-| `unlock({origin})` | Evaluates Face ID/Touch ID and uses that LAContext to retrieve the protected session. Cancellation is a failure, never an unlock. |
-| `clearSession({origin})` | Removes that origin's saved session. Server logout/revocation is separate and remains required. |
-
-Keychain uses `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, no iCloud synchronization, and a SHA256-derived origin account under a fixed app service. Optional biometric protection uses `biometryCurrentSet` in the Keychain access-control object itself, so changing a JavaScript flag cannot read an already protected item without OS authentication. Changing enrolled biometrics can invalidate the saved item; sign in again with the backend password and authenticator. Biometric unlock does not extend the server's absolute session life or substitute for trade authorization. The browser preview keeps tokens in memory rather than claiming native Keychain support.
-
-An app-switcher privacy cover hides the interface when it becomes inactive. This does not prohibit user screenshots or provide a general screen-recording prevention guarantee. Native secure storage and biometric behavior still require physical-device testing.
-
-## Network and backend requirements
-
-Configure your own authenticated **HTTPS backend origin** in the mobile interface, such as a private Tailscale HTTPS name. `127.0.0.1` on the phone refers to the phone. No production ATS exception permits arbitrary HTTP; remote access must be explicitly enabled on the backend and served through the documented secure proxy. Read `docs/ecosystem/REMOTE_CONNECTION.md`.
-
-The existing account, six agents, War Room, Research30 collector and paper ledger run on the authoritative backend. iOS does not run MT5 or the Research30 collector. It pauses network work when backgrounded and resynchronizes on foreground/reconnect. If the computer sleeps, shuts down or loses its network connection, the app reports unavailable/stale state; it cannot keep that computer collecting. A separate continuously running backend deployment is required for continuous operation.
-
-## Build on macOS
-
-Install Xcode 16 or a compatible newer Xcode, its iPhone Simulator runtime, and Node.js 22 or newer. Select the full Xcode installation using `xcode-select` and accept its license. Do not use only the command-line developer tools without the iOS SDK.
-
-From `apps/mobile`:
+Use Node.js22, Python3, a supported full Xcode installation with an iOS Simulator runtime, and macOS. Select Xcode with `xcode-select` and accept its license. From the repository's `apps/mobile` directory:
 
 ```bash
 bash scripts/ios-build.sh simulator
 bash scripts/ios-build.sh test
 ```
 
-The script runs `npm ci`, builds the current mobile interface, executes `cap sync ios`, performs structural checks, resolves only the pinned Swift dependency and invokes Xcode. Simulator mode produces `build/DerivedData/Build/Products/Debug-iphonesimulator/App.app` only if compilation succeeds. That `.app` is for an iOS Simulator and cannot be installed on a physical phone. Test mode selects an installed iPhone simulator (or accepts `VT_IOS_SIMULATOR_ID`) and runs the five native origin-policy XCTest methods in `AppTests`, writing `build/iOS-Native-Tests.xcresult`. Those five tests have **not been executed in this Linux environment**.
+These commands install exact npm lockfile versions, compile the mobile interface, run `cap sync ios`, check native configuration, resolve the committed SwiftPM version and compile/test the existing project. Do not run `cap add ios` over the customized project. CocoaPods is unnecessary. Generated `dist`, native `public` and native `capacitor.config.json` are recreated from source; they are not competing source versions.
 
-The shared scheme is checked in so CI does not depend on a developer's private Xcode settings. `.github/workflows/ios.yml` builds an unsigned simulator app and runs native XCTest on a macOS runner. The workflow has not been run from this workspace. It never treats a simulator artifact as an installable iPhone release.
+The pinned Capacitor SwiftPM revision is `ac5dacb8f1f5abf4b8297b34cfc3860d3f9202df` (7.6.9). `Package.resolved` and both npm package locks belong in source control. CI must not silently select an unpinned native SDK.
 
-For interactive development:
+Successful simulator output: `apps/mobile/build/DerivedData/Build/Products/Debug-iphonesimulator/App.app`. Native XCTest result: `apps/mobile/build/iOS-Native-Tests.xcresult`; an existing result is preserved before a new test run. The native suite validates origin policy, while web tests cover API/session behavior and actual mobile DOM controls using isolated fixtures. FaceID/Keychain acceptance on a physical phone is a separate check.
+
+For interactive Xcode development:
 
 ```bash
 npm ci
@@ -62,13 +27,29 @@ npm run ios:sync
 npm run ios:open
 ```
 
-Do not rerun `cap add ios` over this customized native project. `cap sync ios` refreshes web assets and installed plugin references while retaining these native files. No CocoaPods installation is required for this SwiftPM project.
+## Secure connection and sessions
 
-## Physical device signing and TestFlight
+Configure an owner-controlled, authenticated private **HTTPS origin**; read [REMOTE_CONNECTION.md](ecosystem/REMOTE_CONNECTION.md). The phone cannot reach the Windows PC using `127.0.0.1`, `localhost` or another phone-loopback address. ATS stays enabled, redirects are refused, and malformed proxy HTML is reported as a routing error instead of a successful connection. Broker passwords, model-provider keys and wallet signing keys never belong in the mobile bundle.
 
-You need your own Apple Developer team and access to an appropriate App Store Connect app, an available bundle identifier, valid signing certificate/private key in your macOS Keychain, and a provisioning profile matching the app and Push Notifications entitlement. The default bundle ID is `com.villaintrade.mobile`; use an identifier owned by your team for distribution. Do not put Apple account credentials, certificate passwords, private signing keys or App Store Connect API private keys in this repository.
+Native sessions use an origin-bound, non-synchronizing iOS Keychain item, accessible only while this device is unlocked. Optional biometric protection is enforced by Keychain's `biometryCurrentSet` access-control flag; changing a JavaScript preference cannot bypass an existing protected item. If the user explicitly chooses device-only storage without biometrics, Unlock uses the noninteractive Keychain read. When biometric protection is requested but unavailable, saving fails visibly rather than silently downgrading protection. A change of enrolled biometrics can require password+authenticator login again.
 
-After configuring signing in Xcode, from `apps/mobile`:
+The backend controls expiration and revocation. Rotation cannot restore a locked session; expired and out-of-order responses are discarded. Lock clears displayed private caches. Sign-out removes the local saved session even when disconnected and tells the user if server revocation could not be confirmed; revoke that session from desktop when needed. Browser preview keeps its token in memory only.
+
+Native app lifecycle pauses network work in the background and resumes synchronization on return. An app-switcher privacy cover obscures financial data while inactive; it does not prevent user screenshots. Foreground market refresh uses bounded30-second polling; healthy WebSocket snapshots replace redundant state polling. Snapshot ordering and separate event replay cursors prevent stale state and missed event batches across reconnects.
+
+## Supported scope
+
+The phone displays shared broker accounts, source-attributed quotes/candles/charts, six agents, War Room conversations, original Research30 history/control, paper positions/results and separate historical/live performance. Paper values use backend contract-aware accounting; stale/unverified marks are labeled. Missing research metadata does not create dates, observations or apparent study progress.
+
+The authoritative backend runs MT5, collectors, strategy evaluation, AI calls and the persistent paper ledger. The phone does not continue these processes if Windows is asleep, shut down or unreachable. Real-money order approval and broker credential administration remain controlled on the backend and are not silently enabled by mobile.
+
+Foreground local notifications use the official Capacitor LocalNotifications plugin after permission is granted. Remote APNs delivery is outside this release's implemented scope. The unused push plugin, token-registration hooks and push entitlement were removed; no push capability is required to sign this version. No unnecessary background execution mode is declared.
+
+## Signed device installation and TestFlight
+
+You need your own valid Apple signing certificate/private key, matching provisioning profile, authorized team/bundle identifier, and registered device where that profile requires it. The default identifier is `com.villaintrade.mobile`. Signing material stays in an owner-controlled Keychain or CI secret facility, never in repository source, release archives or issue comments.
+
+After configuring the authorized signing environment:
 
 ```bash
 export APPLE_TEAM_ID=YOUR10CHARTEAM
@@ -77,14 +58,8 @@ bash scripts/ios-build.sh archive
 bash scripts/ios-build.sh export
 ```
 
-`APPLE_TEAM_ID` is a team identifier, not an Apple password. Automatic profile updates are off unless you explicitly set `ALLOW_PROVISIONING_UPDATES=1` while signed into an authorized Xcode account. Archive mode creates `build/VILLAINTRADE.xcarchive` only after a successful device build/signing operation; export mode uses your team to export for App Store Connect. Review/validate the archive in Xcode Organizer and upload with Organizer or Apple's Transporter using your own authorized account. Configure TestFlight internal testers, export-compliance/privacy declarations and any required beta review in App Store Connect. No upload was performed here.
+The team ID is an identifier, not a password. Automatic profile updates require explicitly setting `ALLOW_PROVISIONING_UPDATES=1`; otherwise the script uses existing signing setup. Archive output is `apps/mobile/build/VILLAINTRADE.xcarchive`; successful export writes `apps/mobile/build/AppStoreExport`. Validate the archive in Xcode Organizer and upload through Organizer/Transporter with authorized App Store Connect access. TestFlight distribution also requires the owner's app record, compliance answers and any required review.
 
-For a direct development install, select your registered iPhone as the Xcode destination, choose your signing team and run the App target; the device must satisfy Apple's development signing/trust requirements. An unsigned ZIP or an arbitrary `.ipa` filename does not meet those requirements.
+For direct device development, select your registered phone in Xcode and run the signed App target. For owner signing of the unsigned cloud IPA, follow [IPHONE_CLOUD_BUILD.md](IPHONE_CLOUD_BUILD.md). A simulator ZIP cannot be signed into a device application.
 
-## Notifications and privacy acceptance
-
-The official Capacitor Local Notifications and Push Notifications packages are included. Native AppDelegate forwards APNs registration/failure events, and Debug/Release entitlements use development/production APNs environments. Foreground source-event notifications and permission behavior are separate from server push delivery. Installing a plugin or receiving a device token is not proof of background remote notification delivery.
-
-No APNs signing key, authenticated background push sender or Apple entitlement acceptance was available here. Remote APNs delivery remains externally unverified/unconfigured; it must be implemented/configured against the owner's authorized backend before background alerts can be promised. The research collector does not depend on the phone's notification permission or foreground process. No silent-push research execution or unnecessary background mode is declared.
-
-The app declares no tracking/third-party analytics in its privacy manifest, and native plugins supply their required-reason manifests. Review the final deployment's actual data handling, backend retention and App Store Connect privacy answers before distribution; this configuration is not an Apple privacy approval or independent security certification.
+Before acceptance, verify physical-device installation, HTTPS login/renewal/logout, FaceID if selected, background/foreground reconnection, safe areas, keyboard/input focus and zoom, chart gestures and shared paper/account data. Record those separately from simulator/software tests. Real HFM/AI access, signing, physical-device interaction and longer forward paper observation remain external checks; compilation does not establish trading profitability.

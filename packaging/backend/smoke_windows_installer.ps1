@@ -25,8 +25,8 @@ function Get-VtRegisteredInstallations {
 }
 if (@(Get-VtRegisteredInstallations).Count) { throw 'A pre-existing VILLAINTRADE installation is registered. Refusing to modify or uninstall it.' }
 $vtTemporary=Join-Path $env:RUNNER_TEMP ('vt-installer-'+[Guid]::NewGuid().ToString('N'))
-$vtInstall=Join-Path $vtTemporary 'Program Files With Spaces'
-$vtWorkspace=Join-Path $vtTemporary 'acceptance-workspace'
+$vtInstall=Join-Path $vtTemporary 'Program Files 日本語 café With Spaces'
+$vtWorkspace=Join-Path $vtTemporary 'acceptance-workspace 日本語 café'
 New-Item -ItemType Directory -Path $vtTemporary -Force | Out-Null
 $vtEnvironmentNames=@('VT_INSTALLED_EXECUTABLE','VT_NATIVE_E2E_WORKSPACE','VT_NATIVE_E2E_REPORT')
 $vtBeforeEnvironment=@{}
@@ -73,18 +73,55 @@ try {
     if (!(Test-Path (Join-Path $vtInstall 'resources/backend/villaintrade-backend.exe'))) { throw 'Installed frozen Windows backend is missing.' }
     if (!(Test-Path (Join-Path $vtInstall 'resources/app.asar'))) { throw 'Installed application archive is missing.' }
     if (@(Get-VtRegisteredInstallations).Count -ne 1) { throw 'The isolated per-user installation was not registered exactly once.' }
-    $vtReport.checks+=@('Silent per-user installer succeeds in an isolated path containing spaces','Installed Electron archive, native executable, bundled frozen Windows backend and uninstaller exist')
+    $vtReport.checks+=@('Silent per-user installer succeeds in an isolated path containing spaces and non-ASCII characters','Installed Electron archive, native executable, bundled frozen Windows backend and uninstaller exist')
     $vtLinkRoots=@([Environment]::GetFolderPath('DesktopDirectory'),[Environment]::GetFolderPath('Programs'))
     $vtShell=New-Object -ComObject WScript.Shell
-    $vtShortcutFound=$false
+    $vtShortcutFound=$false;$vtShortcutPath=$null
     foreach ($vtLinkRoot in $vtLinkRoots) {
         if (!$vtLinkRoot -or !(Test-Path -LiteralPath $vtLinkRoot)) { continue }
         foreach ($vtLink in Get-ChildItem -LiteralPath $vtLinkRoot -Filter '*VILLAINTRADE*.lnk' -File -Recurse) {
-            if ($vtShell.CreateShortcut($vtLink.FullName).TargetPath -eq $vtInstalledExe) { $vtShortcutFound=$true }
+            if ($vtShell.CreateShortcut($vtLink.FullName).TargetPath -eq $vtInstalledExe) { $vtShortcutFound=$true;$vtShortcutPath=$vtLink.FullName }
         }
     }
     if (!$vtShortcutFound) { throw 'The installer did not create a desktop or Start menu shortcut targeting the installed native application.' }
     $vtReport.checks+=@('A normal desktop or Start menu shortcut targets the actual installed application')
+    # Launch a copy of the actual installer-created shortcut with only a private
+    # test profile appended. The original user's shortcuts are never edited.
+    $vtProfile=Join-Path $vtWorkspace 'native'
+    $vtData=Join-Path $vtWorkspace 'backend'
+    New-Item -ItemType Directory -Path $vtProfile -Force | Out-Null
+    $vtListener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+    $vtListener.Start();$vtShortcutPort=$vtListener.LocalEndpoint.Port;$vtListener.Stop()
+    @{dataDir=$vtData;port=$vtShortcutPort;closeToTray=$false;notifications=$false;launchAtLogin=$false} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $vtProfile 'desktop-settings.json') -Encoding utf8NoBOM
+    $vtTestShortcut=Join-Path $vtTemporary 'Installed shortcut 日本語.lnk'
+    Copy-Item -LiteralPath $vtShortcutPath -Destination $vtTestShortcut
+    $vtLinkObject=$vtShell.CreateShortcut($vtTestShortcut)
+    $vtLinkObject.Arguments='--user-data-dir="'+$vtProfile+'"'
+    $vtLinkObject.WorkingDirectory=[Environment]::GetFolderPath('MyDocuments')
+    if (!$vtLinkObject.WorkingDirectory) { $vtLinkObject.WorkingDirectory=$vtTemporary }
+    $vtLinkObject.Save()
+    $vtShortcutStart=[DateTime]::UtcNow
+    Start-Process -FilePath $vtTestShortcut | Out-Null
+    $vtShortcutHealthy=$false
+    for ($vtAttempt=0;$vtAttempt -lt 120;$vtAttempt++) {
+        try {
+            $vtHealth=Invoke-RestMethod -Uri "http://127.0.0.1:$vtShortcutPort/api/final/health" -TimeoutSec 2
+            if ($vtHealth.app -eq 'VILLAINTRADE' -and $vtHealth.packaged -and $vtHealth.build_identity.build_id) { $vtShortcutHealthy=$true;break }
+        } catch { }
+        Start-Sleep -Milliseconds 500
+    }
+    if (!$vtShortcutHealthy) { throw 'The installed shortcut did not start its verified packaged backend from a normal user working directory.' }
+    $vtReport.shortcut_start_to_backend_ms=[Math]::Round(([DateTime]::UtcNow-$vtShortcutStart).TotalMilliseconds)
+    $vtShortcutProcess=@(Get-Process | Where-Object { $_.Path -eq $vtInstalledExe -and $_.MainWindowHandle -ne 0 })
+    if ($vtShortcutProcess.Count -ne 1 -or !$vtShortcutProcess[0].CloseMainWindow()) { throw 'The installed shortcut did not create exactly one normal application window.' }
+    if (!$vtShortcutProcess[0].WaitForExit(30000)) { throw 'The installed shortcut application did not close gracefully.' }
+    for ($vtAttempt=0;$vtAttempt -lt 50;$vtAttempt++) {
+        $vtRemaining=@(Get-Process -Name 'villaintrade-backend' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path $vtInstall 'resources/backend/villaintrade-backend.exe') })
+        if (!$vtRemaining.Count) { break }
+        Start-Sleep -Milliseconds 200
+    }
+    if ($vtRemaining.Count) { throw 'An installed backend process survived normal shortcut application shutdown.' }
+    $vtReport.checks+=@('Actual installer shortcut starts its window and verified bundled backend from a normal user working directory with a Unicode private workspace','Closing the shortcut-launched window leaves no orphaned installed backend process')
     $vtSignature=Get-AuthenticodeSignature -FilePath $vtInstaller
     $vtReport.authenticode_status=[string]$vtSignature.Status
     $vtReport.publisher_signed=($vtSignature.Status -eq 'Valid')

@@ -88,3 +88,50 @@ test('Electron security contract keeps Node out of the page and denies webview/p
   assert.ok(!source.includes('webSecurity:false'));
   assert.ok(source.includes("ipcMain.handle('vt:open-browser',event=>"));assert.ok(!source.includes("ipcMain.handle('vt:open-browser',(event,url)"));
 });
+
+test('a delayed health response cannot resurrect readiness after actual process shutdown',async()=>{
+  let release,enteredResolve;const entered=new Promise(resolve=>enteredResolve=resolve);
+  const gate=new Promise(resolve=>release=resolve),phases=[];
+  const manager=supervisor({fetchFn:async(url,options)=>{
+    if(url.endsWith('/health')){enteredResolve();await gate;return {ok:true,json:async()=>({app:'VILLAINTRADE',instance_id:manager.instanceId})};}
+    return fetch(url,options);
+  }});
+  manager.on('status',event=>phases.push(event.phase));
+  const pending=manager.start({port:await freePort(),dataDir:os.tmpdir()});
+  try{await entered;await manager.stop();release();await pending;assert.equal(manager.ready,false);assert.equal(manager.health,null);assert.equal(manager.child,null);assert.equal(phases.includes('READY'),false);}finally{release();await manager.stop();}
+});
+test('concurrent stop requests share shutdown and do not abandon a process',async()=>{
+  let shutdowns=0;const manager=supervisor({fetchFn:(url,options)=>{if(url.endsWith('/shutdown'))shutdowns++;return fetch(url,options);}});
+  await manager.start({port:await freePort(),dataDir:os.tmpdir()});const child=manager.child;
+  await Promise.all([manager.stop(),manager.stop(),manager.stop()]);assert.equal(shutdowns,1);assert.equal(child.exitCode,0);assert.equal(manager.child,null);
+});
+test('startup failure before readiness rejects, then bounded recovery launches a fresh child',async()=>{
+  let spawned=0;const {spawn}=require('node:child_process');
+  const manager=supervisor({retryDelay:()=>1,spawnFn:(command,args,options)=>{spawned++;return spawn(command,args,{...options,env:{...options.env,...(spawned===1?{VT_TEST_EXIT_AFTER_MS:'1'}:{})}});}});
+  try{
+    const recovered=once(manager,'ready');
+    await assert.rejects(manager.start({port:await freePort(),dataDir:os.tmpdir()}),/exited before/);
+    await recovered;assert.equal(spawned,2);assert.equal(manager.ready,true);
+  }finally{await manager.stop();}
+});
+test('native workspace operations serialize failures, switches and restarts without losing later work',async()=>{
+  const {OperationQueue}=require('../src/core.cjs'),queue=new OperationQueue(),events=[];let release;
+  const gate=new Promise(resolve=>release=resolve);
+  const start=queue.run(async()=>{events.push('start');await gate;events.push('ready');});
+  const failed=queue.run(()=>{events.push('failed-switch');throw new Error('workspace invalid');});
+  const observed=assert.rejects(failed,/workspace invalid/);
+  const restart=queue.run(()=>events.push('restart'));
+  await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(events,['start']);
+  release();await Promise.all([start,observed,restart]);assert.deepEqual(events,['start','ready','failed-switch','restart']);
+});
+test('window motion batches settings writes and quit flushes the final placement',async()=>{
+  const {deferredSave}=require('../src/core.cjs'),writes=[],saver=deferredSave(value=>writes.push(value),15);
+  for(let i=0;i<100;i++)saver.schedule({x:i});
+  assert.equal(writes.length,0);await new Promise(resolve=>setTimeout(resolve,30));assert.deepEqual(writes,[{x:99}]);
+  saver.schedule({x:100});saver.flush();await new Promise(resolve=>setTimeout(resolve,30));assert.deepEqual(writes,[{x:99},{x:100}]);
+});
+test('managed process receives a workspace path containing spaces and non-ASCII characters intact',async()=>{
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'vt path 日本語 café '));
+  const manager=supervisor();
+  try{await manager.start({port:await freePort(),dataDir:tmp});const response=await fetch(manager.url+'/fixture-path');assert.equal((await response.json()).dataDir,tmp);}finally{await manager.stop();fs.rmSync(tmp,{recursive:true,force:true});}
+});

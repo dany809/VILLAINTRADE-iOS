@@ -38,7 +38,8 @@ def main():
     for name in ("PrivacyInfo.xcprivacy", "App.entitlements"):
         plistlib.loads((IOS / "App" / name).read_bytes())
         assert name in project
-    checks.append("Privacy manifest and APNs entitlement are valid property lists referenced by the project")
+    assert "aps-environment" not in plistlib.loads((IOS / "App/App.entitlements").read_bytes())
+    checks.append("Privacy manifest is valid; unused remote-push capability is not requested")
     icon = (IOS / "App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png").read_bytes()
     assert icon[:8] == b"\x89PNG\r\n\x1a\n"
     width, height, _, color = struct.unpack(">IIBB", icon[16:26])
@@ -57,8 +58,8 @@ def main():
     report = {"type": "Linux structural and security configuration checks, not a native compile",
               "passed": len(checks), "checks": checks, "native_compile_verified": False,
               "native_biometric_keychain_tests_run": False, "signed_device_build": False,
-              "apns_delivery_verified": False,
-              "external_requirements": ["macOS/Xcode for compilation and simulator XCTest", "Physical iPhone for Keychain/Face ID acceptance", "Valid Apple signing/provisioning for a device build", "Configured authenticated APNs delivery service for background remote alerts"]}
+              "apns_delivery_verified": False, "background_remote_alerts_in_release_scope": False,
+              "external_requirements": ["macOS/Xcode for compilation and simulator XCTest", "Physical iPhone for Keychain/Face ID acceptance", "Valid Apple signing/provisioning for a device build"]}
     destination = ROOT / "docs/IOS_NATIVE_VERIFICATION.json"
     destination.write_text(json.dumps(report, indent=2))
     print(json.dumps(report, indent=2))

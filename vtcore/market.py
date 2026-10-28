@@ -7,20 +7,33 @@ KRAKEN_TIMEFRAMES={'1m':1,'5m':5,'15m':15,'30m':30,'1h':60,'4h':240,'1d':1440}
 
 class MarketService:
     def __init__(self,broker=None,*,transport=None):
-        self.broker=broker;self.http=HTTPReader(transport=transport);self._pools={};self._cache={};self._pending={}
+        self.broker=broker;self.http=HTTPReader(transport=transport);self._cache={};self._pending={}
+    @staticmethod
+    def _observation(value, *, cached, age=0):
+        value=copy.deepcopy(value)
+        for item in ([value] if isinstance(value,dict) else value if isinstance(value,list) else []):
+            if not isinstance(item,dict):continue
+            item['observation_state']='cached' if cached else 'provider_observation'
+            item['cache_age_seconds']=max(0.,age)
+            item['data_kind']='historical_candle' if item.get('complete') is True else 'market_observation'
+        return value
     async def _cached(self,key,ttl,operation):
         hit=self._cache.get(key)
-        if hit and time.monotonic()-hit[0]<ttl:return copy.deepcopy(hit[1])
+        if hit and time.monotonic()-hit[0]<ttl:return self._observation(hit[1],cached=True,age=time.monotonic()-hit[0])
         if key not in self._pending:
+            if len(self._pending)>=32:
+                raise BrokerError('Public provider request queue is full',code='PROVIDER_RATE_LIMITED',retryable=True,retry_after=2)
             async def run():
                 try:
                     value=await operation()
-                    if len(self._cache)>256:self._cache.pop(next(iter(self._cache)))
+                    if len(self._cache)>=256:self._cache.pop(next(iter(self._cache)))
                     self._cache[key]=(time.monotonic(),value)
                     return value
+                except (KeyError,IndexError,TypeError,AttributeError,ValueError,OverflowError):
+                    raise BrokerError('Public provider response is incomplete',code='PROVIDER_DATA_INVALID') from None
                 finally:self._pending.pop(key,None)
             self._pending[key]=asyncio.create_task(run())
-        return copy.deepcopy(await asyncio.shield(self._pending[key]))
+        return self._observation(await asyncio.shield(self._pending[key]),cached=False)
     @staticmethod
     def normalize(symbol):
         if not isinstance(symbol,str) or not 1<=len(symbol.strip())<=80:raise BrokerError('Invalid symbol',code='INVALID_SYMBOL')
@@ -59,7 +72,6 @@ class MarketService:
             if not BASE58.fullmatch(pool):raise BrokerError('Invalid Solana pool')
             return pool
         if not BASE58.fullmatch(symbol):raise BrokerError('Crypto symbol must be a Solana mint, pool:address, or Kraken pair such as SOLUSD')
-        if symbol in self._pools and time.time()-self._pools[symbol][1]<300:return self._pools[symbol][0]
         try:rows=await self.discover(symbol)
         except BrokerError as exc:
             if exc.code!='INSTRUMENT_UNAVAILABLE':raise
@@ -70,7 +82,7 @@ class MarketService:
             data=await self.http.request('GET','https://api.geckoterminal.com/api/v2/networks/solana/pools/'+symbol)
             if data.get('data',{}).get('attributes',{}).get('address')!=symbol:raise BrokerError('No Solana base-token pool found',code='INSTRUMENT_UNAVAILABLE')
             return symbol
-        self._pools[symbol]=(rows[0]['pool'],time.time());return rows[0]['pool']
+        return rows[0]['pool']
     @staticmethod
     def _kraken_symbol(symbol):
         return isinstance(symbol,str) and bool(re.fullmatch(r'[A-Z0-9]{4,16}',symbol)) and not BASE58.fullmatch(symbol)

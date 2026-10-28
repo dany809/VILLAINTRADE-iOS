@@ -63,50 +63,59 @@ def main():
     shutil.copy2(ipa,release/ipa.name)
     verification['ios_device_artifact']={**ipa_report,'binary_rechecked':True,'physical_device_verified':False}
     (release/'VERIFIED-ENGINEERING-REPORT.json').write_text(json.dumps(verification,indent=2)+'\n')
-    files=subprocess.check_output(['git','diff','--name-only','9257bcf1a7685363966993b92b288867b493e2c9',verification['source']['source_commit']],cwd=ROOT,text=True).splitlines()
+    files=subprocess.check_output(['git','diff','--name-only','062883b70fdf8c98eb6d6ee1a06406e00ca3e78e',verification['source']['source_commit']],cwd=ROOT,text=True).splitlines()
     (release/'FILES-MODIFIED.txt').write_text('\n'.join(files)+'\n')
     windows_url=f"https://github.com/dany809/VILLAINTRADE-iOS/actions/runs/{verification['windows_run_id']}"
     ios_url=f"https://github.com/dany809/VILLAINTRADE-iOS/actions/runs/{verification['ios_run_id']}"
-    report=f'''# VILLAINTRADE — verified engineering delivery
+    report=f'''# VILLAINTRADE 21 — verified release report
 
-**Status: packaged evaluation candidate; owner/provider acceptance remains pending. Real-money execution is disabled.**
+This is the canonical release for the implemented Windows/iPhone paper-evaluation scope. Available native build and installation checks have passed. Owner HFM/AI/wallet/device acceptance remains pending; no real-money submission or profitability claim is made.
 
-- Windows runtime/source commit: `{verification['windows_source_commit']}`.
-- Complete source/delivery commit: `{verification['source']['source_commit']}`. The gate verifies unchanged runtime source inputs against the frozen build; later differences are delivery tooling/documentation only.
-- iPhone build commit: `{verification['ios_source_commit']}`. Mobile source, branding and Plotly bytes match the delivered source.
-- Windows CI: {windows_url}
-- macOS simulator/XCTest and unsigned arm64 iPhone CI: {ios_url}
-- Actual Windows backend suite: **{windows['backend']['tests']} passed, zero failures/errors/skips**. Desktop: **33 unit tests**. Mobile: **49 tests** and production build. macOS: **5 native XCTest methods**. Both complete npm audits: **0 advisories**.
-- Actual frozen backend: source/build identity, official MetaTrader5 **5.0.6231** import with NumPy native dependencies, three process cycles, duplicate database-owner rejection, forced crash recovery, parent-exit and verified backups passed.
-- Actual Windows Electron: V11 worlds, nine workspaces, isolated/sandboxed renderer, real managed backend crash recovery, DPAPI device credential encryption and restart/logout acceptance passed.
-- Actual NSIS: fresh install, actual installed executable and bundled backend launch, same-version reinstall with unchanged database/key/journal/preferences, and uninstall preserving data passed. Authenticode status: **{windows['authenticode_status']}**. This status must not be mistaken for publisher certification.
-- The unsigned IPA was checked again for its hash, iPhoneOS platform, arm64 executable, ZIP integrity, absence of signing secrets, and explicit unsigned status. It requires your valid compatible signing certificate/profile before installation. No signed IPA/TestFlight/physical-device acceptance is claimed.
+| Verification | Evidence | Result |
+|---|---|---|
+| Windows backend | Actual Windows runner, isolated fixtures | {windows['backend']['tests']} passed; zero failures/errors/skips |
+| Desktop unit | Actual Windows runner JUnit | {windows['desktop_tests']['tests']} passed |
+| Mobile web | Actual Windows runner JUnit + production build | {windows['mobile_tests']['tests']} passed |
+| Frozen backend | Actual exe/native SDK import, restart/crash, parent exit, writer lock | Passed |
+| Native desktop | Real Electron, V11, auth/DPAPI, port recovery, Unicode workspace | Passed |
+| Installer | Actual NSIS install/launch/reinstall/uninstall; protected fixture data/key/history retained | Passed |
+| iPhone | macOS simulator build, native XCTest, arm64 iPhoneOS device build | Passed; IPA unsigned |
+| Dependencies | Complete desktop/mobile npm audits | Zero advisories |
+| Financial transactions | Every native report | Zero |
 
-## Root causes and fixes
+Windows run: {windows_url}
 
-MT5 adapters shared global SDK state without global lifecycle ownership; the frozen build also omitted NumPy reached through the SDK C API. The repairs serialize native ownership, distinguish safe SDK/terminal errors, bundle the required native dependency, and reject stale executable/source combinations. Broker connection was unnecessarily engaging the persistent emergency stop; it now invalidates pending authorizations while preserving genuine interventions and the independent live lock. AI provider parameter compatibility and generic 4xx diagnostics were repaired with genuine validated output, official model discovery and shared quotas. Phantom now starts in an in-app read-only dialog with an explicit secure official-extension approval handoff. Remembered login uses an opt-in revocable OS-encrypted credential with no password replay or inherited 2FA. Paper fixes cover lot limits, real spread valuation, complete-ledger metrics/open positions, fresh confirmations, recovery and audit-fault vetoes. Device enrollment is serialized against logout/revocation.
+iOS run: {ios_url}
 
-The original V11 renderer, six agent roles, custom strategy, Research30 dates/data contracts, original iPhone input-focus CSS and encrypted workspace format are preserved. Existing private databases were not present here or uploaded. Migrations require a fresh verified backup before adding authentication tables. See `docs/PRODUCTION_STABILIZATION.md` in the source for full details and the minimal external checklist; `FILES-MODIFIED.txt` lists every changed path.
+Runtime commit: `{verification['windows_source_commit']}`.
+Source commit: `{verification['source']['source_commit']}`.
+iOS commit: `{verification['ios_source_commit']}`.
+Backend identity: `{windows['build_identity']['build_id']}`.
+Installer signing: **{windows['authenticode_status']}**.
 
-## Recorded checks and failures
+The gate independently compares frozen input hashes with delivered source, validates successful native job steps, rejects failed/skipped backend tests, checks installer/IPA bytes and includes all evidence/checksums. Post-build changes, if present, are restricted to delivery tooling/documentation. `FILES-MODIFIED.txt` lists the exact difference from the preceding stabilization source062883b. `SHA256SUMS.txt` covers every deliverable.
 
-Local final backend suite: **773 passed**. Actual Chromium desktop acceptance: **28 interactions passed**, including genuine Kraken pricing/candles and truthful unavailable Forex/Gold states. A clean exported source archive was separately installed/built and its final **773-case backend suite passed** after the audit/revocation/native-dependency repairs. Delivery-validator tests use explicitly synthetic reports to test rejection logic; those are not native build evidence.
+## Meaningful repairs and simplification
 
-The first Windows packaged run passed 765 backend tests but failed the frozen SDK import gate. That artifact was rejected; no installer success was claimed. The missing C-API dependency was repaired. Earlier local tests exposed the disconnect deadlock, parameter-picker interception incompatibility, checksum-manifest drift for intentionally changed legacy AI paths, paper audit bypass and credential-enrollment revocation race; these were repaired with regressions. Superseded workflow attempts were cancelled rather than published. One upstream Starlette/httpx deprecation warning remains. No tests were disabled or skipped to obtain an accepted build.
+MT5 observations are pinned to the connected account, native requests cannot accumulate behind cancelled operations, and actual terminal history includes reported fees/currency/net results. Provider caches are labeled; malformed payloads remain unavailable. Paper fills use the confirmed quote with preserved cost assumptions; chronology, source ownership, contract units, exposure, duplicate setup consumption, recovery and backtest entry economics are enforced. Partial/ambiguous execution confirmations remain unresolved, and production live submission remains locked.
 
-## Installation and external acceptance
+Emergency engagement can interrupt slow commands and stale phone revisions without bypassing authentication. Private data is cleared on session changes; delayed HTTP/socket/chart responses cannot overwrite current state. Real native port recovery, shutdown cancellation, workspace serialisation and exact package payload validation improve startup reliability. Backup retention preserves the returned verified copy, matching-key decryption is checked, and Windows ACLs remove pre-existing broad grants. Privileged authorization is rechecked inside its transaction.
 
-1. Download the installer and source from the **private** GitHub release while signed in as the repository owner. Compare the installer SHA-256 to `SHA256SUMS.txt`. The source ZIP is source code, not a preinstalled app.
-2. Close VILLAINTRADE, retain an owner-protected backup of the current database **and matching `master.key` together**, plus the separate original Research30 journal. Run `VILLAINTRADE-FINAL-Setup.exe`. Retain the existing data-folder selection; never replace it with a new blank study or a different key. A normal desktop shortcut starts the managed backend. The installer does not include the separately required HFM MT5 terminal.
-3. In Desktop settings compare the backend build ID/source commit above. Open the signed-in HFM x64 terminal as the same Windows user. Select MT5 and Browse to its `terminal64.exe`, attach, and run the integrated read-only diagnostic. Compare balance/equity/margin/positions/history/symbols with MT5 and verify polling/restart/reconnection on your PC. **This real HFM acceptance is pending.**
-4. Configure your provider privately, load its official models and run Test AI Provider. Require actual valid replies from all six agents, then test individual and council conversations. **Valid provider credentials/quota were unavailable here; live AI acceptance is pending.** Outages abstain and cannot authorize trades.
-5. Authorize the Phantom public-address handoff in your official extension. Check SOL/token balances, rejection, refresh, disconnect/revoke and session restoration. **Owner wallet/provider acceptance is pending.** Never enter seed phrases or private keys.
-6. Opt in to Remember me and verify a daily restart and privileged fresh-authentication challenge on your PC. Windows Hello is not implemented. CI verified Windows DPAPI, not your particular PC policy.
-7. Keep remote access private/authenticated HTTPS (Tailscale/Caddy); the PC must be awake. Sign the unsigned IPA using your own compatible certificate/profile and verify physical iPhone login, original input zoom fix, Keychain/biometrics, keyboard, reconnect and shared state. **Physical iPhone/APNs acceptance remains pending.**
-8. Verify existing Research30 study dates/counts/checkpoints before resuming. Configure realistic paper costs/risk, inspect genuine live evidence, test the complete simulated entry/mark/exit/net-PnL journal and restart before unattended evaluation. Currency conversion remains blocked when unverified. **No statistically defensible trading edge or profitability is established.**
+AI provider cooldowns and request budgets are shared correctly. Research30 database work no longer blocks the UI event loop, and collector ownership persists until cancelled writes finish. Repeated paper setups avoid repeated six-role inference. The roles use shared evidence, not six independent information sources. Existing study data is never reset or replaced.
 
-Real HFM/AI/Phantom acceptance, physical Windows/iPhone checks, publisher signing, Windows Hello, push delivery, signed automatic updates and failure-injected installer rollback are separate unverified gates. Compilation and fixtures do not establish them. This release submits **zero actual financial transactions** and does not enable live trading.
-'''
+Removed obsolete release-transfer workflows, tracked old source/archive copies and tracked generated mobile output. Removed unused mobile push registration dependency/entitlement; foreground local notifications remain. Original V11 visuals, input-focus CSS and useful compatibility/research modules remain. Main README now describes the actual Windows/backend/iPhone product. See `docs/PRODUCT_RELEASE.md` for architecture, audit inventory, measured evidence and recovery instructions.
+
+## Install, recover, and finish owner acceptance
+
+1. While signed into the private repository, download the installer and compare its SHA-256. Close the app; retain a protected backup of the selected workspace **and matching master.key**, plus the separate Research30 journal. Run setup, launch the shortcut, and retain the existing workspace path. The installer does not include the separate HFM MT5 terminal.
+2. Open the intended HFM terminal under the same Windows user. Attach through Wallet & Brokers and run read-only diagnostics. Compare account values, positions/history, symbols, quotes and timestamps, then restart/reconnect. This session cannot inspect your PC's installed executable or terminal; actual owner acceptance is pending.
+3. Save the provider key privately and Test AI Provider; require six real structured replies and test individual/council conversations. No provider credential/quota was bound to this session. Authorize Phantom public-address access in its official approval surface and compare public balances. No wallet secret/signature is requested.
+4. Install the iPhone IPA only after signing with your valid compatible certificate/profile. Use private authenticated HTTPS/Tailscale to the awake backend. Physical device, biometric and keyboard/reconnection checks remain pending; the phone never runs the terminal/collector itself.
+5. Compare original Research30 dates/checkpoints/counts before resuming. Configure sourced costs and begin supervised paper evaluation only after real feed/AI checks. The engineering tests establish accounting behavior, not positive expectancy.
+
+For rollback, quit the app and retain a copy of the present workspace before installing the previous verified release. Restore the **complete matching DB/key snapshot together**, plus the separate study journal if needed. Never overwrite a newer journal with a partial database or delete keys to bypass an error. Do not run two writable backends against the workspace.
+
+Publisher signing, Apple signing, physical owner devices, actual HFM/provider/wallet acceptance, Windows Hello, remote APNs delivery and signed automatic updates remain explicit external or unimplemented capabilities. The app does not advertise them as working. No tests were disabled or weakened to obtain this release. Linux intentionally skips only the actual Windows ACL test; the accepted Windows suite requires zero skips.'''
     (release/'ENGINEERING-REPORT.md').write_text(report,encoding='utf-8')
     with zipfile.ZipFile(release/'VILLAINTRADE-VERIFICATION.zip','x',zipfile.ZIP_DEFLATED) as archive:
         for path in sorted((release/'evidence').rglob('*')):

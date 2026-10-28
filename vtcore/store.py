@@ -59,10 +59,25 @@ class Store:
             digest = hashlib.sha256(encode([timestamp, kind, payload, previous]).encode()).hexdigest()
             db.execute("INSERT INTO final_journal(timestamp,kind,payload,previous_hash,hash) VALUES (?,?,?,?,?)", (timestamp, kind, payload, previous, digest))
 
+    @staticmethod
+    def decode_event(row, *, kind_field="kind", invalid_kind="journal_payload_unavailable"):
+        """Readable failure sentinel, without editing or validating damaged bytes.
+
+        The immutable original row remains available to integrity verification.
+        Desktop, mobile replay and notifications must agree on this representation.
+        """
+        item=dict(row)
+        try:
+            item["payload"]=json.loads(row["payload"])
+        except (ValueError,TypeError):
+            item.update(payload={"error":"Stored audit payload is invalid. Inspect integrity diagnostics and restore a verified backup."},payload_valid=False)
+            item[kind_field]=invalid_kind
+        return item
+
     def events(self, limit=100):
         with self.db() as db:
-            rows = db.execute("SELECT * FROM final_journal ORDER BY id DESC LIMIT ?", (min(limit, 1000),)).fetchall()
-        return [dict(r) | {"payload": json.loads(r["payload"])} for r in reversed(rows)]
+            rows=db.execute("SELECT * FROM final_journal ORDER BY id DESC LIMIT ?",(min(limit,1000),)).fetchall()
+        return [self.decode_event(row) for row in reversed(rows)]
 
     def remember(self, market, symbol, report):
         with self.db() as db:

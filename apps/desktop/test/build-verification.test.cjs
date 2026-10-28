@@ -9,3 +9,16 @@ test('changed native payload cannot be packaged under an old valid manifest',()=
 test('missing identity, empty sources, unsafe paths, and non-Windows build are refused',()=>{
   for(const mutate of [f=>{delete f.manifest.build_identity;},f=>{f.manifest.source_inputs={};},f=>{f.manifest.files={'../outside':'0'.repeat(64)};},f=>{f.manifest.platform='Linux';}]){const f=fixture();try{mutate(f);assert.throws(()=>verifyBackendManifest(f));}finally{f.clean();}}
 });
+test('an unlisted DLL cannot enter the packaged backend even when every listed hash is valid',()=>{
+  const f=fixture();try{fs.writeFileSync(path.join(f.backend,'injected.dll'),'unverified');assert.throws(()=>verifyBackendManifest(f),/absent from its verified manifest/);}finally{f.clean();}
+});
+test('backend binary must have its own verified digest, not only other payload files',()=>{
+  const f=fixture();try{fs.writeFileSync(path.join(f.backend,'data.bin'),'fixture');f.manifest.files={'data.bin':hash('fixture')};assert.throws(()=>verifyBackendManifest(f),/absent from its verified manifest/);}finally{f.clean();}
+});
+test('a manifest cannot accept a file reached through an escaping directory link',()=>{
+  const f=fixture();try{
+    const outside=path.join(f.root,'outside');fs.mkdirSync(outside);fs.writeFileSync(path.join(outside,'escape.dll'),'fixture');
+    fs.symlinkSync(outside,path.join(f.backend,'linked'),process.platform==='win32'?'junction':'dir');
+    f.manifest.files['linked/escape.dll']=hash('fixture');assert.throws(()=>verifyBackendManifest(f),/link outside/);
+  }finally{f.clean();}
+});

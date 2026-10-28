@@ -87,7 +87,7 @@ def access_error(connection,path):
 
 class Ecosystem:
     def __init__(self,runtime):
-        self.runtime=runtime;self.lock=asyncio.Lock()
+        self.runtime=runtime;self.lock=asyncio.Lock();self.emergency_lock=asyncio.Lock()
         with runtime.store.db() as db:
             db.executescript('''CREATE TABLE IF NOT EXISTS ecosystem_meta(id INTEGER PRIMARY KEY CHECK(id=1),version INTEGER NOT NULL);
             INSERT OR IGNORE INTO ecosystem_meta VALUES(1,0);
@@ -101,31 +101,40 @@ class Ecosystem:
     def cursor(self):
         with self.runtime.store.db() as db:return db.execute('SELECT COALESCE(max(id),0) FROM final_journal').fetchone()[0]
     def snapshot(self,token):
+        self.runtime.security.verify(token,require_2fa=True)
+        # Capture conservative watermarks before threaded reads. A concurrent
+        # write must never label older state with the write's newer revision,
+        # or advance event replay beyond records the snapshot could have seen.
+        observed_at=time.time();version=self.version();cursor=self.cursor()
+        state=self.runtime.state()
         auth=self.runtime.security.verify(token,require_2fa=True)
-        return {'state':{**self.runtime.state(),'auth':auth},'version':self.version(),'cursor':self.cursor(),'server_time':time.time(),'capabilities':CAPABILITIES}
+        return {'state':{**state,'auth':auth},'version':version,'cursor':cursor,'server_time':observed_at,'capabilities':CAPABILITIES}
     def events(self,cursor=0,limit=200):
         with self.runtime.store.db() as db:
             rows=db.execute('SELECT id,timestamp,kind,payload FROM final_journal WHERE id>? ORDER BY id LIMIT ?',(cursor,min(500,max(1,limit)))).fetchall()
-        return [dict(row)|{'payload':json.loads(row['payload'])} for row in rows]
+        return [self.runtime.store.decode_event(row) for row in rows]
     def preferences(self):
         return dict.fromkeys(CATEGORIES,True)|self.runtime.store.get('notification_preferences',{})
     def notifications(self,cursor=0,paper_cursor=0):
         settings=self.preferences();items=[];events=self.events(cursor)
-        kinds={'proposal_created':'signals','proposal_blocked':'risk','agent_message':'theses','research19_ai_failed':'research','research19_recovery_blocked':'research','research19_replay_blocked':'research','account_sync_failed':'system','account_connected':'system','account_disconnected':'system','paper_order_blocked':'paper','paper_mark_unavailable':'paper','analysis_unavailable':'system'}
+        kinds={'proposal_created':'signals','proposal_blocked':'risk','agent_message':'theses','research19_ai_failed':'research','research19_recovery_blocked':'research','research19_replay_blocked':'research','account_sync_failed':'system','account_connected':'system','account_disconnected':'system','paper_order_blocked':'paper','paper_mark_unavailable':'paper','analysis_unavailable':'system','journal_payload_unavailable':'system'}
         for event in events:
             category=kinds.get(event['kind'])
-            if event['kind']=='agent_message' and (event['payload'].get('diagnostic_code') or event['payload'].get('model_generated') is False):category='system'
+            if event['kind']=='agent_message' and isinstance(event['payload'],dict) and (event['payload'].get('diagnostic_code') or event['payload'].get('model_generated') is False):category='system'
             if category and settings[category]:items.append({'id':'journal:'+str(event['id']),'category':category,'kind':event['kind'],'timestamp':event['timestamp'],'payload':event['payload'],'source':'backend-operational-journal'})
         with self.runtime.paper.db() as db:
             paper=db.execute('SELECT id,timestamp,event,payload FROM final_paper_journal WHERE id>? ORDER BY id LIMIT 200',(paper_cursor,)).fetchall()
+        paper=[self.runtime.store.decode_event(row,kind_field='event',invalid_kind='paper_journal_payload_unavailable') for row in paper]
         for row in paper:
-            if settings['paper'] and row['event']!='configuration':items.append({'id':'paper:'+str(row['id']),'category':'paper','kind':row['event'],'timestamp':row['timestamp'],'payload':json.loads(row['payload']),'source':'backend-paper-journal','simulated':True})
+            category='system' if row.get('payload_valid') is False else 'paper'
+            if settings[category] and row['event']!='configuration':items.append({'id':'paper:'+str(row['id']),'category':category,'kind':row['event'],'timestamp':row['timestamp'],'payload':row['payload'],'source':'backend-paper-journal','simulated':True})
+        payload_errors=sum(row.get('payload_valid') is False for row in [*events,*paper])
         research=self.runtime.research19.status()
         if settings['research'] and research.get('phase') in ('NO_VALID_QUOTES','NO_RECENT_QUOTES','STALE_OBSERVER','ERROR','RESEARCH_HEALTH_UNAVAILABLE'):
             health=research.get('health',{});stamp=health.get('last_completed_scan_utc') or health.get('last_heartbeat_utc')
             identifier=hashlib.sha256(canonical([research['phase'],health.get('last_completed_scan_utc'),health.get('error')]).encode()).hexdigest()[:24]
             items.append({'id':'research:'+identifier,'category':'research','kind':'research_health','timestamp':stamp,'payload':{'phase':research['phase'],'message':'Collector health requires attention; heartbeat and valid quotes are distinct.'},'source':'backend-research-checkpoint'})
-        return {'items':items,'cursor':events[-1]['id'] if events else cursor,'paper_cursor':paper[-1]['id'] if paper else paper_cursor,'preferences':settings,'server_time':time.time(),'push_delivery':'not_configured','has_more':len(events)==200 or len(paper)==200}
+        return {'items':items,'cursor':events[-1]['id'] if events else cursor,'paper_cursor':paper[-1]['id'] if paper else paper_cursor,'preferences':settings,'server_time':time.time(),'push_delivery':'not_configured','has_more':len(events)==200 or len(paper)==200,'journal_payload_errors':payload_errors,'data_integrity_attention_required':payload_errors>0}
     def renew(self,token):
         self.runtime.security.verify(token,require_2fa=True)
         now=time.time();old=hashlib.sha256(token.encode()).hexdigest();new=secrets.token_urlsafe(48)
@@ -190,7 +199,10 @@ class Ecosystem:
         if body.operation not in OPERATIONS:raise HTTPException(422,'Unsupported command; no mobile live execution is exported')
         key=key.lower()
         fingerprint=hashlib.sha256(canonical([body.operation,body.payload]).encode()).hexdigest()
-        async with self.lock:
+        async with (self.emergency_lock if body.operation == "emergency.enable" else self.lock):
+            # A session may have expired or been revoked while this request
+            # waited behind another command. No queued operation starts then.
+            self.runtime.security.verify(token,require_2fa=True)
             with self.runtime.store.db() as db:
                 db.execute('BEGIN IMMEDIATE')
                 previous=db.execute('SELECT * FROM ecosystem_commands WHERE key=?',(key,)).fetchone()
@@ -200,7 +212,7 @@ class Ecosystem:
                     result=json.loads(previous['response_json']);result['replayed']=True
                     return JSONResponse(result,status_code=previous['status'])
                 version=db.execute('SELECT version FROM ecosystem_meta WHERE id=1').fetchone()[0]
-                if body.expected_version!=version:raise HTTPException(409,detail={'code':'STATE_CONFLICT','version':version,'message':'Refresh state before changing controls'})
+                if body.operation!='emergency.enable' and body.expected_version!=version:raise HTTPException(409,detail={'code':'STATE_CONFLICT','version':version,'message':'Refresh state before changing controls'})
                 db.execute('INSERT INTO ecosystem_commands VALUES(?,?,?,?,?,?,?,?)',(key,fingerprint,body.operation,'pending',None,None,time.time(),None))
             status=200
             try:
@@ -235,7 +247,10 @@ def install_ecosystem(app,runtime):
     @app.post(PREFIX+'/auth/renew')
     async def renew(token=Depends(authorized)):return service.renew(token)
     @app.get(PREFIX+'/sync/snapshot')
-    async def snapshot(token=Depends(authorized)):return service.snapshot(token)
+    async def snapshot(token=Depends(authorized)):
+        result=await asyncio.to_thread(service.snapshot,token)
+        runtime.security.verify(token,require_2fa=True)
+        return result
     @app.post(PREFIX+'/sync/commands')
     async def command(body:Command,idempotency_key:str=Header(default=''),token=Depends(authorized)):return await service.command(body,idempotency_key,token)
     @app.get(PREFIX+'/research/backtests')
@@ -260,6 +275,11 @@ def install_ecosystem(app,runtime):
             path=route.path[len('/api/final'):]
             if path in reads or path in public:
                 app.add_api_route(PREFIX+path,route.endpoint,methods=['GET'],name=route.name+'_v1',dependencies=[] if path in public else [Depends(authorized)])
+    async def send_snapshot(ws,token):
+        snapshot=await asyncio.to_thread(service.snapshot,token)
+        runtime.security.verify(token,require_2fa=True)
+        await ws.send_json({'type':'snapshot','data':snapshot})
+
     @app.websocket(PREFIX+'/events')
     async def events(ws:WebSocket):
         if access_error(ws,ws.url.path):await ws.close(code=1008);return
@@ -270,7 +290,7 @@ def install_ecosystem(app,runtime):
             token=credentials.get('token','');runtime.security.verify(token,require_2fa=True)
             cursor=credentials.get('cursor',0)
             if isinstance(cursor,bool) or not isinstance(cursor,int) or not 0<=cursor<=9007199254740991:raise SecurityError('Invalid event cursor')
-            await ws.send_json({'type':'snapshot','data':service.snapshot(token)})
+            await send_snapshot(ws,token)
             last_snapshot=time.monotonic()
             while True:
                 runtime.security.verify(token,require_2fa=True)
@@ -278,12 +298,12 @@ def install_ecosystem(app,runtime):
                 if batch:
                     cursor=batch[-1]['id'];await ws.send_json({'type':'events','events':batch,'cursor':cursor,'version':service.version(),'server_time':time.time()})
                 if time.monotonic()-last_snapshot>=15:
-                    await ws.send_json({'type':'snapshot','data':service.snapshot(token)});last_snapshot=time.monotonic()
+                    await send_snapshot(ws,token);last_snapshot=time.monotonic()
                 try:
                     message=await asyncio.wait_for(ws.receive_json(),timeout=5)
                     runtime.security.verify(token,require_2fa=True)
                     if not isinstance(message,dict) or message.get('type') not in ('ping','sync'):raise SecurityError('Unsupported stream message')
-                    if message.get('type')=='sync':await ws.send_json({'type':'snapshot','data':service.snapshot(token)})
+                    if message.get('type')=='sync':await send_snapshot(ws,token)
                     else:await ws.send_json({'type':'heartbeat','cursor':cursor,'version':service.version(),'server_time':time.time()})
                 except asyncio.TimeoutError:
                     runtime.security.verify(token,require_2fa=True)

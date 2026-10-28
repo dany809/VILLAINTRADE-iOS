@@ -89,6 +89,8 @@ class ModelProvider:
 
     def __init__(self,config,transport=None):
         self.config=dict(config or {});self.transport=transport
+        # One account has one quota whether the caller spelled out the default.
+        self.config.setdefault('provider','openai')
 
     def _key(self, include_model=True):
         import hashlib
@@ -147,16 +149,24 @@ class ModelProvider:
         return self._quota()['locks'].setdefault(asyncio.get_running_loop(),asyncio.Lock())
 
     @staticmethod
-    def _rate_limit_seconds(response):
-        import re
+    def _advertised_delay(response):
         from email.utils import parsedate_to_datetime
         raw=response.headers.get('Retry-After','').strip()
         try:
-            n=float(raw)
-            if math.isfinite(n) and n>0:return max(1,math.ceil(n))
+            delay=float(raw)
         except ValueError:
-            try:return max(1,math.ceil(parsedate_to_datetime(raw).timestamp()-time.time()))
-            except (ValueError,TypeError,OverflowError):pass
+            try:
+                stamp=parsedate_to_datetime(raw)
+                if stamp.tzinfo is None:return None
+                delay=stamp.timestamp()-time.time()
+            except (ValueError,TypeError,OverflowError):return None
+        return max(0,delay) if math.isfinite(delay) else None
+
+    @staticmethod
+    def _rate_limit_seconds(response):
+        import re
+        advertised=ModelProvider._advertised_delay(response)
+        if advertised is not None:return max(1,math.ceil(advertised))
         values=[]
         for h in ('x-ratelimit-reset-tokens','x-ratelimit-reset-requests'):
             raw=response.headers.get(h,'').strip().lower()
@@ -218,15 +228,16 @@ class ModelProvider:
                         raise self._failure('AI_NETWORK',seconds=30,shared=True) from None
                     status=response.status_code
                     if status>=400:
-                        seconds=self._rate_limit_seconds(response) if status==429 else (3600 if status in (401,403) else 60)
+                        advertised=self._advertised_delay(response)
+                        seconds=self._rate_limit_seconds(response) if status==429 else max(advertised or 0,3600 if status in (401,403) else 60)
                         diag=response_diagnostic(response,provider,self.config['model'],self.config.get('api_key',''),seconds)
                         if 'response_format' in payload and self._format_unsupported(diag) and attempt<2:
                             # No synthetic response: make one genuine retry without
                             # unsupported JSON mode; exact schema validation stays mandatory.
                             payload.pop('response_format');state['output_mode']='validated_json_prompt'
                             continue
-                        if status in (500,502,503,504) and attempt<2:
-                            await asyncio.sleep(self._retry_delay(response,attempt));continue
+                        if status in (500,502,503,504) and attempt<2 and (advertised is None or advertised<=10):
+                            await asyncio.sleep(max(advertised or 0,self._retry_delay(response,attempt)));continue
                         raise self._failure(diag['code'],diagnostic=diag,seconds=seconds,shared=status in (401,403,429) or status>=500)
                     try:
                         body=response.json();choice=body['choices'][0]
@@ -264,7 +275,7 @@ class ModelProvider:
                     response=await client.post(self.ENDPOINTS[provider],json=payload,headers=self._headers())
             except httpx.RequestError:raise self._failure('AI_NETWORK',seconds=30,shared=True) from None
             if response.status_code>=400:
-                seconds=self._rate_limit_seconds(response) if response.status_code==429 else 60
+                seconds=self._rate_limit_seconds(response) if response.status_code==429 else max(60,self._advertised_delay(response) or 0)
                 diag=response_diagnostic(response,provider,model,self.config.get('api_key',''),seconds)
                 raise self._failure(diag['code'],diagnostic=diag,seconds=seconds,shared=response.status_code in (401,403,429) or response.status_code>=500)
             try:
@@ -284,9 +295,9 @@ class ModelProvider:
                     response=await client.get(self.ENDPOINTS[provider].replace('/chat/completions','/models'),headers=self._headers())
             except httpx.RequestError:raise self._failure('AI_NETWORK',seconds=30,shared=True) from None
             if response.status_code>=400:
-                seconds=self._rate_limit_seconds(response) if response.status_code==429 else 60
+                seconds=self._rate_limit_seconds(response) if response.status_code==429 else max(60,self._advertised_delay(response) or 0)
                 diag=response_diagnostic(response,provider,self.config.get('model',''),self.config.get('api_key',''),seconds)
-                raise self._failure(diag['code'],diagnostic=diag,seconds=seconds,shared=response.status_code in (401,403,429))
+                raise self._failure(diag['code'],diagnostic=diag,seconds=seconds,shared=response.status_code in (401,403,429) or response.status_code>=500)
             try:
                 rows=response.json()['data']
                 if not isinstance(rows,list):raise ValueError()

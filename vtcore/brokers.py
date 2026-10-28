@@ -8,7 +8,10 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from decimal import Decimal, InvalidOperation
+import hashlib
+import json
 import math
 import os
 from pathlib import Path
@@ -89,14 +92,15 @@ class BrokerError(RuntimeError):
         self.sdk_code = sdk_code if isinstance(sdk_code, int) and not isinstance(sdk_code, bool) else None
         self.diagnostic_stage = diagnostic_stage if diagnostic_stage in ('module', 'path', 'initialize', 'authentication', 'terminal', 'account_info', 'positions_get', 'history_deals_get', 'symbols_get', 'symbol_info_tick', 'sdk_call', 'session') else None
         self.retryable = retryable if isinstance(retryable, bool) else None
-        self.retry_after = min(60.0, max(0.0, float(retry_after))) if isinstance(retry_after, (float, int)) and math.isfinite(retry_after) else None
+        self.retry_after = max(0.0, float(retry_after)) if isinstance(retry_after, (float, int)) and not isinstance(retry_after,bool) and math.isfinite(retry_after) else None
+        self.retry_at = time.time() + self.retry_after if self.retry_after is not None else None
 
     def public(self):
         status, detail, hint = FEED_ERRORS[self.code]
         value = {'detail': detail, 'code': self.code, 'hint': hint}
         if self.provider_status is not None:
             value['provider_status'] = self.provider_status
-        for key in ('sdk_code', 'diagnostic_stage', 'retryable', 'retry_after'):
+        for key in ('sdk_code', 'diagnostic_stage', 'retryable', 'retry_after', 'retry_at'):
             if getattr(self, key) is not None:
                 value[key] = getattr(self, key)
         return status, value
@@ -134,12 +138,16 @@ def validate_quote(bid,ask,when,source,symbol,market,**extra):
     if ask<bid:raise BrokerError('Crossed provider quote')
     stamp=timestamp(when)
     if time.time()-stamp>15:raise BrokerError('Stale broker quote',code='PRICE_STALE')
-    return {'market':market,'symbol':symbol,'bid':bid,'ask':ask,'price':(bid+ask)/2,'timestamp':stamp,'observed_at':time.time(),'source':source,'timestamp_verified':True,'executable':True,**extra}
+    return {'market':market,'symbol':symbol,'bid':bid,'ask':ask,'price':(bid+ask)/2,'timestamp':stamp,'observed_at':time.time(),'source':source,'timestamp_verified':True,'executable':True,'observation_state':'provider_observation','data_kind':'market_observation',**extra}
 
 def validate_candles(rows:list[dict],duration:int,*,now=None) -> list[dict]:
+    if not isinstance(rows, (list, tuple)) or isinstance(duration, bool) or not isinstance(duration, int) or duration <= 0:
+        raise BrokerError('Invalid provider candle series')
     now=time.time() if now is None else now
     out=[];previous=0
     for raw in rows:
+        if not isinstance(raw, dict) or any(k not in raw for k in ('timestamp','open','high','low','close','volume')):
+            raise BrokerError('Incomplete provider candle')
         t=timestamp(raw['timestamp'])
         if t<=previous:raise BrokerError('Provider candles are duplicated or unordered')
         previous=t
@@ -147,23 +155,65 @@ def validate_candles(rows:list[dict],duration:int,*,now=None) -> list[dict]:
         row={'timestamp':t,**{k:finite(raw[k],k,positive=k!='volume',nonnegative=k=='volume') for k in ('open','high','low','close','volume')}}
         if row['low']>min(row['open'],row['close']) or row['high']<max(row['open'],row['close']) or row['low']>row['high']:raise BrokerError('Invalid provider OHLC geometry')
         row['source']=raw.get('source','unknown');row['complete']=True
+        row['data_kind']='historical_candle';row['observation_state']='provider_observation';row['observed_at']=now
         out.append(row)
     return out
 
 class HTTPReader:
     """Bounded retries for idempotent reads; no hidden response/credential logging."""
+    _cooldowns = {}
     def __init__(self,*,transport=None,headers=None):
         self.transport=transport;self.headers=headers or {}
+
+    def _scope(self,url):
+        parsed=httpx.URL(url)
+        identity=hashlib.sha256(json.dumps(sorted((str(k).lower(),str(v)) for k,v in self.headers.items())).encode()).hexdigest()
+        # Injected test transports have independent upstream state. Production
+        # callers share origin/credential scope across reader instances.
+        return (parsed.scheme,parsed.host,parsed.port,identity,self.transport)
+
+    @staticmethod
+    def _retry_delay(value,default):
+        if isinstance(value,str) and len(value)<=128:
+            try:
+                delay=float(value)
+                if math.isfinite(delay) and delay>=0:return delay
+            except ValueError:pass
+            try:
+                stamp=parsedate_to_datetime(value)
+                if stamp.tzinfo is not None:return max(0.,stamp.timestamp()-time.time())
+            except (ValueError,TypeError,OverflowError):pass
+        return default
+
+    @staticmethod
+    def _cooldown_failure(status,remaining):
+        return BrokerError('Provider retry deadline has not elapsed',
+                           code='PROVIDER_RATE_LIMITED' if status==429 else 'PROVIDER_UNAVAILABLE',
+                           provider_status=status,retryable=True,retry_after=max(0.,remaining))
+
     async def request(self,method,url,*,safe=True,**kwargs):
+        scope=self._scope(url)
+        now=time.monotonic()
+        for key,(until,_) in tuple(self._cooldowns.items()):
+            if until<=now:self._cooldowns.pop(key,None)
+        blocked=self._cooldowns.get(scope)
+        if blocked:raise self._cooldown_failure(blocked[1],blocked[0]-now)
+        if len(self._cooldowns)>=256:
+            # Do not evict a still-active provider instruction and retry early.
+            earliest=min(until for until,_ in self._cooldowns.values())
+            raise self._cooldown_failure(429,earliest-now)
         attempts=3 if safe else 1
         for attempt in range(attempts):
             try:
                 async with httpx.AsyncClient(timeout=httpx.Timeout(12.0),transport=self.transport,follow_redirects=False) as client:
                     response=await client.request(method,url,headers=self.headers,**kwargs)
-                if response.status_code in (429,500,502,503,504) and safe and attempt+1<attempts:
-                    try:delay=min(2.0,max(.1,float(response.headers.get('retry-after',2**attempt*.25))))
-                    except ValueError:delay=.25
-                    await asyncio.sleep(delay);continue
+                if response.status_code in (429,500,502,503,504):
+                    delay=self._retry_delay(response.headers.get('retry-after'),1. if response.status_code==429 else 2**attempt*.25)
+                    if response.status_code==429 or (safe and (delay>2 or attempt+1>=attempts)):
+                        self._cooldowns[scope]=(time.monotonic()+delay,response.status_code)
+                        raise self._cooldown_failure(response.status_code,delay)
+                    if safe and attempt+1<attempts:
+                        await asyncio.sleep(delay);continue
                 if response.status_code>=400:
                     if not safe and response.status_code>=500:raise ExecutionUnknown('Provider server error after submission; reconciliation required')
                     code = ('PROVIDER_AUTH_FAILED' if response.status_code == 401 else
@@ -176,6 +226,9 @@ class HTTPReader:
                 except ValueError:
                     if not safe:raise ExecutionUnknown('Invalid provider submission response; reconciliation required') from None
                     raise BrokerError('Provider returned invalid JSON') from None
+                if not isinstance(payload, dict):
+                    if not safe:raise ExecutionUnknown('Invalid provider submission object; reconciliation required')
+                    raise BrokerError('Provider returned an invalid response object')
                 return payload
             except httpx.RequestError as exc:
                 if not safe:raise ExecutionUnknown('Submission transport failed; reconciliation required') from None
@@ -205,9 +258,12 @@ class OandaBroker:
     async def _get(self,path,params=None):return await self.http.request('GET',self.base+path,params=params)
     async def account(self):
         payload=await self._get('/accounts/'+self.account_id+'/summary');a=payload.get('account',{})
+        if not isinstance(a,dict) or a.get('id') != self.account_id or not isinstance(a.get('currency'),str) or not a['currency']:
+            raise BrokerError('Provider account identity is missing or inconsistent')
         return {'account_id':str(a.get('id',self.account_id)),'currency':a.get('currency'),'balance':finite(a.get('balance'),'balance'),'equity':finite(a.get('NAV'),'equity'),'available_margin':finite(a.get('marginAvailable'),'available_margin'),'free_margin':finite(a.get('marginAvailable'),'available_margin'),'margin_used':finite(a.get('marginUsed'),'margin_used',nonnegative=True),'unrealized_pnl':finite(a.get('unrealizedPL'),'unrealized_pnl'),'unrealized_pnl_verified':True,'source':self.source,'timestamp':time.time(),'positions_verified':False,'open_risk_amount':None}
     async def positions(self):
         p=await self._get('/accounts/'+self.account_id+'/openPositions')
+        if not isinstance(p.get('positions'),list):raise BrokerError('Provider position synchronization is incomplete')
         out=[]
         for row in p.get('positions',[]):
             for side in ('long','short'):
@@ -406,6 +462,7 @@ class MT5Broker:
         self._retry_at = 0.0
         self._initializations = 0
         self._last_failure = None
+        self._inflight = None
 
     def _worker_module(self):
         if self._module is None:
@@ -507,6 +564,11 @@ class MT5Broker:
         fn = getattr(module, name, None)
         if not callable(fn):
             raise BrokerError('MT5 SDK function unavailable', code='MT5_NATIVE_LOAD_FAILED', diagnostic_stage='module', retryable=False)
+        # Account selection can change in the terminal UI independently of this
+        # adapter. Validate on the same worker around each observation: a prior
+        # account poll does not authorize reading another account's positions.
+        if name != 'account_info':
+            self._worker_check_identity(module)
         try:
             result = fn(*args, **kwargs)
         except Exception:
@@ -516,12 +578,34 @@ class MT5Broker:
                          'symbol_info_tick': 'MT5_MARKET_DATA_UNAVAILABLE'}
         if result is None and name in failure_codes:
             raise self._worker_failure(failure_codes[name], name, retryable=True)
+        self._worker_check_identity(module, result if name == 'account_info' else None)
         return result
+
+    def _worker_check_identity(self, module, account=None):
+        if account is None:
+            try:
+                account = module.account_info()
+            except Exception:
+                raise self._worker_failure('MT5_ACCOUNT_UNAVAILABLE', 'account_info', retryable=True) from None
+        if account is None or getattr(account, 'login', None) is None:
+            raise self._worker_failure('MT5_ACCOUNT_UNAVAILABLE', 'account_info', retryable=True)
+        identity = (str(account.login), str(getattr(account, 'server', '')))
+        if (self.login is not None and identity[0] != str(int(self.login))) or (self.server and identity[1].casefold() != str(self.server).casefold()):
+            raise BrokerError('MT5 account identity mismatch', code='MT5_ACCOUNT_MISMATCH', diagnostic_stage='account_info', retryable=False)
+        if self._account_identity is not None and identity != self._account_identity:
+            raise BrokerError('MT5 account changed', code='MT5_ACCOUNT_CHANGED', diagnostic_stage='account_info', retryable=False)
+        self._account_identity = identity
 
     async def _call(self, name, *args, **kwargs):
         async with self._lock:
+            if self._inflight is not None and not self._inflight.done():
+                raise BrokerError('MT5 previous native request is still running', code='MT5_SDK_COMMUNICATION_FAILED',
+                                  diagnostic_stage='sdk_call', retryable=True, retry_after=2.0)
+            task = asyncio.create_task(_mt5_sdk_call(self._worker_call, name, args, kwargs))
+            task.add_done_callback(lambda done: done.exception() if not done.cancelled() else None)
+            self._inflight = task
             try:
-                return await asyncio.wait_for(_mt5_sdk_call(self._worker_call, name, args, kwargs), timeout=20)
+                return await asyncio.wait_for(asyncio.shield(task), timeout=20)
             except asyncio.TimeoutError:
                 raise BrokerError('MT5 native request timed out', code='MT5_SDK_COMMUNICATION_FAILED',
                                   diagnostic_stage='sdk_call', retryable=True, retry_after=2.0) from None
@@ -580,12 +664,6 @@ class MT5Broker:
 
     async def account(self):
         a=await self._call('account_info')
-        identity = (str(a.login), str(getattr(a, 'server', '')))
-        if (self.login is not None and str(a.login) != str(int(self.login))) or (self.server and getattr(a, 'server', None) and str(a.server).casefold() != str(self.server).casefold()):
-            raise BrokerError('MT5 account identity mismatch', code='MT5_ACCOUNT_MISMATCH', diagnostic_stage='account_info', retryable=False)
-        if self._account_identity is not None and identity != self._account_identity:
-            raise BrokerError('MT5 account changed', code='MT5_ACCOUNT_CHANGED', diagnostic_stage='account_info', retryable=False)
-        self._account_identity = identity
         return {'account_id':str(a.login),'currency':a.currency,'balance':finite(a.balance,'balance'),'equity':finite(a.equity,'equity'),'available_margin':finite(a.margin_free,'available_margin'),'free_margin':finite(a.margin_free,'free_margin'),'margin_used':finite(a.margin,'margin_used',nonnegative=True),'unrealized_pnl':finite(a.profit,'profit'),'unrealized_pnl_verified':True,'source':self.source,'timestamp':time.time(),'positions_verified':False,'open_risk_amount':None}
     async def positions(self):
         rows=await self._call('positions_get')
@@ -636,8 +714,29 @@ class MT5Broker:
         return {'provider_symbol':symbol,'unit_size':finite(r.trade_contract_size,'contract_size',positive=True),'unit_step':finite(r.volume_step,'volume_step',positive=True),'min_units':finite(r.volume_min,'volume_min',positive=True),'max_units':finite(r.volume_max,'volume_max',positive=True),'quote_currency':r.currency_profit,'account_currency':account['currency'],'digits':int(r.digits),'point':finite(r.point,'point',positive=True),'execution_mode':getattr(r,'trade_exemode',None),'filling_mode':getattr(r,'filling_mode',None),'source':self.source,'timestamp':time.time()}
     async def preflight(self,order):
         spec=await self.instrument(order['symbol']);quote=await self.quote(order.get('market','forex'),order['symbol']);size=finite(order.get('units',order.get('size')),'units',positive=True)
+        if order.get('side') not in ('buy','sell'):raise BrokerError('Side must be buy or sell')
         margin=await self._call('order_calc_margin',0 if order['side']=='buy' else 1,spec['provider_symbol'],size,quote['ask'] if order['side']=='buy' else quote['bid'])
-        return {**spec,'costs_verified':False,'expected_cost':None,'margin_verified':margin is not None,'margin_required':finite(margin,'margin_required',nonnegative=True) if margin is not None else None,'quote_to_account_rate':1.0 if spec['quote_currency']==spec['account_currency'] else None,'reason':'MT5 API does not expose an authoritative pretrade commission schedule; execution blocked','timestamp':time.time()}
+        same=spec['quote_currency']==spec['account_currency']
+        economics={'spread_quote':quote['ask']-quote['bid'],
+                   'spread_cost_account':None,
+                   'commission_verified':False,'commission_account':None,'financing_verified':False,
+                   'gross_stop_loss_account':None,'gross_target_profit_account':None,
+                   'profit_calculation_source':None}
+        # The official SDK calculates PnL in account currency for the selected
+        # contract. This is a read, not order_check/order_send, and does not
+        # establish commission, financing or an execution guarantee.
+        if callable(getattr(self._module,'order_calc_profit',None)):
+            entry=quote['ask'] if order['side']=='buy' else quote['bid']
+            spread=await self._call('order_calc_profit',0 if order['side']=='buy' else 1,spec['provider_symbol'],size,entry,quote['bid'] if order['side']=='buy' else quote['ask'])
+            if spread is not None:
+                economics['spread_cost_account']=-finite(spread,'SDK spread cost')
+            for field,key,sign in (('stop_loss','gross_stop_loss_account',-1),('take_profit','gross_target_profit_account',1)):
+                if order.get(field) is None:continue
+                value=await self._call('order_calc_profit',0 if order['side']=='buy' else 1,spec['provider_symbol'],size,entry,finite(order[field],field,positive=True))
+                if value is not None:
+                    economics[key]=sign*finite(value,'SDK account-currency profit')
+                    economics['profit_calculation_source']='MetaTrader5.order_calc_profit'
+        return {**spec,**economics,'costs_verified':False,'expected_cost':None,'margin_verified':margin is not None,'margin_required':finite(margin,'margin_required',nonnegative=True) if margin is not None else None,'quote_to_account_rate':1.0 if same else None,'reason':'Native contract, margin and gross PnL calculations exclude account-specific commission/financing; verified total transaction cost is unavailable','timestamp':time.time()}
     async def execute(self,order):
         symbol,side,size,stop,take,client=_order(order)
         if len(client)>31:raise BrokerError('MT5 client identity must fit 31-character terminal comment')
@@ -673,10 +772,42 @@ class MT5Broker:
         end=datetime.now(timezone.utc);start=datetime.fromtimestamp(time.time()-30*86400,timezone.utc)
         rows=await self._call('history_deals_get',start,end)
         if rows is None:raise BrokerError('MT5 history unavailable')
+        # Read the account through the same identity guard. Account-level
+        # currency and identifier are never inferred from a symbol suffix.
+        account=await self.account()
         out=[]
         for r in rows:
-            if r.type not in (0,1):continue
-            out.append({'client_id':str(r.comment),'broker_order_id':str(r.order),'status':'filled','symbol':r.symbol,'side':'buy' if r.type==0 else 'sell','units':finite(r.volume,'volume',positive=True),'filled_units':finite(r.volume,'volume',positive=True),'filled_price':finite(r.price,'price',positive=True),'timestamp':timestamp(r.time_msc/1000 if getattr(r,'time_msc',0) else r.time),'event_id':str(r.ticket),'pnl_currency':None,'realized_pnl':finite(r.profit,'profit'),'commission':finite(r.commission,'commission'),'swap':finite(r.swap,'swap'),'pnl_verified':False,'costs_verified':False,'source':self.source})
+            # MetaTrader DEAL_TYPE values. Deposits/withdrawals (BALANCE),
+            # credit, bonus and corrections are cash/account adjustments, not
+            # invented trading profit. Preserve them as explicit non-PnL events.
+            trade=r.type in (0,1)
+            cash=r.type in (2,3,5,6)
+            charge=r.type in (4,7,8,9,10,11,12,15,16,17)
+            stamp=timestamp(r.time_msc/1000 if getattr(r,'time_msc',0) else r.time)
+            event={'event_id':str(r.ticket),'broker_order_id':str(r.order),'client_id':str(r.comment),
+                   'account_id':account['account_id'],'currency':account['currency'],'pnl_currency':account['currency'],
+                   'timestamp':stamp,'source':self.source,'deal_type':int(r.type),'history_window_start':start.timestamp(),
+                   'history_window_end':end.timestamp(),'scope':'reported MT5 deal cash effects within trailing 30 days'}
+            if cash:
+                event.update(event_type='account_adjustment',amount=finite(r.profit,'account adjustment'),pnl_excluded=True)
+            else:
+                event.update(event_type='deal' if trade else 'account_charge' if charge else 'unclassified_deal',
+                             realized_pnl=finite(r.profit,'profit'),commission=finite(r.commission,'commission'),
+                             swap=finite(r.swap,'swap'),pnl_verified=True,costs_verified=False,net_pnl_verified=False)
+                fee=getattr(r,'fee',None)
+                if fee is not None and (trade or charge):
+                    event['fee']=finite(fee,'fee')
+                    event['realized_net_pnl']=math.fsum((event['realized_pnl'],event['commission'],event['swap'],event['fee']))
+                    finite(event['realized_net_pnl'],'realized net cash effect')
+                    event['net_pnl_verified']=True
+                    event['costs_verified']=True
+                    event['pnl_basis']='Actual signed profit + commission + swap + fee reported for this deal; separate charges are separate events'
+            if trade:
+                event.update(status='filled',symbol=r.symbol,side='buy' if r.type==0 else 'sell',
+                             units=finite(r.volume,'volume',positive=True),filled_units=finite(r.volume,'volume',positive=True),
+                             filled_price=finite(r.price,'price',positive=True),position_id=str(getattr(r,'position_id','')),
+                             deal_entry=getattr(r,'entry',None))
+            out.append(event)
         return out
 
 class SolanaReadOnly:

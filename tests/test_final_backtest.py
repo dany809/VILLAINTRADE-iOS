@@ -14,6 +14,8 @@ def bars():
              "low": 99.7, "close": 100., "volume": 10.} for i in range(200)]
 
 
+# Accounting tests using this 1:1 synthetic signal explicitly lower min_rr;
+# production still enforces its configured threshold at the actual next open.
 def signal_once(monkeypatch, bars, *, side="buy", stop=99., target=101.):
     stamp = bars[74]["timestamp"]
     def signal(high, low, config):
@@ -41,7 +43,7 @@ def test_research_is_explicit_and_no_orders_when_no_signal(monkeypatch, bars):
 def test_next_open_fill_and_exact_net_cost_accounting(monkeypatch, bars):
     signal_once(monkeypatch, bars)
     bars[75].update(high=101.2, low=99.8, close=100.8)
-    result = bt.backtest(bars, {"fee_bps": 5, "spread_bps": 4, "slippage_bps": 3})
+    result = bt.backtest(bars, {"fee_bps": 5, "spread_bps": 4, "slippage_bps": 3, "strategy": {"min_rr": .1}})
     stats = result["training"]["statistics"]
     trade, = result["training"]["trades"]
     assert trade["entry_timestamp"] == bars[75]["timestamp"]
@@ -57,7 +59,7 @@ def test_next_open_fill_and_exact_net_cost_accounting(monkeypatch, bars):
 def test_stop_first_when_target_also_touched(monkeypatch, bars):
     signal_once(monkeypatch, bars)
     bars[75].update(high=101.2, low=98.8)
-    result = bt.backtest(bars)
+    result = bt.backtest(bars, {"strategy": {"min_rr": .1}})
     trade, = result["training"]["trades"]
     assert trade["same_bar_stop_and_target"] is True
     assert trade["exit_reason"] == "stop_loss"
@@ -68,7 +70,7 @@ def test_stop_first_when_target_also_touched(monkeypatch, bars):
 def test_gap_through_stop_fills_worse_open(monkeypatch, bars):
     signal_once(monkeypatch, bars)
     bars[76].update(open=98., high=98.5, low=97., close=98.)
-    result = bt.backtest(bars)
+    result = bt.backtest(bars, {"strategy": {"min_rr": .1}})
     trade, = result["training"]["trades"]
     assert trade["exit_timestamp"] == bars[76]["timestamp"]
     assert trade["exit_price"] < 98.
@@ -86,7 +88,7 @@ def test_entry_gap_beyond_setup_skipped(monkeypatch, bars):
 def test_short_costs_and_target(monkeypatch, bars):
     signal_once(monkeypatch, bars, side="sell", stop=101, target=99)
     bars[75].update(high=100.1, low=98.9, close=99.2)
-    trade, = bt.backtest(bars)["training"]["trades"]
+    trade, = bt.backtest(bars, {"strategy": {"min_rr": .1}})["training"]["trades"]
     assert trade["side"] == "sell"
     assert trade["entry_price"] < 100
     assert trade["exit_price"] > 99
@@ -96,10 +98,10 @@ def test_short_costs_and_target(monkeypatch, bars):
 def test_future_values_cannot_change_prior_trade(monkeypatch, bars):
     signal_once(monkeypatch, bars)
     bars[75].update(high=101.2, low=99.8, close=100.8)
-    baseline = bt.backtest(bars)
+    baseline = bt.backtest(bars, {"strategy": {"min_rr": .1}})
     changed = copy.deepcopy(bars)
     changed[180].update(open=1000., high=1001., low=999., close=1000.)
-    result = bt.backtest(changed)
+    result = bt.backtest(changed, {"strategy": {"min_rr": .1}})
     assert result["training"] == baseline["training"]
     assert result["dataset_sha256"] != baseline["dataset_sha256"]
 
@@ -135,7 +137,7 @@ def test_invalid_config_rejected(bars, config):
 
 def test_fold_boundary_liquidates_and_does_not_share_position(monkeypatch, bars):
     signal_once(monkeypatch, bars, stop=90, target=110)
-    result = bt.backtest(bars)
+    result = bt.backtest(bars, {"strategy": {"min_rr": .1}})
     trade, = result["training"]["trades"]
     assert trade["exit_reason"] == "fold_end_liquidation"
     assert trade["exit_timestamp"] == bars[139]["timestamp"]

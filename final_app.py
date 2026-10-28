@@ -98,7 +98,7 @@ def create_app(data_dir=None):
         yield
         await runtime.shutdown()
 
-    app = FastAPI(title="VILLAINTRADE Integrated Desktop", version="20.0.0", lifespan=lifespan)
+    app = FastAPI(title="VILLAINTRADE Integrated Desktop", version="21.0.0", lifespan=lifespan)
     app.state.runtime = runtime
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver", "[::1]"])
 
@@ -124,12 +124,22 @@ def create_app(data_dir=None):
             request._body = b"".join(chunks)
         ecosystem=getattr(app.state,"ecosystem",None)
         desktop_change=request.method in {"POST","PUT","PATCH","DELETE"} and request.url.path.startswith("/api/final/") and not request.url.path.startswith("/api/final/auth/") and request.url.path not in {"/api/final/settings/ai/models","/api/final/settings/ai/test"}
-        if ecosystem and desktop_change:
+        urgent_stop = False
+        if request.url.path == "/api/final/emergency" and request.method == "POST":
+            try:
+                import json
+                payload = json.loads(request._body)
+                urgent_stop = isinstance(payload, dict) and payload.get("enabled", True) is True
+            except (ValueError, TypeError):
+                pass
+        if ecosystem and desktop_change and not urgent_stop:
             async with ecosystem.lock:
                 response=await call_next(request)
                 if response.status_code<400:ecosystem.bump()
         else:
             response=await call_next(request)
+            if ecosystem and urgent_stop and response.status_code < 400:
+                ecosystem.bump()
         if origin and request.url.path.startswith("/api/v1/"):
             response.headers.update({"Access-Control-Allow-Origin":origin,"Vary":"Origin"})
         if ecosystem:response.headers["X-VT-State-Version"]=str(ecosystem.version())
@@ -173,7 +183,7 @@ def create_app(data_dir=None):
     @app.get(api + "/health")
     async def health():
         status = runtime.security.status()
-        return {"status": "running", "app": "VILLAINTRADE", "version": "20.0.0", "research30_integrated":True, "timestamp": time.time(), "setup_required": not status["configured"], "auth_configured": status["configured"], "live_execution_enabled": False, "production_certified": False}
+        return {"status": "running", "app": "VILLAINTRADE", "version": "21.0.0", "research30_integrated":True, "timestamp": time.time(), "setup_required": not status["configured"], "auth_configured": status["configured"], "live_execution_enabled": False, "production_certified": False}
 
     @app.get(api + "/auth/status")
     async def auth_status():
@@ -233,7 +243,7 @@ def create_app(data_dir=None):
 
     @app.get(api + "/state")
     async def state(token=Depends(session)):
-        return {**runtime.state(), "auth": runtime.security.verify(token)}
+        return {**await asyncio.to_thread(runtime.state), "auth": runtime.security.verify(token)}
 
     @app.get(api + "/warroom")
     async def warroom(token=Depends(session)):
@@ -461,7 +471,7 @@ def create_app(data_dir=None):
     @app.get(api+'/research30/state')
     async def research30_state(token=Depends(session)):
         trades=[p for p in runtime.paper.state()['history'] if p['order'].get('research30')]
-        return {**runtime.research19.status(),'theses':runtime.research19.theses(),'assessments':runtime.research19.assessments(),'paper_attribution':{'simulated':True,'scope':'research-linked closed trades within displayed ledger history, up to 1000 records','closed_trades':len(trades),'net_pnl_after_assumed_costs':sum(p['net_pnl'] for p in trades),'actual_trading_profit':False}}
+        return {**await asyncio.to_thread(runtime.research19.status),'theses':await asyncio.to_thread(runtime.research19.theses),'assessments':await asyncio.to_thread(runtime.research19.assessments),'paper_attribution':{'simulated':True,'scope':'research-linked closed trades within displayed ledger history, up to 1000 records','closed_trades':len(trades),'net_pnl_after_assumed_costs':sum(p['net_pnl'] for p in trades),'actual_trading_profit':False}}
     @app.post(api+'/research30/start')
     async def research30_start(body:dict,token=Depends(session)):
         if set(body)-{'path'} or (body.get('path') is not None and (not isinstance(body['path'],str) or len(body['path'])>2048)):raise HTTPException(422,'Invalid research path')
@@ -507,12 +517,6 @@ def create_app(data_dir=None):
     @app.post(api + "/proposals/{proposal_id}/approve")
     async def approve(proposal_id: str, token=Depends(session)):
         raise HTTPException(409, "Live execution is disabled in this paper-evaluation release")
-        if not runtime.broker:
-            raise HTTPException(409, "A verified broker account is required")
-        runtime.gateway.approve(proposal_id, token)
-        result = await runtime.gateway.execute(proposal_id, token, runtime.broker)
-        await runtime.sync_account()
-        return result
 
     @app.post(api + "/proposals/{proposal_id}/reject")
     async def reject(proposal_id: str, token=Depends(session)):

@@ -89,7 +89,7 @@ def payload(tmp_path):
     for name in ('backend_host.py','final_app.py','vtcore/runtime.py','vtcore/brokers.py'):
         path=checkout/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text('# engineering fixture only\n')
         inputs[name]=gate.file_sha(path)
-    identity={'application_version':'20.0.0','source_commit':HEAD,
+    identity={'application_version':'21.0.0','source_commit':HEAD,
               'source_tree_sha256':gate.sha256(json.dumps(inputs,sort_keys=True,separators=(',',':')).encode())}
     identity['build_id']=gate.sha256(json.dumps(identity,sort_keys=True,separators=(',',':')).encode())[:24]
     build={'platform':'Windows','windows_compiled':True,'source_unchanged_during_build':True,
@@ -105,7 +105,7 @@ def payload(tmp_path):
              'verified_backup_after_restart':True,'crash_recovery_verified':True,
              'checks':cycles+[{'backend_stopped_serving':True,'passed':True}],
              'financial_transactions':0,'real_broker_authentication':False,'private_model_credentials_used':False}
-    native={'platform':'win32','native_windows_verified':True,'packaged':False,
+    native={'version':'21.0.0','metrics':{'crash_recovery_instance_changed':True},'platform':'win32','native_windows_verified':True,'packaged':False,
             'user_data_isolated':True,'chromium_no_sandbox_test_override':False,
             'provider_credentials_used':False,'financial_transactions':0,'page_errors':[],
             'backend_files_sha256':{'villaintrade.sqlite':'b'*64,'master.key':'c'*64},
@@ -113,9 +113,9 @@ def payload(tmp_path):
                 'Actual Windows safeStorage/DPAPI encrypts fixture',
                 'A real Windows application restart restores fixture',
                 'Explicit native logout revokes/removes fixture',
-                'An actual backend process crash recovers fixture'],'passed':4}
+                'An actual backend process crash recovers fixture','Actual native port setting rejects an occupied port fixture'],'passed':5}
     installed=copy.deepcopy(native);installed['packaged']=True
-    acceptance={'passed':True,'isolated_runner':True,'windows_installer_verified':True,
+    acceptance={'shortcut_start_to_backend_ms':100,'checks':['Actual installer shortcut starts its window fixture','Closing the shortcut-launched window leaves no orphaned fixture'],'passed':True,'isolated_runner':True,'windows_installer_verified':True,
                 'data_preservation_verified':True,'preexisting_installations_found':0,
                 'preserved_database_sha256':'b'*64,'journal_fixture_sha256':'d'*64,
                 'authenticode_status':'NotSigned','publisher_signed':False,'financial_transactions':0,
@@ -131,6 +131,8 @@ def payload(tmp_path):
     (root/gate.INSTALLER).write_bytes(header)
     (root/'SHA256SUMS.txt').write_text(gate.file_sha(root/gate.INSTALLER)+'  '+gate.INSTALLER+'\n')
     junit(root/'windows-backend-tests.xml')
+    junit(root/'desktop-unit-tests.xml',count=33)
+    junit(root/'mobile-unit-tests.xml',count=49)
     return root,checkout
 
 
@@ -268,3 +270,24 @@ def test_ios_older_build_cannot_cover_different_mobile_source(source_repo):
     changed=commit(repo,'Fixture changed mobile source')
     with pytest.raises(ValueError,match='mobile/branding source differs'):
         gate.verify_source_compatibility(repo,changed,changed,first)
+
+
+def test_node_official_direct_junit_format_checks_actual_cases(tmp_path):
+    path=tmp_path/'node.xml'
+    path.write_text('<testsuites><testcase name="actual_node_test"/></testsuites>')
+    assert gate.verify_junit(path,minimum=1,allow_direct_cases=True)['tests']==1
+    with pytest.raises(ValueError):gate.verify_junit(path,minimum=1)
+
+
+@pytest.mark.parametrize('content',['<failure/>','<error/>','<skipped/>'])
+def test_node_direct_junit_refuses_failed_or_skipped_cases(tmp_path,content):
+    path=tmp_path/'node.xml'
+    path.write_text('<testsuites><testcase name="actual_node_test">'+content+'</testcase></testsuites>')
+    with pytest.raises(ValueError):gate.verify_junit(path,minimum=1,allow_direct_cases=True)
+
+
+@pytest.mark.parametrize('file,field',[('DESKTOP_NATIVE_E2E.json','metrics'),('WINDOWS_INSTALLED_E2E.json','metrics'),('WINDOWS_INSTALLER_ACCEPTANCE.json','shortcut_start_to_backend_ms'),('WINDOWS_INSTALLER_ACCEPTANCE.json','checks')])
+def test_old_weaker_native_evidence_is_rejected(payload,file,field):
+    root,checkout=payload
+    value=gate.read_json(root/file);value.pop(field);write(root/file,value)
+    with pytest.raises(ValueError):gate.verify_windows_payload(root,HEAD,checkout)

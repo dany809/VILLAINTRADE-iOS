@@ -198,25 +198,22 @@ def test_restricting_existing_backup_keeps_manifest_key_and_database_readable(tm
     assert not again['created'] and again['verified'] and again['path']==first['path']
 
 
-def test_windows_acl_uses_direct_file_grants_and_container_only_inheritance(tmp_path,monkeypatch):
-    """Exercise Windows command construction on every OS without mocking checks."""
+def test_windows_acl_uses_protected_exact_grants_and_container_only_inheritance(tmp_path,monkeypatch):
+    """The prior icacls command retained explicit public ACEs; exact DACLs must replace them."""
     import backend_host as host
     from types import SimpleNamespace
     folder=tmp_path/'snapshots';folder.mkdir()
     manifest=folder/'verification.json';manifest.write_text('{}')
     key=folder/'master.key';key.write_bytes(b'fixture-key')
     calls=[]
-    def run(command,**kwargs):
-        calls.append(command)
-        return SimpleNamespace(returncode=0)
-    monkeypatch.setattr(host,'os',SimpleNamespace(name='nt',environ={'USERNAME':'fixture','USERDOMAIN':'FIXTURE'},walk=os.walk))
-    monkeypatch.setattr(host,'subprocess',SimpleNamespace(run=run,DEVNULL=subprocess.DEVNULL,CREATE_NO_WINDOW=0))
+    monkeypatch.setattr(host,'os',SimpleNamespace(name='nt',walk=os.walk))
+    monkeypatch.setattr(host,'_restrict_windows_paths',lambda targets:calls.extend(targets))
     host.restrict_directory(tmp_path)
-    assert {Path(command[1]) for command in calls}=={tmp_path,folder,manifest,key}
-    for command in calls:
-        assert '/T' not in command and '/L' in command
-        target=Path(command[1]);rights='(OI)(CI)F' if target.is_dir() else 'F'
-        assert 'FIXTURE\\fixture:'+rights in command and 'SYSTEM:'+rights in command
+    assert {target for target,_ in calls}=={tmp_path,folder,manifest,key}
+    for target,container in calls:
+        assert container is target.is_dir()
+        flags='OICI' if container else ''
+        assert host._windows_private_sddl('S-1-5-21-1-2-3-1001',container)==f'D:P(A;{flags};FA;;;S-1-5-21-1-2-3-1001)(A;{flags};FA;;;SY)'
     assert key.read_bytes()==b'fixture-key' and manifest.read_text()=='{}'
 
 
@@ -251,3 +248,17 @@ def test_corrupt_logical_snapshot_is_never_reused_even_if_byte_hashes_match(tmp_
     again=host.backup_data(tmp_path)
     assert again['created'] and again['path']!=first['path']
     assert host.verify_snapshot(Path(again['path']))
+
+
+def test_port_preflight_allows_graceful_tcp_restart_after_completed_connection():
+    """A real closed HTTP-style connection must not masquerade as a listener."""
+    with socket.socket() as server:
+        if os.name != 'nt':server.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+        server.bind(('127.0.0.1',0));port=server.getsockname()[1]
+        server.listen(1)
+        with socket.create_connection(('127.0.0.1',port),timeout=2) as client:
+            peer,_=server.accept()
+            peer.close()  # Active close leaves the server-side port in TIME_WAIT.
+            assert client.recv(1)==b''
+        with pytest.raises(HostError,match='occupied'):port_available(port)
+    port_available(port)

@@ -59,7 +59,7 @@ async def test_submission_no_network_retry_unknown():
     assert len(calls)==1
 
 @pytest.mark.asyncio
-async def test_read_retries_rate_limit_bounded(monkeypatch):
+async def test_read_long_rate_limit_abstains_without_retrying_early(monkeypatch):
     delays=[]
     async def sleep(delay):delays.append(delay)
     monkeypatch.setattr(asyncio,'sleep',sleep)
@@ -67,8 +67,13 @@ async def test_read_retries_rate_limit_bounded(monkeypatch):
     def handler(r):
         calls.append(r)
         return response(r,{} if len(calls)<3 else {'ok':True},429 if len(calls)<3 else 200,{'retry-after':'999'})
-    assert await HTTPReader(transport=httpx.MockTransport(handler)).request('GET','https://example.invalid')=={'ok':True}
-    assert len(calls)==3 and max(delays)<=2
+    transport=httpx.MockTransport(handler)
+    with pytest.raises(BrokerError) as failure:
+        await HTTPReader(transport=transport).request('GET','https://example.invalid')
+    assert failure.value.code=='PROVIDER_RATE_LIMITED' and failure.value.retry_after==999
+    with pytest.raises(BrokerError):
+        await HTTPReader(transport=transport).request('GET','https://example.invalid/other-read')
+    assert len(calls)==1 and delays==[]
 
 @pytest.mark.asyncio
 async def test_execute_oanda_mock_only_protective_stops_price_bound():
@@ -224,4 +229,5 @@ async def test_mt5_native_sdk_calls_remain_on_one_worker_thread():
     assert (await broker.account())['source'] == 'metatrader5-terminal'
     assert await broker.positions() == []
     await broker.close()
-    assert len(fake.threads) == 4 and len(set(fake.threads)) == 1
+    # Both identity reads around positions_get must use the very same worker.
+    assert len(fake.threads) == 6 and len(set(fake.threads)) == 1

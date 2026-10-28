@@ -20,7 +20,7 @@ class FakeBroker:
         self.open_positions = []
         self.calls = 0
         self.timeout = False
-        self.result = {'status': 'filled', 'broker_order_id': 'TEST-ONLY-1', 'filled_price': 1.1001, 'source': 'unit-test mock'}
+        self.result = {'status': 'filled', 'broker_order_id': 'TEST-ONLY-1', 'filled_units': 1000, 'filled_price': 1.1001, 'timestamp': quote['timestamp'], 'source': 'unit-test mock'}
         self.events = []
 
     async def quote(self, market, symbol):

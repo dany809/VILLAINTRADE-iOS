@@ -8,13 +8,13 @@ export const native=Capacitor.isNativePlatform();
 export const secure={
  async configure(origin:string){if(native)await bridge.configure({origin});},
  async save(origin:string,token:string,expiresAt?:number){if(native)await bridge.saveSession({origin,token,expiresAt,biometric:localStorage.getItem('vt.mobile.biometric')!=='false'});},
- async unlock(origin:string):Promise<Session>{if(!native)return {};await bridge.configure({origin});return bridge.unlock({origin});},
+ async unlock(origin:string):Promise<Session>{if(!native)return {};await bridge.configure({origin});return localStorage.getItem('vt.mobile.biometric')==='false'?bridge.loadSession({origin}):bridge.unlock({origin});},
  async clear(origin:string){if(native)await bridge.clearSession({origin});},
  async status(){return native?bridge.biometricStatus():{available:false};}
 };
 export async function lifecycle(callback:(active:boolean)=>void){
- document.addEventListener('visibilitychange',()=>callback(!document.hidden));
  if(native)await App.addListener('appStateChange',({isActive})=>callback(isActive));
+ else document.addEventListener('visibilitychange',()=>callback(!document.hidden));
 }
 export async function enableNotifications():Promise<string>{
  if(native){const result=await LocalNotifications.requestPermissions();return result.display==='granted'?'Native local alerts enabled while the app receives backend events.':'Notification permission was not granted.';}

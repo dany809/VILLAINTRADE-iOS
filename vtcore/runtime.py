@@ -152,10 +152,12 @@ class Runtime:
 
     async def discuss(self, message, agent=None):
         """Research replies share observed context; chat cannot create orders."""
-        watch = self.store.get("watchlist", DEFAULT_WATCH)[0]
+        watchlist = self.store.get("watchlist", DEFAULT_WATCH)
+        watch = watchlist[0] if watchlist else {"market": "crypto", "symbol": "unselected"}
         market, symbol = watch["market"], watch["symbol"]
         desk = self.store.get("desk:" + market, {}) or {}
         context = {"market": market, "symbol": symbol, "user_question": message,
+                   "evidence_observation": {"kind": "cached", "observed_at": desk.get("timestamp"), "age_seconds": max(0, time.time() - desk["timestamp"]) if isinstance(desk.get("timestamp"), (int, float)) else None, "freshness_verified": False},
                    "quote": desk.get("quote"), "strategy": desk.get("strategy") or {"valid": False},
                    "account": self.store.get("account"), "positions": self.store.get("positions", []),
                    "historical_research": _research_summary(self.store.get("backtest:" + market + ":" + symbol)),
@@ -367,13 +369,14 @@ class Runtime:
     async def _account_loop(self):
         while True:
             await asyncio.gather(self.sync_account(), self.sync_phantom())
-            for position in self.paper.state()['positions']:
-                order=position['order']
+            positions = self.paper.state()['positions']
+            instruments = {(p['order']['market'], p['order']['symbol']) for p in positions}
+            for market, symbol in sorted(instruments):
                 try:
-                    quote=await self.market_service().quote(order['market'],order['symbol'])
-                    self.paper.mark(order['market'],order['symbol'],quote)
+                    quote=await self.market_service().quote(market,symbol)
+                    self.paper.mark(market,symbol,quote)
                 except Exception as exc:
-                    self.store.event('paper_mark_unavailable',{'position':position['id'],'error_type':type(exc).__name__})
+                    self.store.event('paper_mark_unavailable',{'market':market,'symbol':symbol,'error_type':type(exc).__name__})
             await asyncio.sleep(10)
 
     async def _loop(self):
@@ -541,8 +544,12 @@ class Runtime:
             for a in self.network.statuses:a['status']='awaiting_setup'
             return {'strategy':result,'agents':[],'ai_deferred':'No qualifying setup','paper':True}
         try:
-            spec=await self.broker.instrument(symbol) if self.broker and (market!='crypto' or symbol.startswith('#')) else None
+            paper_broker = self.broker if self.broker and (market!='crypto' or symbol.startswith('#')) else None
+            spec=await paper_broker.instrument(symbol) if paper_broker else None
             order=self.paper.prepare(result,quote,market,symbol,spec)
+            recorded = self.paper.recorded_signal(order)
+            if recorded:
+                return {'strategy': result, 'agents': [], 'paper': True, 'ai_deferred': 'Setup already recorded in the paper ledger', 'position_id': recorded}
             thesis=self.research19.evidence(symbol)
             if thesis:order['research30']={'mint':thesis['mint'],'scored_utc':thesis['scored_utc'],'classification':thesis['rule_assessment'].get('classification')}
         except Exception as exc:
@@ -557,9 +564,13 @@ class Runtime:
         self.network.on_event=lambda msg:self.publish({'type':'agent_message','data':msg})
         votes=await self.network.analyze(context)
         if len(votes)==6 and all(v.get('approved') is True for v in votes):
+            if paper_broker is not None and self.broker is not paper_broker:
+                raise PaperError('Connected broker changed during paper consensus; request fresh evidence')
             fresh,high,low=await asyncio.gather(service.quote(market,symbol),service.candles(market,symbol,'1h',100),service.candles(market,symbol,timeframe,300))
             check=analyze_strategy(_latest_contiguous(high,3600),_latest_contiguous(low,INTERVALS[timeframe]),cfg)
             fields=('setup_id','side','entry','stop_loss','take_profit','timestamp')
+            if paper_broker is not None and self.broker is not paper_broker:
+                raise PaperError('Connected broker changed during paper confirmation; request fresh evidence')
             if not self.store.verify_journal() or not self.gateway.verify_audit() or self.gateway.status().get('system_fault'):
                 raise PaperError('Audit integrity or execution state changed during paper consensus')
             if self.gateway.status().get('emergency_engaged') or time.time()-started>120 or not -2 <= time.time()-float(check.get('timestamp',0)) <= 2*INTERVALS[timeframe] or check.get('valid') is not True or any(check.get(k)!=result.get(k) for k in fields):raise PaperError('Paper setup changed during consensus')
@@ -568,15 +579,20 @@ class Runtime:
 
     def state(self):
         gate = self.gateway.status()
+        operational_audit = self.store.verify_journal()
+        proposals = self.gateway.list_proposals()
+        provider = ModelProvider(self.ai_config())
+        paper = self.paper.state()
+        history = self.store.get("position_history", [])
         account = self.store.get("account")
         connected = self.broker is not None
         if account:
             account = dict(account, stale=not connected or bool(self.account_error) or time.time() - account.get("timestamp", 0) > 30)
         return {"agents": self.network.statuses, "account": account, "positions": self.store.get("positions", []),
-                "position_history": self.store.get("position_history", []), "proposals": self.gateway.list_proposals(),
-                "executions": [p for p in self.gateway.list_proposals() if p["state"] in {"filled", "submitted", "rejected", "unknown", "submitting"}],
-                "health": {**gate, "monitoring": bool(self.task and not self.task.done()), "account_monitoring": bool(self.account_task and not self.account_task.done()), "paper_enabled": self.paper.config()["enabled"], "system_fault": gate.get("system_fault", False) or not self.store.verify_journal() or bool(self.account_error), "monitoring_operational": not bool(self.account_error), "live_execution_enabled": False, "provider_configured": ModelProvider(self.ai_config()).configured, "ai_cooldown":getattr(ModelProvider(self.ai_config()),"cooldown_info",lambda:{"active":False})(), "last_cycle": self.store.get("last_cycle"), "error": self.last_error, "audit_integrity": gate["audit_integrity"] and self.store.verify_journal()},
+                "position_history": history, "proposals": proposals,
+                "executions": [p for p in proposals if p["state"] in {"filled", "submitted", "rejected", "unknown", "submitting"}],
+                "health": {**gate, "monitoring": bool(self.task and not self.task.done()), "account_monitoring": bool(self.account_task and not self.account_task.done()), "paper_enabled": paper["config"]["enabled"], "system_fault": gate.get("system_fault", False) or not operational_audit or bool(self.account_error), "monitoring_operational": not bool(self.account_error), "live_execution_enabled": False, "provider_configured": provider.configured, "ai_cooldown":getattr(provider,"cooldown_info",lambda:{"active":False})(), "last_cycle": self.store.get("last_cycle"), "error": self.last_error, "audit_integrity": gate["audit_integrity"] and operational_audit},
                 "warroom": self.store.events(100), "connection": {"provider": self.store.get("connected_provider"), "health": "disconnected" if not connected else "error" if self.account_error else "connected", "error": self.account_error, "diagnostic": self.account_diagnostic},
                 "markets": {m: self.store.get("desk:" + m) for m in ("crypto", "forex", "gold")},
-                "performance": compute_performance(self.store.get("position_history", []), account),"paper":self.paper.state(),
+                "performance": compute_performance(history, account),"paper":paper,
                 "research30":self.research19.status(),"strategy": configuration(self.store.get("strategy", {})), "watchlist": self.store.get("watchlist", DEFAULT_WATCH), "phantom": self.store.get("phantom")}

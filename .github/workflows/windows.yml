@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: ['main']
   push:
-    branches: ['repair/windows-*', 'release/production-stabilization-*']
+    branches: ['repair/windows-*', 'release/production-stabilization-*', 'release/product-completion-*']
     tags: ['v*']
     paths:
       - backend_host.py
@@ -57,7 +57,7 @@ jobs:
         working-directory: apps/mobile
         run: |
           npm ci
-          npm test -- --run
+          npm test -- --run --reporter=default --reporter=junit --outputFile.junit=../../mobile-unit-tests.xml
           npm run build
       - name: Backend regression suite
         run: python -m pytest -q tests research30/tests warroom/tests research30_resilient/tests --junitxml=windows-backend-tests.xml
@@ -75,7 +75,7 @@ jobs:
         working-directory: apps/desktop
         run: |
           npm ci
-          npm test
+          node --test --test-reporter=spec --test-reporter=junit --test-reporter-destination=stdout --test-reporter-destination=../../desktop-unit-tests.xml test/*.test.cjs
       - name: Audit complete desktop dependency graph
         working-directory: apps/desktop
         shell: pwsh
@@ -117,6 +117,8 @@ jobs:
             apps/desktop/dist/*.yml
             apps/desktop/dist/SHA256SUMS.txt
             windows-backend-tests.xml
+            desktop-unit-tests.xml
+            mobile-unit-tests.xml
             packaging/backend/dist/villaintrade-backend/BUILD-MANIFEST.json
             docs/WINDOWS_MOBILE_NPM_AUDIT.json
             docs/WINDOWS_DESKTOP_NPM_AUDIT.json

@@ -1,18 +1,15 @@
-name: Publish verified stabilization artifacts
+name: Publish verified VILLAINTRADE release
 on:
   workflow_dispatch:
     inputs:
       windows_run_id:
         description: Successful Windows installer workflow run
         required: true
-        default: '40711287859'
+
       ios_run_id:
         description: Successful iOS simulator and unsigned device workflow run
         required: true
-        default: '40711300650'
-  push:
-    branches: ['release/production-stabilization-20261028']
-    paths: ['.github/workflows/publish-final-stabilization.yml']
+
 permissions:
   contents: read
   actions: read
@@ -25,8 +22,8 @@ jobs:
       actions: read
     env:
       GH_TOKEN: ${{ github.token }}
-      VT_WINDOWS_RUN: ${{ inputs.windows_run_id || '40711287859' }}
-      VT_IOS_RUN: ${{ inputs.ios_run_id || '40711300650' }}
+      VT_WINDOWS_RUN: ${{ inputs.windows_run_id }}
+      VT_IOS_RUN: ${{ inputs.ios_run_id }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -87,7 +84,7 @@ jobs:
             --ios-run release/evidence/ios-run.json \
             --ios-jobs release/evidence/ios-jobs.json \
             --source-zip release/VILLAINTRADE-FINAL-SOURCE.zip \
-            --git-root . --minimum-backend-tests 773 \
+            --git-root . --minimum-backend-tests 868 \
             --output release/VERIFIED-ENGINEERING-REPORT.json
       - name: Assemble exact verified release files and checksums
         run: python .github/scripts/assemble_final_release.py
@@ -96,13 +93,13 @@ jobs:
         run: |
           set -euo pipefail
           VT_BUILD_SHA=$(python -c "import json;print(json.load(open('release/VERIFIED-ENGINEERING-REPORT.json'))['windows_source_commit'])")
-          VT_TAG="production-stabilization-20261028-${VT_BUILD_SHA:0:7}"
+          VT_TAG="v21.0.0-${VT_BUILD_SHA:0:7}"
           if gh release view "$VT_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo 'This immutable release already exists. Its assets were not replaced.' >&2
             exit 1
           fi
           gh release create "$VT_TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title 'VILLAINTRADE stabilization — Windows + iPhone evaluation candidate' \
+            --title 'VILLAINTRADE 21 — Windows and iPhone verified release' \
             --prerelease --notes-file release/ENGINEERING-REPORT.md \
             release/VILLAINTRADE-FINAL-Setup.exe release/VILLAINTRADE-FINAL-SOURCE.zip \
             release/VILLAINTRADE-iOS-UNSIGNED.ipa release/VILLAINTRADE-VERIFICATION.zip \

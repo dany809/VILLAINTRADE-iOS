@@ -38,7 +38,7 @@ The public health endpoint is not evidence of account synchronization. Check the
 
 If Windows shuts down, sleeps, loses the network, quits VILLAINTRADE or stops the proxy, the phone marks the connection stale/offline. Previously received state is not presented as current. App backgrounding closes/paces refresh and the socket; foregrounding reconnects with backoff and refreshes the authoritative snapshot. A command with an uncertain response retains its idempotency key; do not generate a new key to force repetition. A conflicting control change requires refreshed state and a new deliberate action. Research recovery records gaps after wake/restart, never prices for time while asleep.
 
-Native push registration and foreground local notifications depend on device entitlements/permission. Actual remote APNs delivery is not configured in this release and is not claimed. An inactive/suspended iPhone is not a background trading backend or a guaranteed alert delivery channel. Check health in the app and use a supervised always-on host for critical monitoring.
+Foreground local notifications require device permission. Remote APNs delivery is not implemented; the unused push-registration plugin and entitlement were removed from version21. An inactive/suspended iPhone is not a background trading backend or a guaranteed alert delivery channel. Check health in the app and use a supervised always-on host for critical monitoring.
 
 ## Disable remote access
 

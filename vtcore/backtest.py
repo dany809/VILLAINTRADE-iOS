@@ -154,6 +154,14 @@ def _fold(bars: list[dict], high: list[dict], start: int, end: int, settings: di
                     risk_budget = equity * settings["risk_fraction"]
                     stopped_px = stop * (1-adverse*side)
                     unit_loss = abs(entry-stopped_px) + (entry + stopped_px) * fee
+                    target_px = target * (1-adverse*side)
+                    unit_reward = side*(target_px-entry) - (entry+target_px)*fee
+                    # Reassess at the executable next-open price, not at the
+                    # previous confirmation close. A gap can preserve stop/target
+                    # ordering while destroying the strategy's net reward/risk.
+                    if unit_reward/unit_loss < strategy["min_rr"]:
+                        skipped += 1
+                        continue
                     quantity = min(risk_budget / unit_loss, equity * settings["max_leverage"] / entry)
                     entry_fee = quantity * entry * fee
                     equity -= entry_fee
@@ -246,7 +254,7 @@ def backtest(candles: list[dict], config: dict | None = None) -> dict:
                             "signals": "Only preceding closed lower and completed higher candles; fill next lower candle open",
                             "spread": "Fixed full spread split equally on entry and exit", "fees": "Fixed per-side notional fee",
                             "slippage": "Fixed adverse per-side slippage", "ambiguous_bars": "Stop-first when stop and target both touched",
-                            "gaps": "Entry beyond stop/target skipped; gap through stop fills worse opening price",
+                            "gaps": "Entry beyond stop/target or below configured net reward/risk skipped; gap through stop fills worse opening price",
                             "folds": "Independent hypothetical capital per fold; positions liquidated at fold boundary",
                             "sizing": "Risk fraction of equity; capped notional leverage; fees and stop slippage included in unit loss"},
             "limitations": ["Costs are configurable assumptions, not verified provider charges or executable spreads.",

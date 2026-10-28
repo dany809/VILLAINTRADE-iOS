@@ -152,33 +152,51 @@ def latest_theses(path,limit=100):
              'detail':json.loads(r[4])} for r in rows]
 
 
-async def _scan_once_owned(study:Study, now=None):
+async def _database_work(function, *args, **kwargs):
+    """Keep SQLite waits off the API loop without releasing a writing lease early.
+
+    Cancelling to_thread alone does not stop its worker. A collector cancellation
+    waits for the bounded SQLite operation to finish before releasing ownership.
+    Repeated cancellation cannot let a second collector overlap a pending write.
+    """
+    task=asyncio.create_task(asyncio.to_thread(function,*args,**kwargs))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        while not task.done():
+            try:await asyncio.shield(task)
+            except asyncio.CancelledError:continue
+            except Exception:break
+        # Retrieve any worker exception without replacing the requested cancellation.
+        if task.done() and not task.cancelled():task.exception()
+        raise
+
+
+def _prepare_scan(study,now):
     meta=study.metadata()
-    if not meta: raise RuntimeError('Study not initialized; original study must be preserved')
-    now=instant(now)
-    if now>=parse_time(meta['end_utc']): raise StoppedResearch('Research window already ended')
-    if now<parse_time(meta['start_utc']): raise RuntimeError('Study start date is in future')
+    if not meta:raise RuntimeError('Study not initialized; original study must be preserved')
+    if now>=parse_time(meta['end_utc']):raise StoppedResearch('Research window already ended')
+    if now<parse_time(meta['start_utc']):raise RuntimeError('Study start date is in future')
     ensure_tables(study.path)
+
+
+def _admit_and_select(study,profiles,now):
     discovered=0
-    discovery_errors={}
-    async with client_factory() as client:
-        profiles, discovery_errors=await discover(client,maximum=60)
-        for mint,p in profiles.items():
-            # Existing Study enforces append-only candidate population, 8 per
-            # day, and does not rewrite original study clock.
-            if study.add_token(mint,source=p['source'],profile=True,now=now): discovered+=1
-            with db_connect(study.path) as db:
-                if db.execute('SELECT 1 FROM tokens WHERE mint=?',(mint,)).fetchone():
-                    db.execute('''INSERT OR IGNORE INTO research19_profiles
-                        (mint,source,description,links_json,first_metadata_utc) VALUES(?,?,?,?,?)''',
-                        (mint,p['source'],p['description'],json.dumps(p['links']),iso(now)))
-        targets=pick_targets(study.path,now=now,limit=40)
-        blocked=next((v for v in discovery_errors.values() if v in ('RATE_LIMIT','ACCESS_REJECTED')),None)
-        if blocked:quotes,errors={},{m:blocked for m in targets}
-        else:quotes, errors=await quote_batches(client,targets)
+    for mint,p in profiles.items():
+        # Admission is append-only; preserve the original experiment clock.
+        if study.add_token(mint,source=p['source'],profile=True,now=now):discovered+=1
+        with db_connect(study.path) as db:
+            if db.execute('SELECT 1 FROM tokens WHERE mint=?',(mint,)).fetchone():
+                db.execute("""INSERT OR IGNORE INTO research19_profiles
+                    (mint,source,description,links_json,first_metadata_utc) VALUES(?,?,?,?,?)""",
+                    (mint,p['source'],p['description'],json.dumps(p['links']),iso(now)))
+    return discovered,pick_targets(study.path,now=now,limit=40),len(study.tokens())
+
+
+def _save_scan(study,targets,quotes,errors,discovery_errors,discovered,catalog_total):
     statuses={}
     stats={'candidates':len(targets),'new_candidates':discovered,
-           'catalog_total':len(study.tokens()),'inserted':0,'duplicate':0,
+           'catalog_total':catalog_total,'inserted':0,'duplicate':0,
            'missing':0,'thesis_high_interest':0,'thesis_building':0,
            'source_errors':dict(Counter(errors.values())),'discovery_errors':discovery_errors,
            'request_policy':'bounded retries; max2 fallback mints; do not interpret this as exact call accounting'}
@@ -193,12 +211,11 @@ async def _scan_once_owned(study:Study, now=None):
             added=study.insert(e,now=stamp)
             stance=record_thesis(study.path,mint,e,stamp)
             stats['inserted' if added else 'duplicate']+=1
-            if stance['research_stance']=='HIGH_INTEREST': stats['thesis_high_interest']+=1
-            elif stance['research_stance']=='BUILDING_THESIS': stats['thesis_building']+=1
+            if stance['research_stance']=='HIGH_INTEREST':stats['thesis_high_interest']+=1
+            elif stance['research_stance']=='BUILDING_THESIS':stats['thesis_building']+=1
             statuses[mint]='QUOTE_OK'
         except (ValueError,RuntimeError,sqlite3.Error) as exc:
-            # A database failure is fatal; do not disguise it as a missing price.
-            if isinstance(exc,sqlite3.Error): raise
+            if isinstance(exc,sqlite3.Error):raise
             stats['missing']+=1
             statuses[mint]=type(exc).__name__
     record_attempts(study.path,statuses)
@@ -210,11 +227,27 @@ async def _scan_once_owned(study:Study, now=None):
     return stats
 
 
+async def _scan_once_owned(study:Study,now=None):
+    now=instant(now)
+    await _database_work(_prepare_scan,study,now)
+    async with client_factory() as client:
+        profiles,discovery_errors=await discover(client,maximum=60)
+        discovered,targets,catalog_total=await _database_work(_admit_and_select,study,profiles,now)
+        blocked=next((v for v in discovery_errors.values() if v in ('RATE_LIMIT','ACCESS_REJECTED')),None)
+        if blocked:quotes,errors={},{m:blocked for m in targets}
+        else:quotes,errors=await quote_batches(client,targets)
+    return await _database_work(_save_scan,study,targets,quotes,errors,discovery_errors,discovered,catalog_total)
+
+
+def _verify_owner(path,owner):
+    with db_connect(path) as db:
+        row=db.execute("SELECT value FROM research19_runtime WHERE key='checkpoint'").fetchone()
+    if not row or json.loads(row[0]).get('owner')!=owner:raise RuntimeError('Research collector ownership does not match')
+
+
 async def scan_once(study:Study,now=None,*,owner=None):
     from research30.cli import _single_run_lock
     if owner is None:
         with _single_run_lock(study.path):return await _scan_once_owned(study,now)
-    with db_connect(study.path) as db:
-        row=db.execute("SELECT value FROM research19_runtime WHERE key='checkpoint'").fetchone()
-    if not row or json.loads(row[0]).get('owner')!=owner:raise RuntimeError('Research collector ownership does not match')
+    await _database_work(_verify_owner,study.path,owner)
     return await _scan_once_owned(study,now)

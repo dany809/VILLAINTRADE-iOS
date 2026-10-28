@@ -89,6 +89,7 @@ async def test_exact_hfm_symbols_and_ambiguous_gold_do_not_guess(monkeypatch):
     names=['EURUSD','XAUUSDr','XAUUSD247r','#SOLUSDr']
     class Terminal:
         def initialize(self,**kwargs):return True
+        def account_info(self):return NS(login=12,server='fixture')
         def symbol_info(self,s):return NS(name=s) if s in names else None
         def symbols_get(self):return [NS(name=n) for n in names]
     b=MT5Broker(module=Terminal())

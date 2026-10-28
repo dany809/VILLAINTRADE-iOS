@@ -50,6 +50,18 @@ class SettingsStore {
   }
 }
 
+// Native workspace changes share one queue so separate IPC calls cannot launch
+// different managers against one writable database. A failure does not poison it.
+class OperationQueue {
+  constructor(){this.tail=Promise.resolve();}
+  run(task){const result=this.tail.then(task);this.tail=result.catch(()=>{});return result;}
+}
+function deferredSave(save,delay=250){
+  let timer=null,pending=null;
+  const flush=()=>{clearTimeout(timer);timer=null;if(pending){const value=pending;pending=null;save(value);}};
+  return {schedule(value){pending=value;clearTimeout(timer);timer=setTimeout(flush,delay);},flush};
+}
+
 function visibleBounds(saved, displays) {
   if (!saved) return {width:1500, height:1000};
   const visible = displays.some(({workArea:a}) => Math.max(saved.x,a.x) < Math.min(saved.x+saved.width,a.x+a.width)-100 && Math.max(saved.y,a.y) < Math.min(saved.y+saved.height,a.y+a.height)-100);
@@ -83,14 +95,16 @@ function verifyBuildIdentity(data,expected){
 class BackendSupervisor extends EventEmitter {
   constructor({command,args=[],env={},spawnFn=spawn,fetchFn=fetch,expectedBuildIdentity=null,readyTimeout=90000,stopTimeout=15000,crashLimit=3,retryDelay=n=>Math.min(1000*2**n,15000)}) {
     super();Object.assign(this,{command,args,env,spawnFn,fetchFn,expectedBuildIdentity,readyTimeout,stopTimeout,crashLimit,retryDelay});
-    this.child=null;this.stopping=false;this.retries=[];this.timer=null;this.ready=false;this.options=null;this.startPromise=null;this.generation=0;this.health=null;
+    this.child=null;this.stopping=false;this.retries=[];this.timer=null;this.ready=false;this.options=null;this.startPromise=null;this.stopPromise=null;this.generation=0;this.health=null;
   }
   status(phase, detail) {this.emit('status',{phase,detail,time:Date.now()});}
   start(options){
     // IPC, startup and a crash-recovery timer can request launch together. Share
     // the complete readiness operation, including the asynchronous port check.
+    if(this.stopPromise)return this.stopPromise.then(()=>this.start(options));
     if(this.startPromise)return this.startPromise;
     if(this.child)return Promise.resolve();
+    clearTimeout(this.timer);this.timer=null;
     const pending=this._start(options);
     this.startPromise=pending.finally(()=>{this.startPromise=null;});
     return this.startPromise;
@@ -113,19 +127,27 @@ class BackendSupervisor extends EventEmitter {
     let launchFailed=false;
     child.once('error',()=>{launchFailed=true;if(this.child===child)this.child=null;this.status('ERROR','The managed backend could not start. Verify the installed sidecar and antivirus quarantine history.');});
     child.once('exit',(code)=>{
-      if (this.child===child) this.child=null;this.ready=false;
+      if (this.child===child) this.child=null;this.ready=false;this.health=null;
       if (this.stopping) return;
       this.status('ERROR','The managed backend exited (code '+String(code ?? 'signal')+'). Account data has not been reset.');
       const now=Date.now();this.retries=this.retries.filter(t=>now-t<300000);
       if (this.retries.length>=this.crashLimit) {this.status('STOPPED','Automatic recovery paused after repeated failures. Use Retry after checking diagnostics.');return;}
       this.retries.push(now);
-      this.timer=setTimeout(()=>{this.timer=null;this.start(this.options).catch(()=>this.status('STOPPED','Recovery could not start the backend. Use Retry or change the local port.'));},this.retryDelay(this.retries.length));
+      this.timer=setTimeout(async()=>{
+        this.timer=null;
+        // A crash can precede the initial health check. Wait until that launch
+        // settles; otherwise start() would reuse its failed readiness promise.
+        try{await this.startPromise;}catch{}
+        if(this.stopping||generation!==this.generation)return;
+        this.start(this.options).catch(()=>this.status('STOPPED','Recovery could not start the backend. Use Retry or change the local port.'));
+      },this.retryDelay(this.retries.length));
     });
     const deadline=Date.now()+this.readyTimeout;
     while (Date.now()<deadline && this.child===child && !this.stopping) {
       try {
         const response=await this.fetchFn(this.url+'/api/final/health',{signal:AbortSignal.timeout(1500),redirect:'error'});
         const data=await response.json();
+        if(this.stopping||generation!==this.generation||this.child!==child)return;
         if (response.ok && data.app==='VILLAINTRADE' && data.instance_id===this.instanceId) {
           if(!verifyBuildIdentity(data,this.expectedBuildIdentity))throw new Error('BUILD_IDENTITY_MISMATCH');
           this.health={build_identity:data.build_identity||null,version:data.version||null,packaged:data.packaged??null};
@@ -136,10 +158,17 @@ class BackendSupervisor extends EventEmitter {
       await new Promise(resolve=>setTimeout(resolve,200));
     }
     if (this.child===child && !this.stopping) {await this.stop();throw new Error('Backend readiness timed out. Check the selected data folder, matching master.key, installed dependencies and database health.');}
-    if(launchFailed)throw new Error('The managed backend executable could not be launched. Reinstall the complete signed application or check antivirus quarantine.');
+    if(launchFailed)throw new Error('The managed backend executable could not be launched. Reinstall the complete application or check antivirus quarantine.');
+    if(!this.stopping&&generation===this.generation)throw new Error('The managed backend exited before it was ready. Check desktop diagnostics; automatic recovery is bounded and preserves the workspace.');
   }
-  async stop() {
-    this.stopping=true;this.generation++;clearTimeout(this.timer);this.timer=null;this.ready=false;
+  stop(){
+    if(this.stopPromise)return this.stopPromise;
+    const pending=this._stop();
+    this.stopPromise=pending.finally(()=>{this.stopPromise=null;});
+    return this.stopPromise;
+  }
+  async _stop() {
+    this.stopping=true;this.generation++;clearTimeout(this.timer);this.timer=null;this.ready=false;this.health=null;
     const child=this.child;if (!child)return;
     this.status('STOPPING','Saving state and stopping the backend…');
     // Register before requesting shutdown: a fast graceful exit must not be
@@ -160,4 +189,4 @@ class BackendSupervisor extends EventEmitter {
   async retry() {this.retries=[];await this.stop();await this.startPromise;await this.start(this.options);}
 }
 
-module.exports={DEFAULTS,SettingsStore,normalizeSettings,visibleBounds,safeUpdateURL,trustedPage,notification,checkPort,verifyBuildIdentity,BackendSupervisor};
+module.exports={DEFAULTS,SettingsStore,OperationQueue,deferredSave,normalizeSettings,visibleBounds,safeUpdateURL,trustedPage,notification,checkPort,verifyBuildIdentity,BackendSupervisor};

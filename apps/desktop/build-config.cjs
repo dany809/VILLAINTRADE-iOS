@@ -15,6 +15,7 @@ if(!fs.existsSync(manifestPath))throw new Error('Native backend build manifest i
 const manifest=JSON.parse(fs.readFileSync(manifestPath,'utf8'));
 const windowsBuild=process.platform==='win32'||process.argv.some(value=>['--win','--windows','-w'].includes(value)||value.startsWith('--win='));
 const buildIdentity=verifyBackendManifest({manifest,backend,sourceRoot:path.resolve(__dirname,'../..'),windowsBuild});
+if(buildIdentity.application_version!==require('./package.json').version)throw new Error('Backend and desktop application versions differ. Rebuild both from the same release.');
 module.exports = {
   appId: 'com.villaintrade.desktop', productName: 'VILLAINTRADE',
   artifactName: 'VILLAINTRADE-FINAL-Setup.${ext}',

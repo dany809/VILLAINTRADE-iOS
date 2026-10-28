@@ -46,7 +46,7 @@ def build_identity():
             raise HostError('Packaged backend build identity is invalid. Reinstall a verified release; existing data was not changed.') from None
     if getattr(sys, 'frozen', False):
         raise HostError('Packaged backend build identity is missing. Reinstall a verified release; existing data was not changed.')
-    return {'application_version': '20.0.0', 'source_commit': 'development',
+    return {'application_version': '21.0.0', 'source_commit': 'development',
         'source_tree_sha256': '', 'build_id': 'development'}
 
 
@@ -120,35 +120,91 @@ def data_lease(directory: Path):
         handle.close()
 
 
+def _windows_private_sddl(sid: str, container: bool):
+    # A protected DACL containing only these two grants replaces *all* old
+    # explicit/inherited permissions. icacls /grant:r only replaces the named
+    # principals and otherwise leaves an explicit Everyone grant in place.
+    if not re.fullmatch(r'S-1-(?:[0-9]+-)*[0-9]+', sid):
+        raise HostError('Windows account identity is invalid; data permissions were not changed.')
+    inheritance = 'OICI' if container else ''
+    return f'D:P(A;{inheritance};FA;;;{sid})(A;{inheritance};FA;;;SY)'
+
+
+def _restrict_windows_paths(targets):
+    """Apply protected owner/SYSTEM DACLs through native Unicode Windows APIs.
+
+    No shell, translated account names, environment account identity, or
+    temporary broad inherited permissions are involved. Descriptor resources
+    are owned until all changes finish, including failure paths.
+    """
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    advapi = ctypes.WinDLL('advapi32', use_last_error=True)
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle.restype = wintypes.BOOL
+    kernel.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel.LocalFree.restype = ctypes.c_void_p
+    advapi.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    advapi.OpenProcessToken.restype = wintypes.BOOL
+    advapi.GetTokenInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
+                                           wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+    advapi.GetTokenInformation.restype = wintypes.BOOL
+    advapi.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR)]
+    advapi.ConvertSidToStringSidW.restype = wintypes.BOOL
+    advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.DWORD)]
+    advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW.restype = wintypes.BOOL
+    advapi.SetFileSecurityW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_void_p]
+    advapi.SetFileSecurityW.restype = wintypes.BOOL
+    token = wintypes.HANDLE()
+    sid_text = wintypes.LPWSTR()
+    descriptors = {}
+    failure = 'Windows could not protect the data folder. Choose a writable private folder and retry; no database was reset.'
+    try:
+        if not advapi.OpenProcessToken(kernel.GetCurrentProcess(), 0x0008, ctypes.byref(token)):
+            raise HostError(failure)
+        needed = wintypes.DWORD()
+        advapi.GetTokenInformation(token, 1, None, 0, ctypes.byref(needed))
+        if not 0 < needed.value <= 65536: raise HostError(failure)
+        user = ctypes.create_string_buffer(needed.value)
+        if not advapi.GetTokenInformation(token, 1, user, needed, ctypes.byref(needed)):
+            raise HostError(failure)
+        sid = ctypes.cast(user, ctypes.POINTER(ctypes.c_void_p))[0]
+        if not advapi.ConvertSidToStringSidW(sid, ctypes.byref(sid_text)):
+            raise HostError(failure)
+        for container in (False, True):
+            descriptor = ctypes.c_void_p()
+            if not advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    _windows_private_sddl(sid_text.value, container), 1, ctypes.byref(descriptor), None):
+                raise HostError(failure)
+            descriptors[container] = descriptor
+        for target, container in targets:
+            # DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION.
+            if not advapi.SetFileSecurityW(str(target), 0x80000004, descriptors[container]):
+                raise HostError(failure)
+    finally:
+        for descriptor in descriptors.values(): kernel.LocalFree(descriptor)
+        if sid_text: kernel.LocalFree(ctypes.cast(sid_text, ctypes.c_void_p))
+        if token: kernel.CloseHandle(token)
+
+
 def restrict_directory(directory: Path):
     directory.mkdir(parents=True, exist_ok=True)
     if os.name != 'nt':
         directory.chmod(0o700)
         return
-    account = os.environ.get('USERNAME', '')
-    domain = os.environ.get('USERDOMAIN', '')
-    if not account:
-        raise HostError('Windows account identity is unavailable; cannot protect the local data folder.')
-    account = domain + '\\' + account if domain else account
-    # Container inheritance flags are not file access grants. Applying the
-    # directory ACE recursively with /T strips readable inherited ACEs from
-    # existing backup files on Windows. Give every file a direct F grant and
-    # apply (OI)(CI) only to directories so newly created children inherit it.
     targets = [(directory, True)]
     for parent, folders, files in os.walk(directory, followlinks=False):
         parent = Path(parent)
-        folders[:] = [name for name in folders if not (parent / name).is_symlink()
-            and not getattr(parent / name, 'is_junction', lambda: False)()]
+        def ordinary(name):
+            path = parent / name
+            return not path.is_symlink() and not getattr(path, 'is_junction', lambda: False)()
+        folders[:] = [name for name in folders if ordinary(name)]
         targets.extend((parent / name, True) for name in folders)
-        targets.extend((parent / name, False) for name in files)
-    for target, container in targets:
-        rights = '(OI)(CI)F' if container else 'F'
-        result = subprocess.run(['icacls', str(target), '/inheritance:r', '/grant:r',
-            account + ':' + rights, 'SYSTEM:' + rights, '/C', '/L'],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
-            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-        if result.returncode:
-            raise HostError('Windows could not restrict data-folder permissions. Choose a writable private folder and retry.')
+        targets.extend((parent / name, False) for name in files if ordinary(name))
+    _restrict_windows_paths(targets)
 
 
 def ro_database(path: Path):
@@ -230,19 +286,24 @@ def verify_snapshot(directory: Path):
             if manifest.get('format') != 'VILLAINTRADE native backup v1': return False
             files = manifest['files']
             if not isinstance(files, dict) or 'villaintrade.sqlite' not in files: return False
+            expected = {'villaintrade.sqlite'} | ({'master.key'} if (directory / 'master.key').exists() else set())
+            if set(files) != expected: return False
             for name, digest in files.items():
                 if name not in ('villaintrade.sqlite', 'master.key'): return False
                 if hashlib.sha256((directory / name).read_bytes()).hexdigest() != digest: return False
             with closing(ro_database(directory / 'villaintrade.sqlite')) as db:
                 if db.execute('PRAGMA integrity_check').fetchone()[0] != 'ok': return False
                 if fingerprint(db) != manifest['logical']: return False
+            # Hash consistency alone does not prove the snapshot key decrypts
+            # the journal. Verify the same vault contract used at startup.
+            verify_existing_data(directory)
             return True
         except (OSError, sqlite3.Error) as exc:
             if attempt < 2 and _snapshot_read_is_transient(exc):
                 time.sleep(.05 * (2 ** attempt))
                 continue
             return False
-        except (ValueError, KeyError, TypeError, AttributeError):
+        except (HostError, ValueError, KeyError, TypeError, AttributeError):
             return False
     return False
 
@@ -294,14 +355,30 @@ def backup_data(directory: Path, retain=7, *, force=False):
     except BaseException:
         shutil.rmtree(destination, ignore_errors=True)
         raise
-    verified = [p for p in sorted(root.glob('native_*'), reverse=True) if verify_snapshot(p)]
-    for old in verified[max(1, retain):]: shutil.rmtree(old)
+    # Folder suffixes are random, not chronological. Retain the just-created
+    # verified snapshot even if multiple forced migrations occur on the same
+    # day, and evict older verified copies by their completion timestamps.
+    def completion(path):
+        try:
+            stamp = datetime.fromisoformat(json.loads((path / 'verification.json').read_text(encoding='utf-8-sig'))['created_utc'])
+            return stamp.timestamp() if stamp.utcoffset() is not None else float('-inf')
+        except (OSError, ValueError, KeyError, TypeError):
+            return float('-inf')
+    verified = [p for p in root.glob('native_*') if p != destination and verify_snapshot(p)]
+    verified.sort(key=lambda path: (completion(path), path.name), reverse=True)
+    for old in verified[max(1, retain)-1:]: shutil.rmtree(old)
     return {'created': True, 'verified': True, 'path': str(destination)}
 
 
 def port_available(port: int):
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            # Match asyncio's POSIX listener semantics: completed connections
+            # may leave TIME_WAIT after a graceful restart. This does not allow
+            # binding over a live listener. Windows SO_REUSEADDR has different
+            # (unsafe shared-bind) semantics and is deliberately never enabled.
+            if os.name != 'nt':
+                listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             listener.bind(('127.0.0.1', port))
     except OSError:
         raise HostError('The backend port is occupied. Close the old VILLAINTRADE backend or choose another port in desktop settings; the app will not attach to an unverified server.') from None

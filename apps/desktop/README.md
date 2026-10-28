@@ -1,47 +1,49 @@
-# VILLAINTRADE native desktop
+# VILLAINTRADE desktop
 
-This is the native shell for the newest integrated backend. Electron was selected because the complete existing Chromium/GPU interface, planetary agents and Plotly workstation can run unchanged while a managed Python sidecar handles accounts and Research30. The source-of-truth 19.2 archive remains backed up. There is no alternate mock trading backend.
+The Windows application uses Electron with one managed Python/FastAPI backend. The desktop preserves the V11 planetary renderer, Plotly charts and shared authenticated research/trading services. The native iPhone application connects to that same backend over explicitly configured private HTTPS. Real-money execution is locked in this release; paper results are simulation.
 
-## What a user installs
+## Install, launch and preserve your workspace
 
-The Windows CI/build procedure produces `VILLAINTRADE-Setup.exe`. It installs a normal Start menu/desktop shortcut, native application window and the bundled backend. Python, PowerShell and a separate localhost browser are not required to launch the installed application. WebView2 is not required because Chromium is included. HFM/MT5 still requires the actual installed broker terminal and official Windows binding.
+Install the release asset `VILLAINTRADE-FINAL-Setup.exe`, then use its normal desktop or Start menu shortcut. The installer bundles Chromium, Python and the official MetaTrader5 Python SDK. Routine operation requires no PowerShell or browser. The actual HFM/MT5 Windows terminal remains a separate dependency.
 
-On first launch, use **Choose existing data folder** to select the directory containing `villaintrade.sqlite` and the matching `master.key`. Existing source is not copied or overwritten. Alternatively, explicitly choose a new private workspace and enroll a local password/authenticator. The original Research30 study remains at the saved/default journal path; selecting a new account workspace does not create a replacement research experiment. Stop the old application/observer before opening its database here.
+Before upgrading, close the old app and retain a protected backup of the existing data directory **including its matching `master.key`**, plus the separate original Research30 journal. In Desktop settings, choose the existing directory containing `villaintrade.sqlite` and `master.key`. A new workspace is an explicit alternative, never a repair for missing/corrupt existing data. No account or research data belongs in a source export.
 
-**Desktop settings** in the native VILLAINTRADE menu controls the local port, notifications, close-to-tray and Windows login startup. The tray offers Open/Settings/Quit. Closing to the tray keeps the backend alive only when that option is enabled; Quit saves state and shuts it down. A local port collision is rejected rather than attaching to an unidentified service. Readiness checks compare a fresh sidecar nonce digest. Repeated crashes exhaust a bounded recovery budget and surface an actionable state.
+Native settings are stored in Electron's per-user VILLAINTRADE application-data directory (`desktop-settings.json`). The selected backend directory holds the application database, encryption key and verified startup backups. Research30 retains its configured journal path. The application displays the selected directory and exact embedded source/build identity. Updates and uninstall preserve these directories.
 
-The desktop keeps its full original agents, charts and workspaces. It uses normal native title-bar controls, maximize/fullscreen/zoom/keyboard editing, high-DPI Chromium rendering and saved multi-monitor placement. Offscreen positions recover when a monitor is removed. Background animation throttles when the window is hidden. The iPhone implementation does not replace any desktop artwork.
+Desktop settings controls the local port, notifications, minimize-to-tray and Windows login startup. An occupied port is rejected; choose a free port in the same settings panel to recover. Start, retry, port changes, workspace selection and quit are serialized. Close-to-tray deliberately keeps monitoring running; **Quit** saves state and stops the backend. The OS database lease and desktop single-instance lock prevent competing local writers. Bounded recovery restarts a crashed managed backend and stops retrying after repeated failures.
 
-The installed Electron session has no Phantom extension. **Open wallet workspace in browser** opens only the verified loopback app URL in the user's browser; authenticate there and use the installed Phantom extension. The same backend receives the public-address connection. No wallet signing keys enter Electron or the AI prompts. This optional browser workflow is distinct from starting the desktop application.
+Window position is saved across displays; lost-display positions recover. Movement/resizing batches preference writes and flushes the last placement on quit. GPU effects and original artwork are retained; background rendering throttles when hidden.
 
-## Security and storage
+## Accounts and secure login
 
-The renderer has context isolation and sandbox enabled, no Node integration, no webview attachment, no arbitrary popups or permissions. Native IPC accepts only the app's main frame and a narrow allowlist. Data-directory selection and OS settings are restricted to the native settings document. External links use a small official HTTPS host allowlist; the optional wallet action accepts no caller-supplied URL. Provider/account secrets remain in the backend vault; desktop settings contain no broker passwords or API keys. Session tokens are ephemeral browser-session values, never forwarded through notification IPC.
+For HFM, open the intended 64-bit terminal under the same Windows user, sign in there, then attach it in Wallet & Brokers. Native Browse selects `terminal64.exe` explicitly. Broker Diagnostics tests read-only SDK/account/position/history/instrument access. Inspect exact diagnostic stages if attachment fails. A packaged SDK import test does not prove connection to your actual terminal/account.
 
-Startup backups, backend ownership, protected data permissions and parent-death recovery are handled by `backend_host.py`. Program updates/uninstall preserve user data and keys. The NSIS installer is per user and Windows packaging refuses a Linux sidecar or a mismatched build manifest.
+**Remember me on this device** is opt-in. Windows DPAPI stores an opaque, revocable credential, not your password. Restart restores monitoring access; sensitive changes still require fresh authentication and configured 2FA. Logout removes remembered access. If OS secure storage is unavailable, use normal login; there is no plaintext fallback. Windows Hello is not implemented.
 
-Automatic updates are disabled unless the build has an explicit HTTPS feed, publisher and Windows code-signing identity. The updater does not download automatically or install on exit. An available update requires user confirmation, download/signature validation against the configured publisher, then another explicit install choice after graceful backend shutdown. Builds without those release credentials report the blocker and download nothing. Installer behavior, OS notifications, autostart and publisher-signature acceptance still need target Windows validation.
+Phantom connection starts in the in-app wallet dialog. Electron cannot use the Chrome extension itself. Explicit **Authorize with Phantom** opens the official installed extension's approval surface through a short-lived capability handoff, then returns focus. Only the authenticated app claims the public address and reads confirmed RPC balances. No keys, seeds, transaction signatures or automatic transfers are requested. Disconnecting monitoring and revoking Phantom Connected Apps permission are distinct actions.
 
-## Engineer build commands
+## Updates and recovery
 
-Run these commands on **Windows x64** with Python 3.12 and Node 22 or later. No Apple credentials or broker keys belong in source/build configuration.
+Automatic updates are disabled unless a trusted build configures an HTTPS feed, expected publisher and matching Windows signing identity. Downloads and installation require confirmation; the backend stops before installation. Unsigned releases must be downloaded from the authenticated private repository and checked against the published SHA-256 manifest. Do not describe an unsigned installer as publisher verified.
+
+To roll back, close the app, preserve the current workspace, reinstall the previous trusted installer, and use a matching verified pre-upgrade database/key backup if its schema is incompatible. Never combine a database with a different key or replace the original Research30 journal with a new experiment.
+
+## Reproducible Windows build
+
+Use Windows x64, Python 3.12 x64 and Node.js 22 or newer, then run from the source root:
 
 ```powershell
-python -m venv .venv-final
-.\.venv-final\Scripts\python.exe -m pip install -r requirements-final.txt -r packaging\backend\requirements-build.txt
-.\.venv-final\Scripts\python.exe scripts\build-backend.py
-cd apps\desktop
-npm ci
-npm test
-npm run build:win
+powershell -ExecutionPolicy Bypass -File scripts\Build-Windows.ps1
 ```
 
-Read the root Windows build workflow/documentation for the exact optional MT5 build dependency and code-signing secret names. Signing is an external release step, not a fabricated checked-in certificate. Set `VT_UPDATE_URL`, `VT_UPDATE_PUBLISHER` and `CSC_LINK`/`WIN_CSC_LINK` only in a trusted signing build if enabling automatic updates. The release publisher must match the Authenticode certificate; signing passwords remain CI secrets. The backend build manifest must be regenerated after any binary change.
+The script installs pinned Python/build/MetaTrader5 dependencies, uses npm lockfiles, builds the mobile assets bundled into the backend, runs the complete backend and desktop tests, freezes the current backend and validates its actual native SDK import/restart behavior before NSIS packaging. The output is `apps\desktop\dist\VILLAINTRADE-FINAL-Setup.exe`.
 
-For development, install the same dependencies, set `VT_PYTHON` to the intended Python executable and run `npm start`. The shell starts `backend_host.py` automatically. On Linux, `npm run build:linux` makes a native unpacked preview with the actual Linux sidecar; it does not produce a Windows installer. This environment built that Linux preview and ran the actual native app under dummy Xorg. A Windows installer cannot truthfully be produced here from the Linux Python binary.
+The Windows CI workflow additionally exercises the actual installed application, installer-created shortcut, Unicode/spaced paths, reinstall and uninstall preservation on a disposable Windows runner. Its exact commit and evidence files establish which checks passed. Code signing needs an owner-controlled certificate in encrypted CI secrets; no signing certificate is included in source. A Linux build cannot produce the supported Windows MT5 executable.
 
-## Verification
+Backend packaging records exact input and payload hashes. Packaging refuses changed source, modified or unlisted payload files, links escaping the payload, incompatible application versions and a non-Windows backend. Installed readiness verifies both the process nonce and embedded build identity.
 
-`npm test` exercises private settings, port collision, navigation/update boundaries, multi-monitor recovery, fresh/source-only notifications and real managed-process readiness/shutdown/crash behavior with an explicitly engineering-only child fixture. `node test/electron-smoke.cjs` launches actual Electron against an isolated actual Python backend. Its report is `docs/DESKTOP_NATIVE_E2E.json` at the repository root. It covers real password/2FA, the original six planets, nine workspaces, native settings and real backend shutdown. It never submits financial transactions.
+## Tests and remaining provider/device checks
 
-On Linux the acceptance script needs an X server; this executor uses `DISPLAY=:91` with the installed dummy Xorg driver. The script supplies `--no-sandbox` only for the managed headless test executor. Production BrowserWindow sandbox remains enabled and the normal launch command does not add that switch. Windows compilation, NSIS installation/rollback, actual MT5 authentication, Windows login startup and native notification delivery remain externally unverified.
+`npm test` exercises settings, workspace serialization, secure remembered credentials, navigation, payload integrity and actual engineering child-process startup/shutdown/crash scenarios. `node test/electron-smoke.cjs` launches real Electron and an isolated real backend, covers password/2FA, six planets, nine workspaces, journal persistence, crash recovery, occupied-port recovery, native preferences and graceful shutdown. It records measured startup, health request latency and Electron process memory. The Windows run also verifies real DPAPI remember-me and restart/logout.
+
+`packaging/backend/smoke_windows_installer.ps1` is restricted to disposable GitHub Windows runners and refuses pre-existing registered installations. It installs the actual artifact, launches a copied installer shortcut using an isolated profile, runs the native UI checks, reinstalls/uninstalls and verifies fixture data preservation. These are software/packaging acceptance checks, not evidence of an owner's HFM account, provider AI quota, Phantom approval, physical-device behavior or profitability. Refer to the current release verification table for those exact acceptance states.

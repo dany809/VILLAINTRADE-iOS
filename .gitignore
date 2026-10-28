@@ -25,3 +25,13 @@ apps/mobile/build/
 
 # Optional Linux binary preview is delivered in the ZIP, not committed to Git.
 previews/linux/*.tar.gz
+
+# Rebuilt and verified by CI; private data never belongs in generated assets.
+apps/mobile/dist/
+packaging/backend/build-info/
+release/
+*-unit-tests.xml
+
+# Capacitor rebuilds these from the locked mobile sources during ios:sync.
+apps/mobile/ios/App/App/public/
+apps/mobile/ios/App/App/capacitor.config.json

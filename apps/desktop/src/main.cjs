@@ -3,13 +3,16 @@ const {app,BrowserWindow,Menu,Tray,Notification,ipcMain,dialog,shell,screen,sess
 const fs = require('node:fs');
 const path = require('node:path');
 const {pathToFileURL} = require('node:url');
-const {SettingsStore,visibleBounds,safeUpdateURL,notification,BackendSupervisor} = require('./core.cjs');
+const {SettingsStore,OperationQueue,deferredSave,visibleBounds,safeUpdateURL,notification,BackendSupervisor} = require('./core.cjs');
 const {RememberedLogin}=require('./remembered-login.cjs');
 const sourceRoot = path.resolve(__dirname,'../../..');
 const localFiles = ['startup.html','settings.html'].map(n=>path.join(__dirname,n));
 const externalHosts = new Set(['console.groq.com','platform.openai.com','ollama.com','www.metatrader5.com','tailscale.com']);
-let mainWindow,settingsWindow,tray,store,backend,rememberedLogin,quitting=false,quitPromise=null,lastStatus={phase:'WAITING',detail:'Select the preserved data folder, or create a new private local workspace.'};
+let mainWindow,settingsWindow,tray,store,backend,rememberedLogin,quitting=false,exitAuthorized=false,quitPromise=null,lastStatus={phase:'WAITING',detail:'Select the preserved data folder, or create a new private local workspace.'};
 const notificationSeen = new Set();
+const operations=new OperationQueue();let boundsSave;
+function mutate(task){if(quitting)return Promise.reject(new Error('VILLAINTRADE is shutting down. Wait until it closes before starting it again.'));return operations.run(task);}
+
 function iconPath(){return app.isPackaged ? path.join(process.resourcesPath,'app-icon.png') : path.join(sourceRoot,'assets/branding/app-icon.png');}
 function localPage(sender) {const value=sender.getURL().split('#')[0];return localFiles.some(p=>pathToFileURL(p).href===value);}
 function senderAllowed(event, requireLocal=false) {
@@ -114,15 +117,15 @@ async function checkUpdates(){
   const result=await autoUpdater.checkForUpdates();
   if(!result?.isUpdateAvailable){await dialog.showMessageBox(mainWindow,{type:'info',message:'VILLAINTRADE is up to date.'});return {available:false,configured:true};}
   const choice=await dialog.showMessageBox(mainWindow,{type:'info',buttons:['Later','Download verified update'],defaultId:0,cancelId:0,message:'VILLAINTRADE '+result.updateInfo.version+' is available.',detail:'The downloaded Windows installer must match the configured publisher signature. Your database and keys remain outside the program directory.'});
-  if(choice.response===1){await autoUpdater.downloadUpdate();const answer=await dialog.showMessageBox(mainWindow,{buttons:['Later','Save state and install'],defaultId:0,cancelId:0,message:'The signed update is ready.'});if(answer.response===1){quitting=true;await backend?.stop();autoUpdater.quitAndInstall(false,true);}}
+  if(choice.response===1){await autoUpdater.downloadUpdate();const answer=await dialog.showMessageBox(mainWindow,{buttons:['Later','Save state and install'],defaultId:0,cancelId:0,message:'The signed update is ready.'});if(answer.response===1){quitting=true;boundsSave?.flush();try{await operations.run(()=>backend?.stop());}catch(error){quitting=false;throw error;}exitAuthorized=true;autoUpdater.quitAndInstall(false,true);}}
   return {available:true,configured:true,version:result.updateInfo.version};
 }
 function ipc(){
   ipcMain.handle('vt:get',event=>{senderAllowed(event);return {settings:store.value,status:lastStatus,platform:process.platform,packaged:app.isPackaged,version:app.getVersion(),backendReady:!!backend?.ready,backendProcessId:backend?.child?.pid||null,backendIdentity:backend?.health?.build_identity||null,expectedBackendIdentity:app.isPackaged?require('../package.json').villaintradeBackend:null,rememberedLogin:rememberedLogin.status()};});
-  ipcMain.handle('vt:settings',async(event,changes)=>{senderAllowed(event,true);if(!changes||Object.keys(changes).some(k=>!['port','notifications','closeToTray','launchAtLogin'].includes(k)))throw new Error('Unknown native setting.');const oldPort=store.value.port;store.save(changes);updateLoginItem();if(oldPort!==store.value.port&&backend?.child)await restartBackend();return store.value;});
-  ipcMain.handle('vt:select-data',async(event,existing)=>{senderAllowed(event,true);if(typeof existing!=='boolean')throw new Error('Invalid data selection.');return selectData(existing);});
-  ipcMain.handle('vt:start',async event=>{senderAllowed(event,true);if(!store.value.dataDir)throw new Error('Choose the original data directory or a new private workspace first.');await launchBackend();return {ready:!!backend?.ready};});
-  ipcMain.handle('vt:retry',async event=>{senderAllowed(event,true);await restartBackend();return {ready:!!backend?.ready};});
+  ipcMain.handle('vt:settings',async(event,changes)=>{senderAllowed(event,true);if(!changes||Object.keys(changes).some(k=>!['port','notifications','closeToTray','launchAtLogin'].includes(k)))throw new Error('Unknown native setting.');return mutate(async()=>{const oldPort=store.value.port;store.save(changes);updateLoginItem();if(oldPort!==store.value.port&&backend)await restartBackend();return store.value;});});
+  ipcMain.handle('vt:select-data',async(event,existing)=>{senderAllowed(event,true);if(typeof existing!=='boolean')throw new Error('Invalid data selection.');return mutate(()=>selectData(existing));});
+  ipcMain.handle('vt:start',async event=>{senderAllowed(event,true);return mutate(async()=>{if(!store.value.dataDir)throw new Error('Choose the original data directory or a new private workspace first.');await launchBackend();return {ready:!!backend?.ready};});});
+  ipcMain.handle('vt:retry',async event=>{senderAllowed(event,true);return mutate(async()=>{await restartBackend();return {ready:!!backend?.ready};});});
   ipcMain.handle('vt:updates',async event=>{senderAllowed(event,true);return checkUpdates();});
   ipcMain.handle('vt:open-settings',event=>{senderAllowed(event);openSettings();return true;});
   ipcMain.handle('vt:open-browser',event=>{senderAllowed(event);return openWalletBrowser();});
@@ -156,13 +159,14 @@ else {
     session.defaultSession.setPermissionCheckHandler(()=>false);
     mainWindow=makeWindow(visibleBounds(store.value.windowBounds,screen.getAllDisplays()));
     mainWindow.on('close',event=>{if(!quitting&&store.value.closeToTray&&tray){event.preventDefault();mainWindow.hide();}});
-    mainWindow.on('resize',()=>{if(!mainWindow.isMaximized()&&!mainWindow.isFullScreen())store.save({windowBounds:mainWindow.getBounds()});});
-    mainWindow.on('move',()=>{if(!mainWindow.isMaximized()&&!mainWindow.isFullScreen())store.save({windowBounds:mainWindow.getBounds()});});
+    boundsSave=deferredSave(value=>{try{store.save(value);}catch{sendStatus({phase:'SETTINGS_ERROR',detail:'Window placement could not be saved. Check available disk space and desktop settings permissions.'});}});
+    const saveBounds=()=>{if(!mainWindow.isMaximized()&&!mainWindow.isFullScreen())boundsSave.schedule({windowBounds:mainWindow.getBounds()});};
+    mainWindow.on('resize',saveBounds);mainWindow.on('move',saveBounds);
     ipc();await mainWindow.loadFile(path.join(__dirname,'startup.html'));menu();
     try {const image=nativeImage.createFromPath(iconPath()).resize({width:24,height:24});tray=new Tray(image);tray.setToolTip('VILLAINTRADE');tray.setContextMenu(Menu.buildFromTemplate([{label:'Open VILLAINTRADE',click:showMain},{label:'Desktop settings',click:openSettings},{type:'separator'},{label:'Quit and stop backend',click:()=>app.quit()}]));tray.on('double-click',showMain);}catch{tray=null;}
-    updateLoginItem();await launchBackend();
+    updateLoginItem();await mutate(launchBackend);
   }).catch(showSafeError);
   app.on('window-all-closed',()=>{if(!store?.value.closeToTray||!tray)app.quit();});
   app.on('activate',showMain);
-  app.on('before-quit',event=>{if(quitting)return;event.preventDefault();if(quitPromise)return;quitPromise=(async()=>{quitting=true;try{await backend?.stop();}catch(error){quitting=false;quitPromise=null;showSafeError(error);return;}tray?.destroy();app.quit();})();});
+  app.on('before-quit',event=>{if(exitAuthorized)return;event.preventDefault();if(quitPromise)return;quitPromise=(async()=>{quitting=true;try{boundsSave?.flush();await operations.run(()=>backend?.stop());}catch(error){quitting=false;quitPromise=null;showSafeError(error);return;}tray?.destroy();exitAuthorized=true;app.quit();})();});
 }

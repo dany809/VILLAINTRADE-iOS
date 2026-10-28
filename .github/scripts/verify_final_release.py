@@ -121,11 +121,18 @@ def verify_run(run, jobs, repository, workflow, required_jobs):
     return run['head_sha']
 
 
-def verify_junit(path, minimum=772):
+def verify_junit(path, minimum=772, allow_direct_cases=False):
     raw=Path(path).read_bytes()
     require(b'<!DOCTYPE' not in raw.upper() and b'<!ENTITY' not in raw.upper(), 'JUnit DTD/entity not allowed')
     root=ET.fromstring(raw)
     suites=[s for s in root.iter('testsuite') if not list(s.iterfind('testsuite'))]
+    if not suites and allow_direct_cases:
+        # Node22's official JUnit reporter writes direct testcase children,
+        # without synthetic testsuite totals. Inspect every actual case.
+        cases=list(root)
+        require(root.tag=='testsuites' and len(cases)>=minimum and all(c.tag=='testcase' and c.get('name') for c in cases), 'Invalid direct JUnit cases')
+        require(not any(c.tag in ('failure','error','skipped') for case in cases for c in case), 'Unit failure/error/skip blocks release')
+        return {'tests':len(cases),'failures':0,'errors':0,'skipped':0}
     require(bool(suites), 'No backend JUnit suites')
     summary={k:sum(int(s.attrib[k]) for s in suites) for k in ('tests','failures','errors','skipped')}
     cases=list(root.iter('testcase'))
@@ -152,7 +159,8 @@ def verify_native(report, *, installed):
     require(report.get('provider_credentials_used') is False, 'Native acceptance used real provider credentials')
     for name in ('villaintrade.sqlite','master.key'):
         require(SHA.fullmatch(report.get('backend_files_sha256',{}).get(name,'')), 'Missing preserved native fixture hash')
-    required=('Actual Windows safeStorage/DPAPI encrypts', 'A real Windows application restart restores',
+    require(report.get('version')=='21.0.0' and report.get('metrics',{}).get('crash_recovery_instance_changed') is True, 'Native version or proven crash identity missing')
+    required=('Actual native port setting rejects an occupied port', 'Actual Windows safeStorage/DPAPI encrypts', 'A real Windows application restart restores',
               'Explicit native logout revokes/removes', 'An actual backend process crash recovers')
     require(all(any(check.startswith(prefix) for check in report['checks']) for prefix in required),
             'Native secure-session/crash recovery acceptance missing')
@@ -176,6 +184,7 @@ def verify_windows_payload(root, windows_commit, checkout, minimum=772, final_co
         'BUILD-MANIFEST.json','WINDOWS_SIDECAR_SMOKE.json','DESKTOP_NATIVE_E2E.json',
         'WINDOWS_INSTALLED_E2E.json','WINDOWS_INSTALLER_ACCEPTANCE.json')}
     build=manifests['BUILD-MANIFEST.json'];identity=build.get('build_identity',{})
+    require(identity.get('application_version')=='21.0.0', 'Unexpected application version')
     require(build.get('platform')=='Windows' and build.get('windows_compiled') is True
             and build.get('source_unchanged_during_build') is True, 'Actual stable Windows freeze was not verified')
     require(identity.get('source_commit')==windows_commit, 'Frozen backend commit differs from successful Windows run')
@@ -236,6 +245,10 @@ def verify_windows_payload(root, windows_commit, checkout, minimum=772, final_co
             and acceptance.get('journal_fixture_sha256')==installed.get('journal_fixture_sha256'), 'Installed preservation hashes disagree')
     require(acceptance.get('authenticode_status') in ('Valid','NotSigned')
             and acceptance.get('publisher_signed') is (acceptance['authenticode_status']=='Valid'), 'Invalid installer signing evidence')
+    require(type(acceptance.get('shortcut_start_to_backend_ms')) in (int,float) and acceptance['shortcut_start_to_backend_ms']>0,
+            'Actual installed shortcut startup timing missing')
+    for prefix in ('Actual installer shortcut starts its window', 'Closing the shortcut-launched window leaves no orphaned'):
+        require(any(check.startswith(prefix) for check in acceptance.get('checks',[])), 'Installed shortcut/orphan acceptance missing')
     audits={}
     for name in ('WINDOWS_MOBILE_NPM_AUDIT.json','WINDOWS_DESKTOP_NPM_AUDIT.json'):
         audit=read_json(unique(root,name));counts=audit.get('metadata',{}).get('vulnerabilities',{})
@@ -244,7 +257,8 @@ def verify_windows_payload(root, windows_commit, checkout, minimum=772, final_co
         require(audit.get('vulnerabilities')=={}, 'Dependency audit findings disagree with zero totals')
         audits[name]=counts
     return {'installer':installer.name,'installer_sha256':file_sha(installer),'installer_bytes':installer.stat().st_size,
-            'backend':junit,'build_identity':identity,'authenticode_status':acceptance['authenticode_status'],
+            'backend':junit,'desktop_tests':verify_junit(unique(root,'desktop-unit-tests.xml'),minimum=33,allow_direct_cases=True),
+            'mobile_tests':verify_junit(unique(root,'mobile-unit-tests.xml'),minimum=49),'build_identity':identity,'authenticode_status':acceptance['authenticode_status'],
             'native_sdk':sdk,'npm_audits':audits,'financial_transactions':0}
 
 

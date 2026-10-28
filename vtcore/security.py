@@ -215,32 +215,40 @@ class Security:
                        (hashlib.sha256(token.encode()).hexdigest(), now, expires, now, row['enabled']))
         return {'token': token, 'expires_at': expires, 'two_factor': bool(row['enabled']), 'fresh_auth': True}
 
-    def verify(self, token: str, require_2fa=False, require_fresh=False):
+    def _verify_in(self, db, token: str, require_2fa=False, require_fresh=False):
+        """Validate in the caller's transaction so revocation and privileged
+        mutations have one serialization point. Does not start/commit a DB.
+        """
         if not isinstance(token, str) or not 20 <= len(token) <= 128:
             raise SecurityError('Authentication required.')
         now = time.time()
         digest = hashlib.sha256(token.encode()).hexdigest()
-        with _connect(self.db_path) as db:
-            row = db.execute('SELECT * FROM auth_sessions WHERE hash=?', (digest,)).fetchone()
-            if not row or row['revoked'] or row['expires'] <= now or row['last_used'] < now - 1200:
-                raise SecurityError('Session expired or invalid.')
-            remembered = db.execute('SELECT device_hash FROM auth_device_sessions WHERE session_hash=?', (digest,)).fetchone()
-            if remembered:
-                device = db.execute('SELECT revoked,expires FROM auth_devices WHERE hash=?', (remembered['device_hash'],)).fetchone()
-                if not device or device['revoked'] or device['expires'] <= now:
-                    raise SecurityError('Remembered device expired or revoked. Sign in again.')
-            if require_fresh and (remembered or now - row['created'] > 300):
-                raise SecurityError('Fresh password authentication is required for this action.')
-            if require_2fa and not row['two_factor']:
-                raise SecurityError('Confirmed two-factor authentication is required for this action.')
-            db.execute('UPDATE auth_sessions SET last_used=? WHERE hash=?', (now, digest))
+        row = db.execute('SELECT * FROM auth_sessions WHERE hash=?', (digest,)).fetchone()
+        if not row or row['revoked'] or row['expires'] <= now or row['last_used'] < now - 1200:
+            raise SecurityError('Session expired or invalid.')
+        remembered = db.execute('SELECT device_hash FROM auth_device_sessions WHERE session_hash=?', (digest,)).fetchone()
+        if remembered:
+            device = db.execute('SELECT revoked,expires FROM auth_devices WHERE hash=?', (remembered['device_hash'],)).fetchone()
+            if not device or device['revoked'] or device['expires'] <= now:
+                raise SecurityError('Remembered device expired or revoked. Sign in again.')
+        if require_fresh and (remembered or now - row['created'] > 300):
+            raise SecurityError('Fresh password authentication is required for this action.')
+        if require_2fa and not row['two_factor']:
+            raise SecurityError('Confirmed two-factor authentication is required for this action.')
         return {'session_id': digest, 'two_factor': bool(row['two_factor']), 'expires_at': row['expires'], 'remembered_device': bool(remembered), 'fresh_auth': not remembered and now - row['created'] <= 300}
+
+    def verify(self, token: str, require_2fa=False, require_fresh=False):
+        with _connect(self.db_path) as db:
+            result = self._verify_in(db, token, require_2fa, require_fresh)
+            db.execute('UPDATE auth_sessions SET last_used=? WHERE hash=?', (time.time(), result['session_id']))
+        return result
 
     def enable_totp(self, token: str, code: str):
         self.verify(token, require_fresh=True)
         now = time.time()
         with _connect(self.db_path) as db:
             db.execute('BEGIN IMMEDIATE')
+            self._verify_in(db, token, require_fresh=True)
             row = db.execute('SELECT * FROM auth_admin WHERE id=1').fetchone()
             if row['enabled']:
                 raise SecurityError('Two-factor authentication already enabled.')
@@ -259,6 +267,8 @@ class Security:
         """
         self.verify(token, require_fresh=True)
         with _connect(self.db_path) as db:
+            db.execute('BEGIN IMMEDIATE')
+            self._verify_in(db, token, require_fresh=True)
             row = db.execute('SELECT totp,enabled FROM auth_admin WHERE id=1').fetchone()
         if not row or row['enabled']:
             raise SecurityError('Two-factor enrollment is already complete or unavailable.')
@@ -269,10 +279,13 @@ class Security:
         current = self.verify(token)
         now = time.time()
         with _connect(self.db_path) as db:
-            rows = db.execute('SELECT hash,created,expires,last_used,two_factor,revoked FROM auth_sessions ORDER BY created DESC LIMIT 100').fetchall()
+            rows = db.execute('''SELECT s.*, m.device_hash, d.revoked AS device_revoked, d.expires AS device_expires
+                FROM auth_sessions s LEFT JOIN auth_device_sessions m ON m.session_hash=s.hash
+                LEFT JOIN auth_devices d ON d.hash=m.device_hash ORDER BY s.created DESC LIMIT 100''').fetchall()
         return [{'session_id': r['hash'], 'created_at': r['created'], 'expires_at': r['expires'],
                  'last_used': r['last_used'], 'two_factor': bool(r['two_factor']),
-                 'active': not r['revoked'] and r['expires'] > now and r['last_used'] >= now - 1200,
+                 'active': not r['revoked'] and r['expires'] > now and r['last_used'] >= now - 1200
+                    and (not r['device_hash'] or (r['device_revoked'] == 0 and r['device_expires'] > now)),
                  'current': r['hash'] == current['session_id']} for r in rows]
 
     def revoke_session(self, token: str, session_id: str):
@@ -280,6 +293,8 @@ class Security:
         if not re.fullmatch(r'[0-9a-f]{64}', session_id or ''):
             raise SecurityError('Invalid session identifier.')
         with _connect(self.db_path) as db:
+            db.execute('BEGIN IMMEDIATE')
+            self._verify_in(db, token, require_2fa=True, require_fresh=True)
             db.execute('UPDATE auth_sessions SET revoked=1 WHERE hash=?', (session_id,))
             db.execute('UPDATE auth_devices SET revoked=1 WHERE hash IN (SELECT device_hash FROM auth_device_sessions WHERE session_hash=?)', (session_id,))
 
@@ -292,6 +307,8 @@ class Security:
     def revoke_all(self, token: str):
         self.verify(token, require_2fa=True, require_fresh=True)
         with _connect(self.db_path) as db:
+            db.execute('BEGIN IMMEDIATE')
+            self._verify_in(db, token, require_2fa=True, require_fresh=True)
             db.execute('UPDATE auth_sessions SET revoked=1')
             db.execute('UPDATE auth_devices SET revoked=1')
 
@@ -312,13 +329,9 @@ class Security:
             # Revocation and credential minting have one serialization point.
             # A prior verify cannot authorize enrollment after logout/revoke-all.
             db.execute('BEGIN IMMEDIATE')
-            issuer = db.execute('SELECT * FROM auth_sessions WHERE hash=?', (hashlib.sha256(token.encode()).hexdigest(),)).fetchone()
-            remembered = db.execute('SELECT 1 FROM auth_device_sessions WHERE session_hash=?', (hashlib.sha256(token.encode()).hexdigest(),)).fetchone()
             admin = db.execute('SELECT enabled FROM auth_admin WHERE id=1').fetchone()
+            self._verify_in(db, token, require_fresh=True, require_2fa=bool(admin and admin['enabled']))
             now = time.time()
-            if (not issuer or issuer['revoked'] or issuer['expires'] <= now or issuer['last_used'] < now - 1200
-                    or now - issuer['created'] > 300 or remembered or (admin and admin['enabled'] and not issuer['two_factor'])):
-                raise SecurityError('Fresh password and configured two-factor authentication are required to remember this device.')
             db.execute('INSERT INTO auth_devices VALUES(?,?,?,?,0)', (digest, now, expires, now))
         return {'device_token': credential, 'expires_at': expires, 'two_factor': False}
 
@@ -352,6 +365,8 @@ class Security:
             raise SecurityError('Invalid remembered device.')
         digest = hashlib.sha256(device_token.encode()).hexdigest()
         with _connect(self.db_path) as db:
+            db.execute('BEGIN IMMEDIATE')
+            self._verify_in(db, token)
             db.execute('UPDATE auth_devices SET revoked=1 WHERE hash=?', (digest,))
             db.execute('UPDATE auth_sessions SET revoked=1 WHERE hash IN (SELECT session_hash FROM auth_device_sessions WHERE device_hash=?)', (digest,))
         return {'revoked': True}
