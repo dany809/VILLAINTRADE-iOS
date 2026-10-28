@@ -124,6 +124,7 @@ def payload(tmp_path):
                        'application_version':version,'source_commit':commit,'page_errors':[],'provider_credentials_used':False,'financial_transactions':0,'build_identity':identity}
                    for key,version,commit in [('old_application','20.0.0','3bb38979b3213430f6accdc2f721f0bcdf250974'),('new_application','21.0.0',HEAD)]}
     preserved={'passed':True,'byte_preservation_before_launch':True,'encrypted_fixture_decrypted':True,'synthetic_research_only':True,
+               'backend_preferences_preserved':True,'preserved_preference_keys':['research19_path','watchlist'],
                'original_database_sha256':'b'*64,'master_key_sha256':'c'*64,'research30_sha256':'e'*64}
     acceptance['version_upgrade']={'performed':True,'from_version':'20.0.0','to_version':'21.0.0',
         'previous_installer_sha256':'42c6761c22a525b5f1f8834fa495fca55e40b2d175989fa1839c317c69037092','private_fixture_data_uploaded':False,
@@ -306,6 +307,7 @@ def test_old_weaker_native_evidence_is_rejected(payload,file,field):
  ('old_application','source_commit','0'*40),('new_application','source_commit','0'*40),('new_application','passed',False),
  ('new_application','remembered_session_preserved',False),('new_application','graceful_shutdown_verified',False),('new_application','backend_process_exited',False),('old_application','live_execution_disabled',False),('old_application','remembered_credential_saved',False),
  ('before_launch','byte_preservation_before_launch',False),('recovered','encrypted_fixture_decrypted',False),('recovered','master_key_sha256','0'*64),
+ ('recovered','backend_preferences_preserved',False),('recovered','preserved_preference_keys',['watchlist']),
 ])
 def test_previous_version_upgrade_cannot_be_claimed_from_incomplete_evidence(payload,section,field,value):
     root,checkout=payload;report=gate.read_json(root/'WINDOWS_INSTALLER_ACCEPTANCE.json')

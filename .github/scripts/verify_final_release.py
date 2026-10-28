@@ -267,6 +267,9 @@ def verify_windows_payload(root, windows_commit, checkout, minimum=772, final_co
     require(before.get('passed') is True and before.get('byte_preservation_before_launch') is True
             and recovered.get('passed') is True and recovered.get('encrypted_fixture_decrypted') is True
             and recovered.get('synthetic_research_only') is True, 'Upgrade workspace preservation was not verified')
+    require(recovered.get('backend_preferences_preserved') is True
+            and recovered.get('preserved_preference_keys')==['research19_path','watchlist'],
+            'Upgrade lost or did not verify original backend preferences')
     for key in ('original_database_sha256','master_key_sha256','research30_sha256'):
         require(SHA.fullmatch(before.get(key,'')) and recovered.get(key)==before[key], 'Upgrade preservation digest mismatch: '+key)
     audits={}
