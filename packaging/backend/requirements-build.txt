@@ -1,3 +1,6 @@
 # Build host only. PyInstaller is platform-specific: Windows builds require Windows.
 PyInstaller==6.22.3
 pyinstaller-hooks-contrib==2026.9
+
+# The MT5 native C API imports NumPy dynamically; pin the verified Windows wheel.
+numpy==2.5.4; sys_platform == "win32"

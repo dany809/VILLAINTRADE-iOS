@@ -26,7 +26,7 @@ PRIVATE_NAMES = {'master.key', 'remote-access.json', 'caddyfile.tailnet', 'deskt
 PRIVATE_SUFFIXES = {'.key', '.p8', '.p12', '.pfx', '.mobileprovision', '.provisionprofile', '.cer',
     '.crt', '.pem', '.sqlite', '.sqlite3', '.db', '.pyc'}
 # The strict Stage23 preservation test reads this historical hash fixture.
-REQUIRED_HISTORICAL = {'STAGE23_BACKEND_HASHES.txt'}
+REQUIRED_HISTORICAL = {'STAGE23_BACKEND_HASHES.txt', 'docs/PRE_STABILIZATION_BACKEND_HASHES.txt'}
 
 
 def digest(value: bytes) -> str:
