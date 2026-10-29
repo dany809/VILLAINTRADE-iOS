@@ -65,9 +65,33 @@ FEED_ERRORS = {
 }
 
 
+VALIDATION_ERRORS = {
+    'number_invalid': ('The provider returned a missing, non-finite or out-of-range numeric value.',
+                       'Compare the rejected field with the provider’s instrument or account response. A missing or zero price is not a usable quote; invalid account values are not replaced with defaults.'),
+    'timestamp_invalid': ('The provider returned an invalid market timestamp.',
+                          'Check feed identifies the timestamp failure. No timestamp was replaced with the computer receipt time.'),
+    'timestamp_timezone_missing': ('The provider timestamp has no timezone.',
+                                   'The feed must provide a timezone-aware timestamp; a timezone is not inferred.'),
+    'timestamp_in_future': ('The provider market timestamp is ahead of this computer’s UTC clock.',
+                            'Check provider_timestamp, observed_at and clock_skew_seconds. In Windows Date & time, verify automatic time and Sync now. If the clock is correct, report the MT5 timestamp discrepancy; do not shift timestamps or disable validation.'),
+    'quote_crossed': ('The provider ask price is below its bid price.',
+                      'Compare this instrument’s bid and ask in the terminal. The crossed quote is rejected; no replacement price was invented.'),
+    'quote_shape_invalid': ('The provider tick is missing required quote or timestamp fields.',
+                            'Run Check feed and report the safe diagnostic with the selected instrument. No price or timestamp was invented.'),
+    'candle_shape_invalid': ('The provider candle response is incomplete or malformed.',
+                             'The historical response is missing required candle fields or has an invalid series shape. Report the safe diagnostic and selected instrument.'),
+    'candle_order_invalid': ('The provider candles contain duplicate or out-of-order timestamps.',
+                             'The historical series is rejected rather than silently reordering or dropping conflicting observations.'),
+    'candle_geometry_invalid': ('The provider candle high/low does not contain its open/close.',
+                                'The historical prices fail OHLC validation. Compare the instrument history in MT5; invalid candles are not repaired with invented prices.'),
+}
+VALIDATION_FIELDS = frozenset(('bid', 'ask', 'timestamp', 'open', 'high', 'low', 'close', 'volume', 'candles'))
+
+
 class BrokerError(RuntimeError):
     """Internal cause plus a fixed, credential-safe public diagnostic."""
-    def __init__(self, message, *, code=None, provider_status=None, sdk_code=None, diagnostic_stage=None, retryable=None, retry_after=None):
+    def __init__(self, message, *, code=None, provider_status=None, sdk_code=None, diagnostic_stage=None, retryable=None, retry_after=None,
+                 validation_reason=None, validation_field=None, provider_timestamp=None, observed_at=None):
         super().__init__(message)
         if code is None:
             text = str(message)
@@ -90,19 +114,34 @@ class BrokerError(RuntimeError):
         self.code = code if code in FEED_ERRORS else 'PROVIDER_DATA_INVALID'
         self.provider_status = provider_status if isinstance(provider_status, int) and 100 <= provider_status <= 599 else None
         self.sdk_code = sdk_code if isinstance(sdk_code, int) and not isinstance(sdk_code, bool) else None
-        self.diagnostic_stage = diagnostic_stage if diagnostic_stage in ('module', 'path', 'initialize', 'authentication', 'terminal', 'account_info', 'positions_get', 'history_deals_get', 'symbols_get', 'symbol_info_tick', 'sdk_call', 'session') else None
+        self.diagnostic_stage = diagnostic_stage if diagnostic_stage in ('module', 'path', 'initialize', 'authentication', 'terminal', 'account_info', 'positions_get', 'history_deals_get', 'symbols_get', 'symbol_info_tick', 'sdk_call', 'session', 'quote_validation', 'candle_validation') else None
         self.retryable = retryable if isinstance(retryable, bool) else None
         self.retry_after = max(0.0, float(retry_after)) if isinstance(retry_after, (float, int)) and not isinstance(retry_after,bool) and math.isfinite(retry_after) else None
         self.retry_at = time.time() + self.retry_after if self.retry_after is not None else None
+        # Only fixed validation enums and finite epoch values can cross the
+        # public boundary. Never expose exception text, raw SDK rows or fields
+        # named by a caller (which can contain account/credential information).
+        self.validation_reason = validation_reason if isinstance(validation_reason,str) and validation_reason in VALIDATION_ERRORS else None
+        self.validation_field = validation_field if isinstance(validation_field,str) and validation_field in VALIDATION_FIELDS else None
+        self.provider_timestamp = None
+        self.observed_at = None
+        if self.validation_reason == 'timestamp_in_future':
+            for key, value in (('provider_timestamp', provider_timestamp), ('observed_at', observed_at)):
+                if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and 0 < value < 253402300800:
+                    setattr(self, key, float(value))
 
     def public(self):
         status, detail, hint = FEED_ERRORS[self.code]
+        if self.code == 'PROVIDER_DATA_INVALID' and self.validation_reason:
+            detail, hint = VALIDATION_ERRORS[self.validation_reason]
         value = {'detail': detail, 'code': self.code, 'hint': hint}
         if self.provider_status is not None:
             value['provider_status'] = self.provider_status
-        for key in ('sdk_code', 'diagnostic_stage', 'retryable', 'retry_after', 'retry_at'):
+        for key in ('sdk_code', 'diagnostic_stage', 'retryable', 'retry_after', 'retry_at', 'validation_reason', 'validation_field', 'provider_timestamp', 'observed_at'):
             if getattr(self, key) is not None:
                 value[key] = getattr(self, key)
+        if self.provider_timestamp is not None and self.observed_at is not None:
+            value['clock_skew_seconds'] = self.provider_timestamp - self.observed_at
         return status, value
 class ExecutionUnknown(BrokerError):
     """Submission may have reached provider. Reconcile, never automatically retry."""
@@ -112,21 +151,24 @@ SYMBOL = re.compile(r'^#?[A-Za-z0-9_.\-/]{2,40}$')
 TIMEFRAMES = {'1m':('M1',60),'5m':('M5',300),'15m':('M15',900),'30m':('M30',1800),'1h':('H1',3600),'4h':('H4',14400),'1d':('D',86400)}
 
 def finite(value: Any, name='number', *, positive=False, nonnegative=False) -> float:
-    if isinstance(value,bool):raise BrokerError('Invalid '+name)
+    def invalid():
+        return BrokerError('Invalid '+name, validation_reason='number_invalid', validation_field=name)
+    if isinstance(value,bool):raise invalid()
     try:result=float(value)
-    except (ValueError,TypeError,OverflowError):raise BrokerError('Invalid '+name) from None
-    if not math.isfinite(result) or (positive and result<=0) or (nonnegative and result<0):raise BrokerError('Invalid '+name)
+    except (ValueError,TypeError,OverflowError):raise invalid() from None
+    if not math.isfinite(result) or (positive and result<=0) or (nonnegative and result<0):raise invalid()
     return result
 
 def timestamp(value: Any) -> float:
     try:
         if isinstance(value,str) and not value.replace('.','',1).isdigit():
             dt=datetime.fromisoformat(value.replace('Z','+00:00'))
-            if dt.tzinfo is None or dt.utcoffset() is None:raise BrokerError('Timezone-aware provider timestamp required')
+            if dt.tzinfo is None or dt.utcoffset() is None:raise BrokerError('Timezone-aware provider timestamp required',validation_reason='timestamp_timezone_missing',validation_field='timestamp')
             result=finite(dt.timestamp(),'timestamp',positive=True)
         else: result=finite(value,'timestamp',positive=True)
-    except (ValueError,TypeError,OverflowError):raise BrokerError('Invalid provider timestamp') from None
-    if result>time.time()+5:raise BrokerError('Provider timestamp is in the future')
+    except (ValueError,TypeError,OverflowError):raise BrokerError('Invalid provider timestamp',validation_reason='timestamp_invalid',validation_field='timestamp') from None
+    observed_at=time.time()
+    if result>observed_at+5:raise BrokerError('Provider timestamp is in the future',validation_reason='timestamp_in_future',validation_field='timestamp',provider_timestamp=result,observed_at=observed_at)
     return result
 
 def symbol_name(value: str) -> str:
@@ -135,25 +177,25 @@ def symbol_name(value: str) -> str:
 
 def validate_quote(bid,ask,when,source,symbol,market,**extra):
     bid=finite(bid,'bid',positive=True);ask=finite(ask,'ask',positive=True)
-    if ask<bid:raise BrokerError('Crossed provider quote')
+    if ask<bid:raise BrokerError('Crossed provider quote',validation_reason='quote_crossed')
     stamp=timestamp(when)
     if time.time()-stamp>15:raise BrokerError('Stale broker quote',code='PRICE_STALE')
     return {'market':market,'symbol':symbol,'bid':bid,'ask':ask,'price':(bid+ask)/2,'timestamp':stamp,'observed_at':time.time(),'source':source,'timestamp_verified':True,'executable':True,'observation_state':'provider_observation','data_kind':'market_observation',**extra}
 
 def validate_candles(rows:list[dict],duration:int,*,now=None) -> list[dict]:
     if not isinstance(rows, (list, tuple)) or isinstance(duration, bool) or not isinstance(duration, int) or duration <= 0:
-        raise BrokerError('Invalid provider candle series')
+        raise BrokerError('Invalid provider candle series',validation_reason='candle_shape_invalid',validation_field='candles')
     now=time.time() if now is None else now
     out=[];previous=0
     for raw in rows:
         if not isinstance(raw, dict) or any(k not in raw for k in ('timestamp','open','high','low','close','volume')):
-            raise BrokerError('Incomplete provider candle')
+            raise BrokerError('Incomplete provider candle',validation_reason='candle_shape_invalid',validation_field='candles')
         t=timestamp(raw['timestamp'])
-        if t<=previous:raise BrokerError('Provider candles are duplicated or unordered')
+        if t<=previous:raise BrokerError('Provider candles are duplicated or unordered',validation_reason='candle_order_invalid',validation_field='timestamp')
         previous=t
         if t+duration>now:continue
         row={'timestamp':t,**{k:finite(raw[k],k,positive=k!='volume',nonnegative=k=='volume') for k in ('open','high','low','close','volume')}}
-        if row['low']>min(row['open'],row['close']) or row['high']<max(row['open'],row['close']) or row['low']>row['high']:raise BrokerError('Invalid provider OHLC geometry')
+        if row['low']>min(row['open'],row['close']) or row['high']<max(row['open'],row['close']) or row['low']>row['high']:raise BrokerError('Invalid provider OHLC geometry',validation_reason='candle_geometry_invalid',validation_field='candles')
         row['source']=raw.get('source','unknown');row['complete']=True
         row['data_kind']='historical_candle';row['observation_state']='provider_observation';row['observed_at']=now
         out.append(row)
@@ -674,6 +716,7 @@ class MT5Broker:
         if rows is None:raise BrokerError('MT5 symbols unavailable',code='TERMINAL_UNAVAILABLE')
         return [{'symbol':r.name,'name':r.name,'description':getattr(r,'description',''),
                  'base_currency':getattr(r,'currency_base',''),'quote_currency':getattr(r,'currency_profit',''),
+                 'calculation_mode':getattr(r,'trade_calc_mode',None) if isinstance(getattr(r,'trade_calc_mode',None),int) and not isinstance(getattr(r,'trade_calc_mode',None),bool) else None,
                  'source':self.source} for r in rows if isinstance(getattr(r,'name',None),str)][:5000]
     async def resolve_symbol(self,symbol):
         requested=symbol_name(symbol)
@@ -692,8 +735,15 @@ class MT5Broker:
         if not await self._call('symbol_select',symbol,True):raise BrokerError('MT5 symbol unavailable')
         r=await self._call('symbol_info_tick',symbol)
         if r is None:raise BrokerError('MT5 tick unavailable')
-        when=r.time_msc/1000 if getattr(r,'time_msc',0) else r.time
-        return validate_quote(r.bid,r.ask,when,self.source,requested,market,provider_symbol=symbol)
+        try:
+            millis=getattr(r,'time_msc',0)
+            when=finite(millis,'timestamp',positive=True)/1000 if millis else r.time
+            return validate_quote(r.bid,r.ask,when,self.source,requested,market,provider_symbol=symbol)
+        except BrokerError as exc:
+            exc.diagnostic_stage='quote_validation'
+            raise
+        except (KeyError,IndexError,TypeError,ValueError,AttributeError):
+            raise BrokerError('Invalid MT5 tick fields',validation_reason='quote_shape_invalid',diagnostic_stage='quote_validation') from None
     async def candles(self,market,symbol,timeframe='1m',count=300):
         if timeframe not in TIMEFRAMES:raise BrokerError('Unsupported timeframe')
         symbol=await self.resolve_symbol(symbol)
@@ -707,7 +757,14 @@ class MT5Broker:
             if rows is not None and len(rows):break
             if attempt<2:await asyncio.sleep(.25*2**attempt)
         if rows is None or len(rows)==0:raise BrokerError('MT5 candles unavailable',code='CANDLES_UNAVAILABLE')
-        return validate_candles([{'timestamp':r['time'],'open':r['open'],'high':r['high'],'low':r['low'],'close':r['close'],'volume':r['tick_volume'],'source':self.source} for r in rows],duration)
+        try:
+            candles=[{'timestamp':r['time'],'open':r['open'],'high':r['high'],'low':r['low'],'close':r['close'],'volume':r['tick_volume'],'source':self.source} for r in rows]
+            return validate_candles(candles,duration)
+        except BrokerError as exc:
+            exc.diagnostic_stage='candle_validation'
+            raise
+        except (KeyError,IndexError,TypeError,ValueError,AttributeError):
+            raise BrokerError('Invalid MT5 candle fields',validation_reason='candle_shape_invalid',validation_field='candles',diagnostic_stage='candle_validation') from None
     async def instrument(self,symbol):
         symbol=await self.resolve_symbol(symbol);r=await self._call('symbol_info',symbol);account=await self.account()
         if r is None:raise BrokerError('MT5 instrument unavailable')
