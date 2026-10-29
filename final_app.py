@@ -429,6 +429,7 @@ def create_app(data_dir=None):
 
     @app.get(api + '/markets/{market}/instruments')
     async def instruments(market:str,token=Depends(session)):
+        from vtcore.market import instruments_for_market
         if market not in ('crypto','forex','gold'):raise HTTPException(422,'Unknown market')
         if market=='crypto' and not runtime.broker:
             return {'provider':'public-crypto','instruments':[{'symbol':'SOLUSD','description':'Kraken SOL / USD exchange spot'},{'symbol':'BTCUSD','description':'Kraken BTC / USD exchange spot'}]}
@@ -437,9 +438,10 @@ def create_app(data_dir=None):
             rows=await runtime.broker.instruments()
         else:
             p=await runtime.broker._get('/accounts/'+runtime.broker.account_id+'/instruments')
-            rows=[{'symbol':r['name'],'description':r.get('displayName',r['name'])} for r in p.get('instruments',[])]
-        if market=='gold':rows=[r for r in rows if 'XAU' in r.get('symbol','').upper() or 'GOLD' in r.get('symbol','').upper()]
-        return {'provider':runtime.store.get('connected_provider'),'instruments':rows}
+            rows=[{'symbol':r['name'],'description':r.get('displayName',r['name']),
+                   'instrument_type':r.get('type')} for r in p.get('instruments',[])]
+        return {'provider':runtime.store.get('connected_provider'),
+                'instruments':instruments_for_market(rows,market)}
 
     @app.get(api + '/markets/{market}/diagnostics')
     async def feed_diagnostics(market:str,symbol:str,timeframe:str='5m',token=Depends(session)):

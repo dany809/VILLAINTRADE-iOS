@@ -5,6 +5,76 @@ from .brokers import BrokerError,HTTPReader,BASE58,TIMEFRAMES,finite,timestamp,v
 
 KRAKEN_TIMEFRAMES={'1m':1,'5m':5,'15m':15,'30m':30,'1h':60,'4h':240,'1d':1440}
 
+# Fiat currency codes used for broker catalog classification, not an assertion
+# that an instrument is available or tradeable. CNH is the established offshore
+# renminbi broker convention. Metals, crypto assets and testing codes are absent.
+FIAT_CURRENCIES = frozenset('''
+AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND
+BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF CLP CNY CNH COP CRC CUP CVE CZK
+DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD
+HKD HNL HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW
+KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU
+MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR
+PLN PYG QAR RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP
+STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD UYU UZS
+VES VND VUV WST XAF XCD XCG XOF XPF YER ZAR ZMW ZWG
+'''.split())
+
+
+def _forex_instrument(row):
+    declared_type = row.get('instrument_type')
+    if declared_type is not None and declared_type != 'CURRENCY':
+        return False
+    base, quote = row.get('base_currency'), row.get('quote_currency')
+    # OANDA declares type=CURRENCY and uses BASE_QUOTE instrument identifiers.
+    # Only that explicit contract permits deriving missing currency metadata;
+    # an arbitrary MT5 six-letter name must never override absent/contradictory
+    # broker metadata (for example a stock or a crypto CFD).
+    if declared_type == 'CURRENCY' and 'base_currency' not in row and 'quote_currency' not in row:
+        match = re.fullmatch(r'([A-Z]{3})_([A-Z]{3})', row.get('symbol', ''))
+        if match:
+            base, quote = match.groups()
+    if not isinstance(base, str) or not isinstance(quote, str):
+        return False
+    base, quote = base.strip().upper(), quote.strip().upper()
+    if base not in FIAT_CURRENCIES or quote not in FIAT_CURRENCIES or base == quote:
+        return False
+    mode = row.get('calculation_mode')
+    # Official MT5 calculation modes: FOREX=0, CFD=2, CFDLEVERAGE=4,
+    # FOREX_NO_LEVERAGE=5. A sourced fiat pair may legitimately be a CFD;
+    # explicit stock/index/futures modes are not spot FX catalog entries.
+    return mode is None or (isinstance(mode, int) and not isinstance(mode, bool) and mode in (0, 2, 4, 5))
+
+
+def instruments_for_market(rows, market):
+    """Filter suggestions using provider metadata; preserve exact broker names.
+
+    Unknown FX classification is omitted rather than guessed. This only scopes
+    discovery: it neither changes the selected symbol nor asserts a valid feed.
+    Crypto keeps the existing full connected-broker catalog behavior.
+    """
+    if market not in ('crypto', 'forex', 'gold'):
+        raise BrokerError('Unknown market')
+    if not isinstance(rows, (list, tuple)):
+        raise BrokerError('Invalid provider instrument catalog')
+    if market == 'crypto':
+        return list(rows)
+    result = []
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get('symbol'), str):
+            continue
+        if market == 'forex':
+            keep = _forex_instrument(row)
+        else:
+            symbol = row['symbol'].upper()
+            base = row.get('base_currency')
+            keep = ('XAU' in symbol or 'GOLD' in symbol or
+                    isinstance(base, str) and base.strip().upper() == 'XAU')
+        if keep:
+            result.append(row)
+    return result
+
+
 class MarketService:
     def __init__(self,broker=None,*,transport=None):
         self.broker=broker;self.http=HTTPReader(transport=transport);self._cache={};self._pending={}
