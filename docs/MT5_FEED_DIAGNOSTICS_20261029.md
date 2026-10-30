@@ -1,3 +1,5 @@
+> Historical report for the prior diagnostic release. The subsequent explicit HFM market-time option and chart repair are documented in [HFM_MARKET_CLOCK_AND_CHART_20261030.md](HFM_MARKET_CLOCK_AND_CHART_20261030.md). UTC remains the default.
+
 # MT5 feed rejection investigation — 29 October 2026
 
 The installed21.0.0 release returned403 instrument names successfully. The owner

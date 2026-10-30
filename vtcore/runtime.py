@@ -61,7 +61,7 @@ def _public_positions(positions):
 def _research_summary(report):
     if not isinstance(report, dict):
         return None
-    fields = {"mode", "dataset_provenance", "dataset_sha256", "bars", "source", "market", "symbol", "fetched_at",
+    fields = {"mode", "dataset_provenance", "dataset_sha256", "timestamp_provenance", "bars", "source", "market", "symbol", "fetched_at",
               "edge_established", "edge_assessment", "configuration", "strategy_configuration", "selection", "limitations", "assumptions"}
     summary = {key: value for key, value in report.items() if key in fields}
     for fold in ("training", "out_of_sample"):
@@ -193,8 +193,42 @@ class Runtime:
         return True
 
     async def connect(self, provider, credentials, persist=True):
-        async with self.connection_lock:
-            return await self._connect(provider, credentials, persist)
+        # A scan includes candle reads, contract sizing and the council round.
+        # Do not replace its broker (or market clock interpretation) halfway
+        # through that evidence. The lock order is scan, then connection.
+        async with self.scan_lock:
+            async with self.connection_lock:
+                return await self._connect(provider, credentials, persist)
+
+    def mt5_timestamp_basis(self):
+        # Disconnect removes credentials, but must not remove the last policy:
+        # otherwise disconnect/reconnect could bypass the position guard.
+        previous = self.store.get('mt5_market_timestamp_basis')
+        if previous is not None:
+            return previous
+        saved = self.security.credentials.get('broker.mt5') or {}
+        return saved.get('market_timestamp_basis', 'utc')
+
+    def _check_mt5_timestamp_change(self, basis):
+        from .brokers import BrokerError
+        from .mt5_time import MT5MarketClock, MT5TimeError
+        try:
+            MT5MarketClock(basis)  # Validate before constructing/initializing an SDK owner.
+        except MT5TimeError:
+            raise BrokerError('Invalid market timestamp interpretation',
+                              code='MT5_CLOCK_POLICY_INVALID', retryable=False) from None
+        positions = self.paper.state()['positions']
+        incompatible = any(
+            p['order'].get('source') in ('metatrader5-terminal', 'mt5') and
+            self.paper.timestamp_policy(p['order'].get('fill_observation') or
+                                        p['order'].get('prepared_observation') or {})[0] != basis
+            for p in positions)
+        active = (self.store.get('monitor_enabled', False) or
+                  bool(self.task and not self.task.done()) or positions or
+                  self.gateway.status()['unreconciled_orders'])
+        if incompatible or (basis != self.mt5_timestamp_basis() and active):
+            raise BrokerError('MT5 market timestamp policy cannot change with active evidence',
+                              code='MT5_TIMESTAMP_POLICY_CHANGE_BLOCKED')
 
     async def _connect(self, provider, credentials, persist=True):
         from .brokers import OandaBroker, MT5Broker
@@ -202,12 +236,14 @@ class Runtime:
             allowed = {"token", "account_id"}
             constructor = OandaBroker
         elif provider == "mt5":
-            allowed = {"login", "password", "server", "path"}
+            allowed = {"login", "password", "server", "path", "market_timestamp_basis"}
             constructor = MT5Broker
         else:
             raise ValueError("Supported account providers: oanda, mt5. MT4 requires a separately licensed bridge; Phantom is read-only here.")
         if set(credentials) - allowed:
             raise ValueError("Unsupported credential fields")
+        if provider == 'mt5':
+            self._check_mt5_timestamp_change(credentials.get('market_timestamp_basis', 'utc'))
         candidate = constructor(**credentials)
         # Confirm credentials against the provider before persisting connection.
         try:
@@ -225,6 +261,8 @@ class Runtime:
             await self.broker.close()
         self.broker = candidate
         self.store.set("connected_provider", provider)
+        if provider == 'mt5':
+            self.store.set('mt5_market_timestamp_basis', credentials.get('market_timestamp_basis', 'utc'))
         self._account_snapshot(account, positions)
         self.store.event("account_connected", {"provider": provider})
         self.ensure_account_monitor()
@@ -324,8 +362,9 @@ class Runtime:
             task.cancel()
         if reads:
             await asyncio.gather(*reads, return_exceptions=True)
-        async with self.connection_lock:
-            await self._disconnect()
+        async with self.scan_lock:
+            async with self.connection_lock:
+                await self._disconnect()
 
     async def _disconnect(self):
         provider = self.store.get("connected_provider")
@@ -340,6 +379,12 @@ class Runtime:
         self.store.event("account_disconnected", {"provider": provider})
 
     async def start(self, watch=None):
+        # A concurrent connect must finish its clock-policy validation before
+        # monitoring becomes enabled and can consume the replacement feed.
+        async with self.connection_lock:
+            return await self._start(watch)
+
+    async def _start(self, watch=None):
         if watch:
             current = self.store.get("watchlist", [])
             current = [x for x in current if (x["market"], x["symbol"]) != (watch["market"], watch["symbol"])] + [watch]
@@ -373,7 +418,10 @@ class Runtime:
             instruments = {(p['order']['market'], p['order']['symbol']) for p in positions}
             for market, symbol in sorted(instruments):
                 try:
+                    broker = self.broker
                     quote=await self.market_service().quote(market,symbol)
+                    if self.broker is not broker:
+                        continue  # Discard an observation from the replaced connection.
                     self.paper.mark(market,symbol,quote)
                 except Exception as exc:
                     self.store.event('paper_mark_unavailable',{'market':market,'symbol':symbol,'error_type':type(exc).__name__})
@@ -592,7 +640,7 @@ class Runtime:
                 "position_history": history, "proposals": proposals,
                 "executions": [p for p in proposals if p["state"] in {"filled", "submitted", "rejected", "unknown", "submitting"}],
                 "health": {**gate, "monitoring": bool(self.task and not self.task.done()), "account_monitoring": bool(self.account_task and not self.account_task.done()), "paper_enabled": paper["config"]["enabled"], "system_fault": gate.get("system_fault", False) or not operational_audit or bool(self.account_error), "monitoring_operational": not bool(self.account_error), "live_execution_enabled": False, "provider_configured": provider.configured, "ai_cooldown":getattr(provider,"cooldown_info",lambda:{"active":False})(), "last_cycle": self.store.get("last_cycle"), "error": self.last_error, "audit_integrity": gate["audit_integrity"] and operational_audit},
-                "warroom": self.store.events(100), "connection": {"provider": self.store.get("connected_provider"), "health": "disconnected" if not connected else "error" if self.account_error else "connected", "error": self.account_error, "diagnostic": self.account_diagnostic},
+                "warroom": self.store.events(100), "connection": {"provider": self.store.get("connected_provider"), "market_timestamp_basis": self.mt5_timestamp_basis(), "health": "disconnected" if not connected else "error" if self.account_error else "connected", "error": self.account_error, "diagnostic": self.account_diagnostic},
                 "markets": {m: self.store.get("desk:" + m) for m in ("crypto", "forex", "gold")},
                 "performance": compute_performance(history, account),"paper":paper,
                 "research30":self.research19.status(),"strategy": configuration(self.store.get("strategy", {})), "watchlist": self.store.get("watchlist", DEFAULT_WATCH), "phantom": self.store.get("phantom")}
