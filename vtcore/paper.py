@@ -93,6 +93,15 @@ class PaperEngine:
         return 'current' if -2<=time.time()-observation['timestamp']<=30 else 'stale'
 
     @staticmethod
+    def timestamp_policy(observation):
+        """Legacy observations used strict UTC; never reinterpret their dates."""
+        basis=observation.get('timestamp_basis','utc')
+        policy=observation.get('timestamp_policy','utc_v1' if basis=='utc' else None)
+        if (basis,policy) not in (('utc','utc_v1'),('hfm_server','hfm_server_calendar_v1')):
+            raise PaperError('Unknown paper observation timestamp policy')
+        return basis,policy
+
+    @staticmethod
     def _observation(quote, market, symbol):
         if market not in ('crypto','forex','gold') or not isinstance(symbol,str) or not symbol.strip():
             raise PaperError('Invalid paper instrument')
@@ -106,8 +115,18 @@ class PaperEngine:
             raise PaperError('Paper observation belongs to another market')
         event=quote.get('timestamp')
         stamp=number(event if event is not None else quote.get('observed_at'),'observation timestamp')
+        basis,policy=PaperEngine.timestamp_policy(quote)
+        provenance={'timestamp_basis':basis,'timestamp_policy':policy}
+        if basis!='utc' or 'provider_timestamp_raw' in quote or 'timestamp_offset_seconds' in quote:
+            from .mt5_time import MT5MarketClock, MT5TimeError
+            try:
+                provenance=MT5MarketClock(basis).metadata(quote.get('provider_timestamp_raw'),stamp)
+            except MT5TimeError:
+                raise PaperError('Paper observation timestamp provenance is inconsistent') from None
+            if event is None or isinstance(quote.get('timestamp_offset_seconds'),bool) or quote.get('timestamp_offset_seconds')!=provenance['timestamp_offset_seconds']:
+                raise PaperError('Paper observation timestamp provenance is inconsistent')
         return {'timestamp':stamp,'timestamp_kind':'provider_event' if event is not None else 'retrieval',
-                'source':quote['source'],'market':market,'symbol':symbol}
+                'source':quote['source'],'market':market,'symbol':symbol,**provenance}
 
     @staticmethod
     def _advance_day(db, equity):
@@ -202,6 +221,8 @@ class PaperEngine:
             prepared=order.get('prepared_observation')
             if observation['source']!=order.get('source'):
                 raise PaperError('Paper observation source changed; obtain new assessments')
+            if self.timestamp_policy(prepared or {})!=self.timestamp_policy(observation):
+                raise PaperError('Paper observation timestamp policy changed; obtain new assessments')
             if prepared and observation['timestamp']<prepared['timestamp']:
                 raise PaperError('Paper submission observation precedes preparation')
             current=list(db.execute("SELECT * FROM final_paper_positions WHERE state='open'"));equity=self._equity(db)
@@ -237,6 +258,8 @@ class PaperEngine:
             open_orders=[json.loads(p['order_json']) for p in current]
             if any(o['market']==order['market'] and self._symbol_identity(o['symbol'])==self._symbol_identity(order['symbol']) and o.get('source')!=observation['source'] for o in open_orders):
                 raise PaperError('An open paper position for this instrument uses another source')
+            if any(o['market']==order['market'] and self._symbol_identity(o['symbol'])==self._symbol_identity(order['symbol']) and self.timestamp_policy(o.get('fill_observation') or o.get('prepared_observation') or {})!=self.timestamp_policy(observation) for o in open_orders):
+                raise PaperError('An open paper position for this instrument uses another timestamp policy')
             if any(self._valuation_state(o)!='current' for o in open_orders):
                 raise PaperError('Existing paper position valuation is stale or unverified')
             if risk>equity*c['risk_fraction']*1.00000001 or sum(o['risk_amount'] for o in open_orders)+risk>equity*c['max_total_risk']:raise PaperError('Paper exposure limit exceeded')
@@ -264,6 +287,8 @@ class PaperEngine:
             matching=[(p,o) for p,o in relevant if o.get('source')==observation['source']]
             if relevant and not matching or any(p['id']==close_id and o.get('source')!=observation['source'] for p,o in relevant):
                 raise PaperError('Paper mark source differs from the position feed')
+            if any(self.timestamp_policy(o.get('fill_observation') or o.get('prepared_observation') or {})!=self.timestamp_policy(observation) for p,o in matching):
+                raise PaperError('Paper mark timestamp policy differs from the position feed; reconnect using its original policy')
             changed=False
             for p,o in matching:
                 assumptions=o.get('cost_assumptions',c)

@@ -23,6 +23,7 @@ import re
 import time
 from typing import Any
 import httpx
+from .mt5_time import MT5MarketClock, MT5TimeError
 
 FEED_ERRORS = {
     'BROKER_REQUIRED': (409, 'Connect a supported broker to load Forex or Gold prices and candles.', 'Open Wallet & Brokers and check that a live OANDA or MT5 account is connected.'),
@@ -61,11 +62,17 @@ FEED_ERRORS = {
     'MT5_MARKET_DATA_UNAVAILABLE': (503, 'The terminal returned no tick for this instrument.', 'Check the exact broker symbol, Market Watch and the broker market session. No live quote was invented.'),
     'MT5_SESSION_REPLACED': (409, 'This MT5 connection was replaced by another connection.', 'Use the current connection or reconnect explicitly. An older adapter cannot reinitialize or shut down the active terminal.'),
     'MT5_CONNECTION_CLOSED': (409, 'This MT5 adapter is disconnected.', 'Reconnect the broker explicitly before monitoring resumes.'),
+    'MT5_CLOCK_POLICY_INVALID': (422, 'The selected MT5 market timestamp interpretation is invalid.', 'Choose UTC (SDK default) or the explicit HFM server-time profile in Wallet & Brokers. Verify Windows time before changing this setting.'),
+    'MT5_TIMESTAMP_POLICY_CHANGE_BLOCKED': (409, 'The MT5 market timestamp interpretation cannot change during active trading analysis or unresolved positions.', 'Stop monitoring and resolve existing simulated positions and unresolved orders under their original timestamp interpretation before switching. Existing records are never rewritten.'),
 
 }
 
 
 VALIDATION_ERRORS = {
+    'hfm_transition_day_unverified': ('The exact HFM daylight-saving transition hour is not verified for this date.',
+                                     'The selected HFM profile rejects the entire last Sunday of March and October rather than guessing an ambiguous or nonexistent time. Use a verified historical period outside that transition date.'),
+    'timestamp_normalization_mismatch': ('The market timestamp conversion failed its integrity check.',
+                                         'Report the safe Check feed diagnostic and selected timestamp setting. No replacement time was accepted.'),
     'number_invalid': ('The provider returned a missing, non-finite or out-of-range numeric value.',
                        'Compare the rejected field with the provider’s instrument or account response. A missing or zero price is not a usable quote; invalid account values are not replaced with defaults.'),
     'timestamp_invalid': ('The provider returned an invalid market timestamp.',
@@ -125,6 +132,7 @@ class BrokerError(RuntimeError):
         self.validation_field = validation_field if isinstance(validation_field,str) and validation_field in VALIDATION_FIELDS else None
         self.provider_timestamp = None
         self.observed_at = None
+        self.clock_context = None
         if self.validation_reason == 'timestamp_in_future':
             for key, value in (('provider_timestamp', provider_timestamp), ('observed_at', observed_at)):
                 if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and 0 < value < 253402300800:
@@ -142,6 +150,18 @@ class BrokerError(RuntimeError):
                 value[key] = getattr(self, key)
         if self.provider_timestamp is not None and self.observed_at is not None:
             value['clock_skew_seconds'] = self.provider_timestamp - self.observed_at
+        clock = self.clock_context
+        if isinstance(clock, dict) and clock.get('timestamp_basis') in ('utc', 'hfm_server'):
+            value['timestamp_basis'] = clock['timestamp_basis']
+            expected_policy = 'utc_v1' if clock['timestamp_basis'] == 'utc' else 'hfm_server_calendar_v1'
+            if clock.get('timestamp_policy') == expected_policy:
+                value['timestamp_policy'] = expected_policy
+            offset = clock.get('timestamp_offset_seconds')
+            if isinstance(offset, int) and not isinstance(offset, bool) and offset in (0, 7200, 10800):
+                value['timestamp_offset_seconds'] = offset
+            raw = clock.get('provider_timestamp_raw')
+            if isinstance(raw, (int, float)) and not isinstance(raw, bool) and math.isfinite(raw) and 0 < raw < 253402300800:
+                value['provider_timestamp_raw'] = float(raw)
         return status, value
 class ExecutionUnknown(BrokerError):
     """Submission may have reached provider. Reconcile, never automatically retry."""
@@ -487,7 +507,12 @@ class MT5Broker:
     """
     source = 'metatrader5-terminal'
 
-    def __init__(self, login=None, password=None, server=None, path=None, *, module=None):
+    def __init__(self, login=None, password=None, server=None, path=None, market_timestamp_basis='utc', *, module=None):
+        try:
+            self._market_clock = MT5MarketClock(market_timestamp_basis)
+        except MT5TimeError:
+            raise BrokerError('Invalid market timestamp interpretation', code='MT5_CLOCK_POLICY_INVALID', retryable=False) from None
+        self.market_timestamp_basis = self._market_clock.basis
         self.login = login
         self._password = password
         self.server = server
@@ -505,6 +530,17 @@ class MT5Broker:
         self._initializations = 0
         self._last_failure = None
         self._inflight = None
+
+    def _market_time(self, raw):
+        try:
+            stamp = self._market_clock.normalize(raw)
+            return stamp, self._market_clock.metadata(raw, stamp)
+        except MT5TimeError as exc:
+            error = BrokerError('Invalid MT5 market timestamp', validation_reason=exc.reason,
+                                validation_field='timestamp')
+            error.clock_context = {'timestamp_basis': self.market_timestamp_basis,
+                                   'timestamp_policy': self._market_clock.policy}
+            raise error from None
 
     def _worker_module(self):
         if self._module is None:
@@ -680,6 +716,9 @@ class MT5Broker:
     async def diagnostics(self):
         """Authenticated callers get safe read-only probes, never account IDs."""
         result = {'provider': 'mt5', 'read_only': True, 'source': self.source,
+                  'market_timestamp_basis': self.market_timestamp_basis,
+                  'market_timestamp_policy': self._market_clock.policy,
+                  'history_timestamp_basis': 'sdk_utc_unmodified',
                   'frozen': bool(getattr(sys, 'frozen', False)), 'process_bits': struct.calcsize('P') * 8,
                   'terminal_selection': self._selection, 'checks': [], 'status': 'connected'}
         operations = [('account', self.account), ('positions', self.positions),
@@ -735,12 +774,15 @@ class MT5Broker:
         if not await self._call('symbol_select',symbol,True):raise BrokerError('MT5 symbol unavailable')
         r=await self._call('symbol_info_tick',symbol)
         if r is None:raise BrokerError('MT5 tick unavailable')
+        clock = None
         try:
             millis=getattr(r,'time_msc',0)
-            when=finite(millis,'timestamp',positive=True)/1000 if millis else r.time
-            return validate_quote(r.bid,r.ask,when,self.source,requested,market,provider_symbol=symbol)
+            raw=finite(millis,'timestamp',positive=True)/1000 if millis else r.time
+            when, clock = self._market_time(raw)
+            return validate_quote(r.bid,r.ask,when,self.source,requested,market,provider_symbol=symbol,**clock)
         except BrokerError as exc:
             exc.diagnostic_stage='quote_validation'
+            if clock is not None:exc.clock_context=clock
             raise
         except (KeyError,IndexError,TypeError,ValueError,AttributeError):
             raise BrokerError('Invalid MT5 tick fields',validation_reason='quote_shape_invalid',diagnostic_stage='quote_validation') from None
@@ -757,9 +799,22 @@ class MT5Broker:
             if rows is not None and len(rows):break
             if attempt<2:await asyncio.sleep(.25*2**attempt)
         if rows is None or len(rows)==0:raise BrokerError('MT5 candles unavailable',code='CANDLES_UNAVAILABLE')
+        clock = None
         try:
-            candles=[{'timestamp':r['time'],'open':r['open'],'high':r['high'],'low':r['low'],'close':r['close'],'volume':r['tick_volume'],'source':self.source} for r in rows]
-            return validate_candles(candles,duration)
+            candles=[];provenance={}
+            for r in rows:
+                when, clock = self._market_time(r['time'])
+                candles.append({'timestamp':when,'open':r['open'],'high':r['high'],'low':r['low'],'close':r['close'],'volume':r['tick_volume'],'source':self.source})
+                provenance[when]=clock
+            try:
+                checked=validate_candles(candles,duration)
+            except BrokerError as exc:
+                # Timestamp errors identify the actual failing candle rather
+                # than incorrectly attaching the final row's clock metadata.
+                stamp=exc.provider_timestamp
+                if stamp in provenance:exc.clock_context=provenance[stamp]
+                raise
+            return [{**row,**provenance[row['timestamp']]} for row in checked]
         except BrokerError as exc:
             exc.diagnostic_stage='candle_validation'
             raise

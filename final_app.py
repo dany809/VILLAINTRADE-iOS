@@ -317,9 +317,12 @@ def create_app(data_dir=None):
     async def connect(body: Connection, token=Depends(session)):
         runtime.security.verify(token, require_2fa=True)
         runtime.security.verify(token, require_fresh=True, require_2fa=True)
-        runtime.gateway.invalidate_pending(token, 'broker_connect')
         try:
             account = await runtime.connect(body.provider, body.credentials)
+            # A rejected configuration/clock-policy change has not replaced the
+            # account and must not cancel its proposals. The release's gateway
+            # remains hard-locked against live execution throughout connection.
+            runtime.gateway.invalidate_pending(token, 'broker_connect')
             await runtime.sync_account()
             return {"connected": True, "account": account, "synchronized": not bool(runtime.account_error), "diagnostic": runtime.account_diagnostic}
         except BrokerError as exc:
@@ -496,12 +499,22 @@ def create_app(data_dir=None):
     @app.post(api + "/research/backtest")
     async def historical(body: Historical, token=Depends(session)):
         from vtcore.backtest import backtest
+        from vtcore.mt5_time import market_timestamp_provenance, MT5TimeError
         try:
             rows = await runtime.market_service().candles(body.market, body.symbol, body.timeframe, count=body.count)
         except BrokerError:
             raise
         except Exception as exc:
             raise BrokerError('History response invalid',code='PROVIDER_DATA_INVALID') from None
+        # Preserve the selected clock interpretation before the backtester
+        # validates canonical OHLCV rows and intentionally strips adapter fields.
+        # Existing reports and their normalized dataset digests are untouched.
+        try:
+            timestamp_provenance = market_timestamp_provenance(rows)
+        except MT5TimeError:
+            raise BrokerError('History timestamp provenance is inconsistent',
+                              validation_reason='timestamp_normalization_mismatch',
+                              validation_field='timestamp') from None
         # The UI submits strategy criteria; preserve identical 1h/low-timeframe
         # relationships in live scanning and historical evaluation.
         config = {"strategy": dict(body.config, market=body.market),
@@ -512,6 +525,8 @@ def create_app(data_dir=None):
                 config[key] = body.config[key]
         report = await asyncio.to_thread(backtest, rows, config)
         report.update(source=rows[0].get("source") if rows else None, market=body.market, symbol=body.symbol, fetched_at=time.time())
+        if timestamp_provenance is not None:
+            report['timestamp_provenance'] = timestamp_provenance
         runtime.store.set("backtest:" + body.market + ":" + body.symbol, report)
         runtime.store.remember(body.market, body.symbol, {"historical_backtest": report})
         return report
