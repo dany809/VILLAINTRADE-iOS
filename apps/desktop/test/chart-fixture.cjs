@@ -14,7 +14,7 @@ async function chartFixture(page){
    if(saved!==undefined)localStorage.setItem('vt-chart-layout:'+symbol,JSON.stringify(saved));
    window.VT_PRO_CHART.render(rows,null,{});
   },{symbol:prefix+suffix,saved,rows});
-  await page.waitForFunction(()=>document.getElementById('professional-chart')._fullData?.length>0);
+  await page.waitForFunction(symbol=>document.getElementById('professional-chart').data?.[0]?.name===symbol,prefix+suffix);
  }
  async function visibleCandles(){
   return page.evaluate(()=>{
@@ -87,9 +87,45 @@ async function chartFixture(page){
   assert.match(await page.locator('[role=status]').filter({hasText:'Saved research observations'}).innerText(),/view reset/);
   assert.deepEqual(await saved(),marketLayoutBeforeResearch,'Resetting research observations must not edit saved market-candle layout');
   results.push('Research30 observations remain a labeled line; resetting them preserves the saved market layout');
+  await page.evaluate(()=>document.querySelector('.mt-terminal').style.setProperty('--vt-chart-bg','#202833'));
+  await render('CINEMATIC_PALETTE',{type:'Candles',prefs:{theme:'dark'}});
+  assert.equal(await page.evaluate(()=>document.getElementById('professional-chart').layout.plot_bgcolor),'#202833');
+  await render('LIGHT_THEME',{type:'Candles',prefs:{theme:'light'}});
+  assert.equal(await page.evaluate(()=>document.getElementById('professional-chart').layout.plot_bgcolor),'#ffffff');
+  await page.evaluate(()=>document.querySelector('.mt-terminal').style.removeProperty('--vt-chart-bg'));
+  results.push('Cinematic chart palette uses valid CSS colors while explicit light-theme preferences remain intact');
+
+  assert.equal(await page.locator('.mt-periods button[data-timeframe]').count(),21);
+  await render('ADVANCED',{type:'Candles'});
+  for(const [mode,trace]of [['Bars','ohlc'],['Line','scatter'],['Area','scatter'],['Candles','candlestick']]){
+   await page.locator('#chart-type').selectOption(mode);
+   await page.waitForFunction(trace=>document.getElementById('professional-chart').data?.[0]?.type===trace,trace);
+  }
+  assert.equal(await visibleCandles(),60);
+  results.push('Advanced terminal retains 21 timeframe controls and all four actual chart render modes');
+
+  await page.evaluate(({symbol,rows})=>{document.getElementById('market-symbol').value=symbol;localStorage.setItem('vt-chart-layout:'+symbol,JSON.stringify({type:'Line',indicator:'EMA'}));window.VT_PRO_CHART.render([],null,{market:'forex',timeframe:'5m'});window.VT_PRO_CHART.render(rows,null,{market:'forex',timeframe:'5m'});},{symbol:prefix+'LOAD_RESTORE',rows});
+  await page.waitForFunction(()=>document.getElementById('professional-chart').data?.[0]?.type==='scatter'&&document.getElementById('chart-type').value==='Line');
+  assert.equal(await page.locator('#chart-indicator').inputValue(),'EMA');
+  await page.waitForFunction(()=>document.getElementById('professional-chart').data.some(t=>t.name==='EMA 20'));
+  results.push('Existing chart type and study restore after an empty loading frame without losing saved preferences');
+
+  await page.evaluate(rows=>window.VT_PRO_CHART.render(rows.map((r,i)=>({...r,complete:i!==rows.length-1})),null,{market:'forex',timeframe:'5m'}),rows);
+  await page.waitForFunction(()=>document.querySelector('.mt-ohlc').textContent.includes('FORMING'));
+  assert.match(await page.locator('.mt-statusbar').innerText(),/Forming bar included for display/);
+  results.push('A provider forming candle is labeled display-only in the advanced chart');
+
+  await page.evaluate(rows=>{window.VT_PRO_CHART.render(rows,null,{});window.VT_PRO_CHART.renderResearch([{observed_utc:'2026-10-30T10:00:00Z',price_usd:1}],'ENGINEERING_RACE_FIXTURE');},rows);
+  await page.waitForFunction(()=>document.getElementById('professional-chart').data?.[0]?.name==='Preserved sampled quotes');
+  await page.waitForTimeout(100);
+  assert.equal(await page.evaluate(()=>document.getElementById('professional-chart').data?.[0]?.name),'Preserved sampled quotes');
+  await page.evaluate(()=>{window.VT_PRO_CHART.renderResearch([{observed_utc:'2026-10-30T10:00:00Z',price_usd:2}],'ENGINEERING_LOGOUT_FIXTURE');window.VT_PRO_CHART.clearPrivate();});
+  await page.waitForTimeout(100);
+  assert.equal(await page.evaluate(()=>document.getElementById('professional-chart').data?.length||0),0);
+  results.push('Queued market rendering cannot overwrite research; a private reset cannot be repopulated by pending research');
   return results;
  }finally{
-  await page.evaluate(({original,prefix})=>{document.getElementById('market-symbol').value=original;for(const key of Object.keys(localStorage))if(key.startsWith('vt-chart-layout:'+prefix))localStorage.removeItem(key);window.VT_PRO_CHART.render([],null,{});},{original,prefix});
+  await page.evaluate(({original,prefix})=>{document.getElementById('market-symbol').value=original;for(const key of Object.keys(localStorage))if(key.startsWith('vt-chart-layout:'+prefix)||key.startsWith('vt-terminal-layout:')&&key.includes(prefix))localStorage.removeItem(key);window.VT_PRO_CHART.render([],null,{});},{original,prefix});
  }
 }
 module.exports={chartFixture};
@@ -104,7 +140,8 @@ if(require.main===module){
    await page.route('http://chart.fixture/**',route=>route.fulfill({contentType:'text/html',body:'<input id="market-symbol" value="EURUSD"><div style="width:1000px;height:500px"><canvas id="market-chart"></canvas></div>'}));
    await page.goto('http://chart.fixture/');
    const root=path.resolve(__dirname,'../../..');
-   for(const name of ['plotly-vt.bundle.min.js','vt-pro-chart.js'])await page.addScriptTag({path:path.join(root,'public/assets',name)});
+   await page.addStyleTag({path:path.join(root,'public/assets/vt-terminal.css')});
+   for(const name of ['plotly-vt.bundle.min.js','vt-terminal-indicators.js','vt-pro-chart.js'])await page.addScriptTag({path:path.join(root,'public/assets',name)});
    const checks=await chartFixture(page);assert.deepEqual(errors,[]);console.log(JSON.stringify({passed:true,checks,source:'actual shipped Plotly and chart renderer; controlled OHLC fixtures'},null,2));
   }finally{await browser.close();}
  })().catch(error=>{console.error(error);process.exitCode=1;});

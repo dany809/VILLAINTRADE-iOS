@@ -8,9 +8,11 @@ $vtRoot=Split-Path -Parent $PSScriptRoot
 function Assert-VtExit([string]$Step) { if ($LASTEXITCODE -ne 0) { throw "$Step failed. No installer is being claimed. Check the build output." } }
 Push-Location $vtRoot
 try {
+ & node --test tests/test_terminal_indicators.cjs
+ Assert-VtExit 'Terminal indicator regression tests'
  if (!(Get-Command npm -ErrorAction SilentlyContinue)) { throw 'Install official Node.js 22 or newer and reopen the build terminal.' }
  Push-Location (Join-Path $vtRoot 'apps\mobile')
- try { & npm ci; Assert-VtExit 'Mobile dependency install'; & npm test; Assert-VtExit 'Mobile tests'; & npm run build; Assert-VtExit 'Mobile build'; & npm audit; Assert-VtExit 'Mobile dependency audit' } finally { Pop-Location }
+ try { & npm ci; Assert-VtExit 'Mobile dependency install'; & npm run test:dependencies; Assert-VtExit 'Mobile dependency compatibility'; & npm test; Assert-VtExit 'Mobile tests'; & npm run build; Assert-VtExit 'Mobile build'; & npm audit; Assert-VtExit 'Mobile dependency audit' } finally { Pop-Location }
  & (Join-Path $PSScriptRoot 'build-backend.ps1') -WithMT5
  Assert-VtExit 'Windows backend freeze'
  $vtPython=Join-Path $vtRoot '.venv-build\Scripts\python.exe'

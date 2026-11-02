@@ -34,6 +34,9 @@ async function marketClockFixture(page){
   assert.equal(await choice.inputValue(),'hfm_server');
   checks.push('Saved HFM interpretation restores and is sent by authenticated credential-based connection');
 
+  snapshot.connection.market_timestamp_basis='hfm_server_eu';await refresh();assert.equal(await choice.inputValue(),'hfm_server_eu');assert.match(await choice.locator('option:checked').innerText(),/assumed transition hour/);
+  checks.push('A saved legacy EU clock stays distinct from the calendar profile and exposes its unverified transition-hour assumption');
+
   await choice.selectOption('utc');await page.locator('#broker-path').fill('C:\\Fixture MT5\\terminal64.exe');
   snapshot.connection.market_timestamp_basis='utc';response=page.waitForResponse(r=>r.url().endsWith('/api/final/accounts/connect'));
   await page.locator('#attach-mt5').click();await response;await page.waitForFunction(()=>!document.getElementById('attach-mt5').disabled);
@@ -48,14 +51,27 @@ async function marketClockFixture(page){
   const stamp=Math.floor(Date.now()/1000)-300;
   const rows=Array.from({length:20},(_,i)=>({timestamp:stamp-300*(20-i),open:1.1,high:1.102,low:1.099,close:1.101,volume:10,timestamp_basis:'hfm_server',timestamp_offset_seconds:7200}));
   await page.route('**/api/final/markets/forex/quote?*',route=>route.fulfill({json:{symbol:'EURUSD',price:1.101,bid:1.1,ask:1.102,source:'ENGINEERING_FIXTURE',timestamp:stamp,observed_at:stamp,timestamp_basis:'hfm_server',timestamp_offset_seconds:7200,provider_timestamp_raw:stamp+7200}}));
-  await page.route('**/api/final/markets/forex/candles?*',route=>route.fulfill({json:{candles:rows,source:'ENGINEERING_FIXTURE',timestamp_basis:'hfm_server',timestamp_offset_seconds:7200}}));
+  await page.route('**/api/final/markets/forex/chart-candles?*',route=>route.fulfill({json:{candles:rows,source:'ENGINEERING_FIXTURE',timestamp_basis:'hfm_server',timestamp_offset_seconds:7200}}));
   await page.locator('#market-form button[type=submit]').click();
-  await page.waitForFunction(()=>document.getElementById('market-source').textContent.includes('20 observations'));
+  await page.waitForFunction(()=>document.getElementById('market-source').textContent.includes('20 provider candles'));
   assert.match(await page.locator('#market-source').innerText(),/UTC interpreted from HFM server time \(raw server offset \+2h; user configured\)/);
   checks.push('Market UI explicitly attributes HFM timestamp conversion to the user-configured interpretation');
+
+  await page.unroute('**/api/final/markets/forex/quote?*');await page.unroute('**/api/final/markets/forex/chart-candles?*');
+  let heldQuote;
+  await page.route('**/api/final/markets/forex/quote?*',route=>{if(new URL(route.request().url()).searchParams.get('timeframe')==='5m'){heldQuote=route;return;}return route.fulfill({json:{symbol:'EURUSD',price:1.105,bid:1.104,ask:1.106,source:'ENGINEERING_NEW_TIMEFRAME',timestamp:stamp,observed_at:stamp}});});
+  await page.route('**/api/final/markets/forex/chart-candles?*',route=>route.fulfill({json:{candles:rows,source:'ENGINEERING_NEW_TIMEFRAME'}}));
+  const priorRequest=page.waitForRequest(r=>r.url().includes('/markets/forex/quote?')&&r.url().includes('timeframe=5m'));
+  await page.locator('#market-form button[type=submit]').click();await priorRequest;
+  await page.locator('.mt-periods button[data-timeframe="1h"]').click();
+  await page.waitForFunction(()=>document.getElementById('market-source').textContent.includes('20 provider candles · 1h'));
+  assert.equal(await page.locator('#market-timeframe').inputValue(),'1h');assert.equal(await page.locator('#quote-price').innerText(),'1.105');
+  await heldQuote.fulfill({json:{symbol:'EURUSD',price:999,source:'ENGINEERING_OLD_TIMEFRAME',timestamp:stamp,observed_at:stamp}});
+  await page.waitForTimeout(100);assert.equal(await page.locator('#quote-price').innerText(),'1.105');
+  checks.push('Changing terminal timeframe during a pending request loads the newest selection and discards the delayed prior quote');
   return checks;
  }finally{
-  for(const pattern of [statePattern,connectPattern,'**/api/final/markets/forex/quote?*','**/api/final/markets/forex/candles?*'])await page.unroute(pattern);
+  for(const pattern of [statePattern,connectPattern,'**/api/final/markets/forex/quote?*','**/api/final/markets/forex/chart-candles?*'])await page.unroute(pattern);
   await page.locator('.nav[data-page=accounts]').click();await page.locator('#broker-provider').selectOption('oanda');
   await refresh();await page.locator('.nav[data-page=markets]').click();await page.locator('[data-market=crypto]').click();
  }

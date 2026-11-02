@@ -4,8 +4,19 @@ import argparse, hashlib, json, platform, subprocess, sys
 ROOT=Path(__file__).resolve().parents[1]
 
 
+def validate_release_assets(root=ROOT):
+    policy=json.loads((ROOT/'packaging/release-input-policy.json').read_text())
+    excluded_dirs={name.lower() for name in policy['excluded_reference_directories']}
+    for folder in ('public','apps/mobile/dist'):
+        for file in (root/folder).rglob('*'):
+            if file.is_file() and (file.suffix.lower() in policy['excluded_media_suffixes'] or any(part.lower() in excluded_dirs for part in file.relative_to(root).parts)):
+                raise ValueError('Reference media must not enter the frozen application: '+file.relative_to(root).as_posix())
+
+
 def source_manifest():
-    paths=[ROOT/'backend_host.py',ROOT/'final_app.py',ROOT/'packaging/backend/backend.spec',ROOT/'requirements-final.txt',ROOT/'packaging/backend/requirements-build.txt',ROOT/'scripts/build-backend.py']
+    validate_release_assets()
+
+    paths=[ROOT/'backend_host.py',ROOT/'final_app.py',ROOT/'packaging/backend/backend.spec',ROOT/'requirements-final.txt',ROOT/'packaging/backend/requirements-build.txt',ROOT/'scripts/build-backend.py',ROOT/'packaging/release-input-policy.json']
     for name in ('vtcore','research','research30','research30_resilient','warroom'):
         paths.extend((ROOT/name).rglob('*.py'))
     for name in ('public','apps/mobile/dist'):

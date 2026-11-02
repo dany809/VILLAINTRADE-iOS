@@ -1,0 +1,24 @@
+/* Progressive disclosure on the existing V11 workspace. */
+.council-decision-card{border:1px solid #4a414b;border-radius:14px;background:linear-gradient(130deg,#211b22,#17151c);padding:19px;margin:0 0 16px;min-width:0}
+.council-decision-head{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.council-decision-identity{min-width:0;display:flex;flex-direction:column;gap:9px}
+.council-decision-identity small{color:#a99dad;font:9px var(--mono);letter-spacing:1.5px}
+.council-decision-identity b{color:#eee3ec;font-size:16px;overflow-wrap:anywhere;font-weight:550}
+.council-verdict{font:600 20px var(--mono);white-space:nowrap;color:#e9c498;letter-spacing:.5px}
+.council-verdict[data-verdict=BUY]{color:#9ed5b6}.council-verdict[data-verdict="NO BUY"]{color:#e5a3ac}.council-verdict[data-verdict=UNAVAILABLE],.council-verdict[data-verdict=STALE]{color:#c1b2c7;font-size:14px}
+.council-decision-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:17px;padding-top:13px;border-top:1px solid #39303d}
+.council-decision-foot small{font:9px/1.6 var(--mono);color:#a99daa}
+.council-why-button{border:1px solid #69505b;background:#30252d;border-radius:20px;color:#ebc1aa;padding:6px 13px;font-size:11px;cursor:pointer;flex-shrink:0}
+.council-why-button:hover,.council-why-button:focus-visible{border-color:#ecbc9d;outline-offset:3px}
+.council-why{margin-top:14px;border-top:1px solid #443744;padding-top:12px}.council-why[hidden]{display:none}
+.council-answer,.council-why-content p{font-size:12px;line-height:1.8;color:#d8ccd9;white-space:pre-wrap;overflow-wrap:anywhere;margin:9px 0}
+.council-why-section h4{margin:15px 0 5px;font-size:10px;letter-spacing:.8px;color:#e1b99f;text-transform:uppercase}
+.council-positions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}
+.council-position{border:1px solid #413440;border-radius:8px;padding:10px}.council-position b{color:#e9cfbb;font-size:11px}.council-position span{float:right;color:#ac9ab3;font:9px var(--mono)}.council-position p{font-size:10px}
+.council-expand{border-top:1px solid #403340;margin-top:12px;padding-top:12px}.council-expand>summary{cursor:pointer;font-size:11px;color:#d4badb}
+.council-footnote{font-size:9px!important;color:#a696ac!important}
+.council-evidence-row,.council-private-message{padding:12px 0;border-bottom:1px solid #352b38;min-width:0;overflow-wrap:anywhere}
+.council-evidence-row>*{display:block;margin-bottom:4px}.council-evidence-row b,.council-private-message b{font-size:10px;color:#d7b49e}.council-evidence-row code{white-space:pre-wrap;font-size:10px;color:#c5b4ce}.council-evidence-row small,.council-private-message small{font:9px/1.6 var(--mono);color:#ac97b1;display:block}
+.council-state-warning{font-size:10px;line-height:1.5;color:#d7b999;margin:10px 0 0}
+#page-warroom .vt-council-feed{height:450px}
+@media(max-width:690px){.council-decision-card{padding:14px}.council-positions{grid-template-columns:1fr}.council-verdict{font-size:17px}.council-decision-head{gap:12px}.council-decision-identity b{font-size:13px}}

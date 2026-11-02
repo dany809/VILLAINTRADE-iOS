@@ -83,6 +83,16 @@ class Emergency(Body):
 class Message(Body):
     message: str = Field(min_length=1, max_length=2000)
     agent: str | None = Field(default=None,pattern=r'^(Alpha|Bravo|Charlie|Delta|Echo|Foxtrot)$')
+    market: str | None = Field(default=None,pattern=r'^(crypto|forex|gold|stocks)$')
+    symbol: str | None = Field(default=None,min_length=1,max_length=128)
+
+
+class CouncilLimits(Body):
+    max_calls: int = Field(default=12, ge=7, le=24, strict=True)
+    max_tokens: int = Field(default=24000, ge=4000, le=96000, strict=True)
+    max_seconds: int = Field(default=100, ge=20, le=180, strict=True)
+    max_rounds: int = Field(default=2, ge=0, le=3, strict=True)
+    concurrency: int = Field(default=2, ge=1, le=3, strict=True)
 
 
 class Phantom(Body):
@@ -249,6 +259,25 @@ def create_app(data_dir=None):
     async def warroom(token=Depends(session)):
         return {"messages": runtime.store.events(100)}
 
+    @app.get(api + "/council/limits")
+    async def council_limits(token=Depends(session)):
+        return CouncilLimits(**runtime.store.get('council_limits',{})).model_dump()
+
+    @app.put(api + "/council/limits")
+    async def save_council_limits(body: CouncilLimits, token=Depends(session)):
+        runtime.security.verify(token,require_fresh=True,require_2fa=runtime.security.status()['two_factor_enabled'])
+        values=body.model_dump()
+        runtime.store.set('council_limits',values)
+        runtime.store.event('council_limits_changed',values)
+        return values
+
+    @app.get(api + "/council/decisions/{run_id}")
+    async def council_decision(run_id: str, token=Depends(session)):
+        from vtcore.council import read_run
+        record=await asyncio.to_thread(read_run,runtime.store,run_id)
+        if record is None:raise HTTPException(404,"Council decision not found")
+        return record
+
     @app.post(api + "/warroom/message")
     async def message(body: Message, token=Depends(session)):
         # User messages are journaled but never treated as execution instructions.
@@ -256,7 +285,9 @@ def create_app(data_dir=None):
         if re.search(r"(?i)(private.?key|seed.?phrase|recovery.?phrase|api.?key|password)\s*[:=]", body.message) or re.search(r"\b[1-9A-HJ-NP-Za-km-z]{80,90}\b|\b0x[a-fA-F0-9]{64}\b", body.message):
             raise HTTPException(422, "Use secure settings for credentials; never enter private keys or recovery phrases")
         runtime.store.event("user_message", {"message": body.message, "timestamp": time.time()})
-        queued = runtime.request_discussion(body.message,agent=body.agent)
+        if (body.market is None)!=(body.symbol is None):raise HTTPException(422,'Supply both market and exact symbol, or neither.')
+        subject={'market':body.market,'symbol':body.symbol} if body.market else None
+        queued = runtime.request_discussion(body.message,agent=body.agent,subject=subject)
         return {"stored": True, "discussion_queued": queued, "execution_authorized": False}
 
     @app.post(api + "/settings/ai")
@@ -416,7 +447,8 @@ def create_app(data_dir=None):
 
     @app.get(api + "/markets/{market}/candles")
     async def candles(market: str, symbol: str, timeframe: str = "5m", token=Depends(session)):
-        if timeframe not in INTERVALS:
+        from vtcore.brokers import TIMEFRAMES
+        if timeframe not in TIMEFRAMES:
             raise HTTPException(422, "Unsupported timeframe")
         try:
             rows = await runtime.market_service().candles(market, symbol, timeframe, count=300)
@@ -433,7 +465,7 @@ def create_app(data_dir=None):
     @app.get(api + '/markets/{market}/instruments')
     async def instruments(market:str,token=Depends(session)):
         from vtcore.market import instruments_for_market
-        if market not in ('crypto','forex','gold'):raise HTTPException(422,'Unknown market')
+        if market not in ('crypto','forex','gold','stocks'):raise HTTPException(422,'Unknown market')
         if market=='crypto' and not runtime.broker:
             return {'provider':'public-crypto','instruments':[{'symbol':'SOLUSD','description':'Kraken SOL / USD exchange spot'},{'symbol':'BTCUSD','description':'Kraken BTC / USD exchange spot'}]}
         if not runtime.broker:raise BrokerError('Connect a supported broker',code='BROKER_REQUIRED')
@@ -445,6 +477,51 @@ def create_app(data_dir=None):
                    'instrument_type':r.get('type')} for r in p.get('instruments',[])]
         return {'provider':runtime.store.get('connected_provider'),
                 'instruments':instruments_for_market(rows,market)}
+
+    @app.get(api + '/markets/{market}/chart-candles')
+    async def chart_candles(market:str,symbol:str,timeframe:str='5m',token=Depends(session)):
+        from vtcore.brokers import MT5Broker,TIMEFRAMES
+        if market not in ('crypto','forex','gold','stocks') or timeframe not in TIMEFRAMES:
+            raise HTTPException(422,'Unsupported chart market or timeframe')
+        if isinstance(runtime.broker,MT5Broker) and (market!='crypto' or symbol.startswith('#')):
+            rows=await runtime.broker.candles(market,symbol,timeframe,count=600,include_forming=True)
+        else:rows=await runtime.market_service().candles(market,symbol,timeframe,count=600)
+        return {'candles':rows,'market':market,'symbol':symbol,'timeframe':timeframe,
+                'display_only':True,'source':rows[0].get('source') if rows else None,'fetched_at':time.time()}
+
+    @app.get(api + '/markets/{market}/depth')
+    async def market_depth(market:str,symbol:str,token=Depends(session)):
+        if market not in ('crypto','forex','gold','stocks'):raise HTTPException(422,'Unknown market')
+        if not runtime.broker or not hasattr(runtime.broker,'depth'):
+            raise HTTPException(409,'The connected provider does not supply native depth')
+        return await runtime.broker.depth(symbol)
+
+    @app.get(api + '/markets/{market}/last-observation')
+    async def last_observation(market:str,symbol:str,token=Depends(session)):
+        if market not in ('crypto','forex','gold','stocks'):raise HTTPException(422,'Unknown market')
+        if not runtime.broker or not hasattr(runtime.broker,'quote_snapshot'):
+            raise HTTPException(409,'Display-only broker snapshot is not supported by the current connection')
+        return await runtime.broker.quote_snapshot(market,symbol)
+
+    @app.get(api + '/settings/mt5-time')
+    async def mt5_time_settings(token=Depends(session)):
+        from vtcore.brokers import MT5Broker
+        b=runtime.broker
+        market_allowed=['utc','hfm-server-calendar','hfm-server-eu']
+        return {'connected':isinstance(b,MT5Broker),'market':getattr(b,'time_policy','utc'),
+                'history':getattr(b,'history_time_policy','utc'),
+                'allowed':market_allowed,'allowed_market':market_allowed,
+                'allowed_history':['utc','hfm-server-eu'],'default':'utc','auto_detect':False,
+                'legacy_eu_transition_verified':False}
+
+    @app.put(api + '/settings/mt5-time')
+    async def set_mt5_time_settings(body:dict,token=Depends(session)):
+        runtime.security.verify(token,require_fresh=True,require_2fa=True)
+        if set(body)!={'market','history','measured_shift_confirmed'} or body.get('market') not in ('utc','hfm-server-calendar','hfm-server-eu') or body.get('history') not in ('utc','hfm-server-eu'):
+            raise HTTPException(422,'Specify supported market and history policies')
+        if (body['market']!='utc' or body['history']!='utc') and body.get('measured_shift_confirmed') is not True:
+            raise HTTPException(422,'Confirm the measured broker-clock offset before enabling compatibility mode')
+        return await runtime.set_mt5_time_policies(body['market'],body['history'],token)
 
     @app.get(api + '/markets/{market}/diagnostics')
     async def feed_diagnostics(market:str,symbol:str,timeframe:str='5m',token=Depends(session)):

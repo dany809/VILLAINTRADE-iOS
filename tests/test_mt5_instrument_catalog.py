@@ -79,7 +79,7 @@ def test_unknown_catalog_rows_are_not_guessed_and_bad_catalog_fails():
     with pytest.raises(BrokerError):
         instruments_for_market({}, 'forex')
     with pytest.raises(BrokerError):
-        instruments_for_market([], 'stocks')
+        instruments_for_market([], 'unsupported-market')
 
 
 class Catalog:

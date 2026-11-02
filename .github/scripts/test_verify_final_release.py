@@ -262,6 +262,17 @@ def test_private_source_file_is_rejected_even_if_manifest_and_git_agree(source_r
     with pytest.raises(ValueError,match='private source'):gate.verify_source(path,repo)
 
 
+@pytest.mark.parametrize('name', ['public/reference.mp4', 'public/REFERENCE.MOV',
+                                'public/reference-frames/frame.png'])
+def test_reference_media_is_rejected_even_if_manifest_and_git_agree(source_repo,tmp_path,name):
+    repo,head=source_repo
+    reference=repo/name;reference.parent.mkdir(parents=True,exist_ok=True)
+    reference.write_text('REFERENCE_INPUT_FIXTURE_DO_NOT_DISTRIBUTE')
+    head=commit(repo,'Fixture reference-input rejection')
+    path=source_zip(repo,head,tmp_path/'source.zip')
+    with pytest.raises(ValueError,match='Reference media'):gate.verify_source(path,repo)
+
+
 def test_only_delivery_changes_can_postdate_tested_windows_and_mobile_commits(source_repo):
     repo,first=source_repo
     (repo/'docs').mkdir();(repo/'docs/FINAL.md').write_text('Fixture delivery notes')

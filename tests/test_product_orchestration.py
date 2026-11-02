@@ -117,15 +117,15 @@ async def test_account_loop_marks_each_instrument_once(tmp_path,monkeypatch):
 @pytest.mark.asyncio
 async def test_empty_watchlist_conversation_uses_no_invented_market(tmp_path,monkeypatch):
     runtime=Runtime(tmp_path);runtime.store.set('watchlist',[]);contexts=[]
-    async def infer(self,role,context):
+    async def infer(self,role,context,*,budget=None):
         contexts.append(context)
-        return {'decision':'abstain','approved':False,'confidence':0,'reason':'No market evidence','evidence_keys':[]}
+        return {'answer':'No market evidence','evidence_refs':[],'limitations':['No instrument selected']}
     monkeypatch.setattr('vtcore.agents.ModelProvider.infer',infer)
     await runtime.discuss('Explain readiness',agent='Alpha')
-    assert contexts[0]['symbol']=='unselected'
-    assert contexts[0]['quote'] is None
-    assert contexts[0]['evidence_observation']['freshness_verified'] is False
-    assert runtime.store.events()[-1]['kind']=='agent_message'
+    assert contexts[0]['asset']['symbol']=='unselected'
+    assert not any(e['path'].startswith('quote.') and e['availability']=='available' for e in contexts[0]['evidence'])
+    assert contexts[0]['evidence_time']['freshness_verified'] is False
+    assert runtime.store.events()[-1]['kind']=='council_result'
 
 @pytest.mark.asyncio
 async def test_consumed_paper_signal_does_not_repeat_six_model_calls(tmp_path,monkeypatch):

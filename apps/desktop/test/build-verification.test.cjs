@@ -22,3 +22,17 @@ test('a manifest cannot accept a file reached through an escaping directory link
     f.manifest.files['linked/escape.dll']=hash('fixture');assert.throws(()=>verifyBackendManifest(f),/link outside/);
   }finally{f.clean();}
 });
+test('even hash-verified reference video or reference frames cannot enter installer payload',()=>{
+  for(const name of ['_internal/public/assets/REFERENCE.MP4','_internal/public/reference-frames/frame.png']){
+    const f=fixture();try{
+      const file=path.join(f.backend,name);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,'reference input fixture');f.manifest.files[name]=hash('reference input fixture');
+      assert.throws(()=>verifyBackendManifest(f),/Reference media is forbidden/);
+    }finally{f.clean();}
+  }
+});
+test('original generated product imagery remains eligible for verified packaging',()=>{
+  const f=fixture();try{
+    const name='_internal/public/assets/penthouse-dusk.webp',file=path.join(f.backend,name);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,'original generated fixture');f.manifest.files[name]=hash('original generated fixture');
+    assert.deepEqual(verifyBackendManifest(f),f.manifest.build_identity);
+  }finally{f.clean();}
+});

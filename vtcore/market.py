@@ -53,7 +53,7 @@ def instruments_for_market(rows, market):
     discovery: it neither changes the selected symbol nor asserts a valid feed.
     Crypto keeps the existing full connected-broker catalog behavior.
     """
-    if market not in ('crypto', 'forex', 'gold'):
+    if market not in ('crypto', 'forex', 'gold', 'stocks'):
         raise BrokerError('Unknown market')
     if not isinstance(rows, (list, tuple)):
         raise BrokerError('Invalid provider instrument catalog')
@@ -63,7 +63,10 @@ def instruments_for_market(rows, market):
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get('symbol'), str):
             continue
-        if market == 'forex':
+        if market == 'stocks':
+            group=str(row.get('path',''))
+            keep = row.get('calculation_mode') in (32,35) or row.get('instrument_type') in ('STOCK','SHARE') or bool(re.search(r'stocks?|shares?|equities|nasdaq|nyse',group,re.I))
+        elif market == 'forex':
             keep = _forex_instrument(row)
         else:
             symbol = row['symbol'].upper()
@@ -157,7 +160,7 @@ class MarketService:
     def _kraken_symbol(symbol):
         return isinstance(symbol,str) and bool(re.fullmatch(r'[A-Z0-9]{4,16}',symbol)) and not BASE58.fullmatch(symbol)
     async def quote(self,market,symbol):
-        if market not in ('crypto','forex','gold'):raise BrokerError('Unknown market')
+        if market not in ('crypto','forex','gold','stocks'):raise BrokerError('Unknown market')
         if market!='crypto' or (isinstance(symbol,str) and symbol.startswith('#')):
             if self.broker is None:raise BrokerError('Connect a supported broker for live forex/gold market data')
             return await self.broker.quote(market,symbol)
@@ -178,7 +181,7 @@ class MarketService:
         return {'market':'crypto','symbol':symbol,'pool':pool,'price':price,'bid':None,'ask':None,'liquidity_usd':finite(a.get('reserve_in_usd'),'liquidity',nonnegative=True),'volume_h24':finite(a.get('volume_usd',{}).get('h24'),'volume',nonnegative=True),'source':'geckoterminal-solana','timestamp':None,'observed_at':time.time(),'timestamp_verified':False,'executable':False}
     async def candles(self,market,symbol,timeframe='1m',count=300):
         if timeframe not in TIMEFRAMES:raise BrokerError('Unsupported timeframe')
-        if market not in ('crypto','forex','gold'):raise BrokerError('Unknown market')
+        if market not in ('crypto','forex','gold','stocks'):raise BrokerError('Unknown market')
         if market!='crypto' or (isinstance(symbol,str) and symbol.startswith('#')):
             if self.broker is None:raise BrokerError('Connect a supported broker for live forex/gold candles')
             rows=await self.broker.candles(market,symbol,timeframe,count)
@@ -189,6 +192,7 @@ class MarketService:
     async def _public_candles(self,symbol,timeframe,count):
         duration=TIMEFRAMES[timeframe][1]
         if self._kraken_symbol(symbol):
+            if timeframe not in KRAKEN_TIMEFRAMES:raise BrokerError('Unsupported Kraken timeframe',code='UNSUPPORTED_TIMEFRAME')
             p=await self.http.request('GET','https://api.kraken.com/0/public/OHLC',params={'pair':symbol,'interval':KRAKEN_TIMEFRAMES[timeframe]})
             if p.get('error'):raise BrokerError('Kraken candles unavailable')
             result=p.get('result',{});series=[v for k,v in result.items() if k!='last']

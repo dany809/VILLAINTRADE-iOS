@@ -2,6 +2,7 @@
 import copy
 import json
 import math
+import time
 
 import httpx
 import pytest
@@ -15,7 +16,8 @@ def finding(decision="approve", **overrides):
 
 
 def evidence(**overrides):
-    return dict(market="forex", symbol="EUR_USD", strategy={"valid": True}, quote={"source": "mock-engineering"},
+    return dict(market="forex", symbol="EUR_USD", strategy={"valid": True}, quote={"source": "mock-engineering", "timestamp": time.time(), "timestamp_verified": True},
+                historical_research={"edge_established": True, "source": "SYNTHETIC_TEST"},
                 execution_ready=True, **overrides)
 
 
@@ -25,15 +27,17 @@ class ProviderStub:
         self.calls = []
         self.failure = failure
 
-    async def infer(self, role, context):
+    async def infer(self, role, context, *, budget=None):
         self.calls.append((role, copy.deepcopy(context)))
         if self.failure:
             raise ModelUnavailable("Sensitive SDK exception deliberately not journaled")
-        return finding(self.decisions[len(self.calls)-1])
+        from council_fixture import reply
+        from vtcore.council_protocol import NAMES
+        return reply(context, self.decisions[NAMES.index(context["agent"])])
 
 
 @pytest.mark.asyncio
-async def test_six_distinct_roles_share_chronological_context_and_persist_memory(tmp_path):
+async def test_six_distinct_roles_start_independently_and_persist_real_review_memory(tmp_path):
     store = Store(tmp_path / "test.sqlite")
     provider = ProviderStub()
     emitted = []
@@ -43,10 +47,14 @@ async def test_six_distinct_roles_share_chronological_context_and_persist_memory
     result = await network.analyze(evidence())
     assert [f["agent_id"] for f in result] == list(range(1, 7))
     assert len({role for role, _ in provider.calls}) == 6
-    assert [len(context["preceding_agents"]) for _, context in provider.calls] == list(range(6))
+    assert len(provider.calls) == 8
+    assert all(c["phase"] == "initial" and c["board"] == [] for _, c in provider.calls[:6])
+    assert provider.calls[6][1]["phase"] == "review" and provider.calls[6][1]["board"]
     assert all(f["approved"] for f in result)
     assert all(f["model_generated"] is True for f in result)
-    assert len(emitted) == len(store.events()) == 6
+    assert not emitted  # Private exchanges are journaled, not spammed as six public replies.
+    assert sum(e["kind"] == "council_result" for e in store.events()) == 1
+    assert sum(e["kind"] == "council_message" for e in store.events()) >= 7
     assert store.memories("forex", "EUR_USD")[0]["report"]["agents"] == result
     assert store.verify_journal()
 
@@ -59,15 +67,16 @@ async def test_models_cannot_override_deterministic_prerequisites(tmp_path, stra
     context.update(strategy={"valid": strategy}, execution_ready=ready)
     result = await network.analyze(context)
     assert not any(f["approved"] for f in result)
-    assert all("Deterministic veto" in f["reason"] for f in result)
+    assert all(f["execution_authorized"] is False for f in result)
+    assert network.store.get("council:run:"+result[0]["council_run_id"])["result"]["verdict"] != "BUY"
 
 
 @pytest.mark.asyncio
-async def test_dissent_propagates_to_later_consensus_and_commanders(tmp_path):
+async def test_independent_dissent_prevents_final_approval_without_circular_prompting(tmp_path):
     network = AgentNetwork(Store(tmp_path / "test.sqlite"), ProviderStub(["approve", "reject", "approve", "approve", "approve", "approve"]))
     result = await network.analyze(evidence())
-    assert result[0]["approved"]
-    assert not any(f["approved"] for f in result[1:])
+    assert not any(f["approved"] for f in result)
+    assert network.store.get("council:run:"+result[0]["council_run_id"])["assessments"]["Bravo"]["stance"] == "NO BUY"
 
 
 @pytest.mark.asyncio
@@ -79,13 +88,15 @@ async def test_provider_outage_abstains_all_agents_and_keeps_audit_complete(tmp_
     assert all(f["model_generated"] is False for f in result)
     assert all(s["status"] == "unavailable" for s in network.statuses)
     assert "Sensitive SDK" not in json.dumps(store.events())
-    assert len(store.events()) == 6 and store.verify_journal()
+    assert store.verify_journal()
+    record=store.get("council:run:"+result[0]["council_run_id"])
+    assert len(record["failures"]) == 6 and record["result"]["verdict"] == "UNAVAILABLE"
 
 
 @pytest.mark.asyncio
 async def test_malformed_custom_provider_cannot_inject_approval(tmp_path):
     class Invalid:
-        async def infer(self, role, context):
+        async def infer(self, role, context, *, budget=None):
             return {"decision": "approve", "approved": True}
     result = await AgentNetwork(Store(tmp_path / "test.sqlite"), Invalid()).analyze(evidence())
     assert all(f["decision"] == "abstain" for f in result)

@@ -1,0 +1,79 @@
+# Cinematic integrated release — verification boundaries
+
+This release reconciles the supplied Intelligent Council/terminal source with verified repository main, then applies the reference video's visual language to the active desktop application. Exact source provenance and rollback hashes are in [CINEMATIC_BASELINE_VERIFICATION.md](CINEMATIC_BASELINE_VERIFICATION.md). The owner's Windows development directory and installed binary were not accessible; this is the newest reconciled **available** source, not a claim to have inspected that PC.
+
+## Implemented scope
+
+- Original generated dusk-penthouse backdrop, warm translucent glass, floating icon navigation, capsule shortcuts, compact metrics, real journal activity, colored research thesis cards and restrained motion across all eight workspaces. The backdrop is a new 1672×941 WebP (150,130 bytes); no reference-video pixels, frames, audio, creator branding or editing overlays are distributed.
+- Unified Agents/War Room, original byte-identical V11 planetary renderer, one BUY / NO BUY / WAIT result, on-demand authenticated Why/evidence and actual stored discussions. Initial specialist assessments, objections, revisions, acknowledgements, memory and synthesis remain backend operations. Six roles do not imply six independent models or six independent sources of evidence.
+- Advanced Plotly terminal, 21 periods, 40 studies (including retained prior VWAP/Fibonacci behavior), drawings, layout recovery, source attribution and explicit display/strategy candle boundaries. Stocks/CFDs are research/chart instruments; this does not extend the paper strategy's supported asset classes silently.
+- Preserved explicit MT5 clock profiles with raw timestamps and versioned provenance. Market and history policies remain distinct. Account-bound reconnect preflight protects a current terminal session, stored history policy survives restart, and existing active-state/conflict checks remain authoritative.
+- Responsive bottom navigation, keyboard controls, SVG icons, reduced-motion/fallback styling, phone inputs at 16px and privacy clearing on logout. The dedicated iPhone app's source behavior remains preserved; its dependency lock was repaired and requires a new native build.
+- Compatible desktop/mobile dependency repairs, strict reference-media export exclusions and Windows sidecar process-exit verification.
+
+The dashboard activity graph counts timestamps in the currently loaded journal snapshot, grouped by UTC day. It is not an equity curve, total historical count, simulated profit or provider observation. Unavailable accounts, quotes, research journals and AI responses remain unavailable. No demo account, generated conversation or fictional balance is added to the product.
+
+## Source verification and artifact evidence
+
+Local checks are recorded separately from native artifact checks. The release's `VERIFIED-ENGINEERING-REPORT.json`, `ENGINEERING-REPORT.md`, CI JUnit files and verification-evidence ZIP identify the exact source commit, backend build ID, installer checksum and native results. A successful earlier release is never substituted for current build evidence.
+
+Local source-candidate results on 2 November 2026:
+
+| Check | Result | Evidence type |
+|---|---|---|
+| Complete Python suite | 1,296 passed; 2 Windows-only skips; 6 subtests passed | Linux isolated fixtures; Windows ACL and process-handle tests deferred to native CI |
+| Desktop unit suite | 45 passed | Node / real dependency compatibility fixtures |
+| Mobile unit suite and production build | 85 passed; build passed | Existing mobile app plus repaired dependency graph |
+| Terminal indicators | 50 passed | Deterministic measured indicator fixtures |
+| Actual Linux Electron | 42 passed; zero renderer errors | Native development window under Xvfb, real isolated Python backend; not Windows installer evidence |
+| Cinematic browser acceptance | Passed; zero page/console errors | Real Chromium/FastAPI, 320/390/768/1440 layouts, six rendered planets, compact verdict/evidence and actual logout; labelled isolated council fixtures |
+| Independent visual/privacy review | 9 passed; zero page errors | Actual browser, six populated fixture thesis cards and both mobile layout repairs |
+| Final delivery/export gates | 97 passed | Media exclusion, source provenance and release-gate regressions |
+| Full desktop and mobile npm audits | Zero findings | Installed locked dependency graphs |
+| Independent clock/reconnect review | 166 passed | Five independent failure probes plus relevant regression coverage |
+| Protected source/function comparisons | 74 unchanged | Byte/function comparisons against verified main |
+| Rollback checkpoint | Restored successfully into separate clean checkout | Actual Git bundle clone and tree verification |
+
+Available local validation includes the complete Python suite, desktop/mobile unit suites, 50 indicator checks, mobile production build, full npm audits, actual Chromium/FastAPI navigation/authentication/market/Council tests, isolated failure fixtures, source-export tests and independent review. The report published with the actual release supplies final counts; intermediate local counts can change when additional regression coverage is added.
+
+Native CI must pass before an installer is published: frozen backend startup/restart and native MT5 SDK import, real Electron window, secure remembered-session behavior, occupied-port recovery, actual NSIS install/reinstall/uninstall, and upgrade while preserving isolated database/key/history fixtures. iOS must build on macOS with native origin-policy tests and a separately verified arm64 iPhoneOS binary. An unsigned IPA still needs valid owner signing before installation.
+
+Browser fixtures are clearly labeled engineering records. They exercise chart candles, compact verdicts, evidence expansion, objections, revisions, layout, privacy and error behavior; they are not evidence of successful real Groq/HFM/Phantom access. Research collector/schema, strategy/risk/security cores, native iPhone files and original V11 artwork are covered by the preservation report.
+
+## Visual comparison and limits
+
+The complete 9.7-second reference was inspected, including dashboard, chat and colored-project-card scenes. The actual application area is approximately a 16:9 crop within the vertical edited video. Large titles, code/editor fragments, social outro and creator marks are video editing, not application controls. Representative rendered desktop views were compared with those scenes and refined for glass blur, navigation placement, typography, icon rendering and responsive behavior.
+
+The room is newly generated artwork rather than a pixel-identical licensed original. VILLAINTRADE's genuine controls and the required six original worlds replace unrelated reference content. This is a close visual recreation with documented functional adaptations, not a claim of pixel-for-pixel identity. Original camera footage and extracted comparison frames stay outside source and installer payloads.
+
+## Interactive preview
+
+The redesign is the actual application frontend served by the existing FastAPI backend and used by Electron. The local engineering preview was run against an isolated authenticated backend, with live execution disabled and no original Research30 journal connected. It supports real navigation, authentication, saved settings and provider-unavailable states; screenshots are review evidence only.
+
+This cloud session has no authenticated public preview-forwarding capability configured. A loopback address in this cloud workspace is not a downloadable or remotely accessible user preview. Use the verified Windows installer for the complete native interactive experience, or run the source in a separate preview workspace:
+
+```powershell
+# From the extracted VILLAINTRADE source directory; Python 3.12 x64 is required.
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-final.txt
+$env:VT_DATA_DIR = Join-Path $env:LOCALAPPDATA ('VILLAINTRADE-Cinematic-Preview-' + [guid]::NewGuid().ToString('N'))
+$env:VT_PORT = '18921'
+$env:VT_ENABLE_LIVE_EXECUTION = 'false'
+$env:VT_AI_PROVIDER = 'ollama'
+$env:VT_AI_MODEL = ''
+$env:VT_RESEARCH30_DB_PATH = Join-Path $env:VT_DATA_DIR 'unconnected-original-study.sqlite'
+.\.venv\Scripts\python.exe -m uvicorn final_app:app --host 127.0.0.1 --port 18921
+```
+
+Open `http://127.0.0.1:18921` on that same computer and establish a new preview-only password. Do not point this isolated preview at the live workspace or start a replacement research study. Stop with Ctrl+C. The normal installed application manages its backend automatically; these commands are optional source-preview instructions, not routine broker setup.
+
+## Remaining external acceptance
+
+- The owner's exact current Windows source/build identity and private data continuity cannot be inspected from this cloud session. Preserve the working installer and full private database/key pair before upgrading.
+- The new frozen binary's HFM terminal attachment, provider-specific clock correctness, actual account/position/history values and physical-device restart require the owner's terminal. Unit fixtures and SDK import do not prove real account connectivity.
+- Six successful real AI provider responses require the owner's supported model, valid credential and quota. No credential is present in the release or this session. Outages continue to produce honest abstention.
+- Phantom consent/session return and real public balances need owner interaction. No wallet secrets or transaction signing is requested by this redesign.
+- Signed iPhone installation, HTTPS/private-network access and physical keyboard/background behavior require owner signing and devices. MacOS simulator success is reported separately.
+- Real-money execution stays disabled. A passing application test or simulated trade is not evidence of a profitable strategy.
+
+Upgrade and recovery: follow [CINEMATIC_ROLLBACK.md](CINEMATIC_ROLLBACK.md). Keep the entire private backend-data folder and separately configured original Research30 journal together with their encryption material. None belongs in a source archive, issue comment or release upload.

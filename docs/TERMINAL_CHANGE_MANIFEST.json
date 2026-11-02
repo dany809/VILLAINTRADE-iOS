@@ -1,0 +1,138 @@
+{
+  "baseline_archive_sha256": "8820c953cc526e72b48021ff4192e7e7ed571c3da6ef2b370d7b5df33ae18df6",
+  "source_only": true,
+  "modified_source": true,
+  "not_a_signed_or_official_release": true,
+  "changes": [
+    {
+      "path": "BUILD-TERMINAL-UPGRADE.ps1",
+      "change": "added",
+      "sha256": "9cc15be859a4b57444c25b18188a95f27467a5bb43037d33db4df3fb13f9ca19"
+    },
+    {
+      "path": "README_TERMINAL_UPGRADE.md",
+      "change": "added",
+      "sha256": "86f62db70f5ed1db57bfe62d0d745d06d5b11f3e761cc4780ef4f21ca4dc147e"
+    },
+    {
+      "path": "apps/desktop/src/main.cjs",
+      "change": "modified",
+      "sha256": "9e3e2cdd6f54b5c6324bfe2953e1b3e4642be349bf30402faeec0b803709b3e5"
+    },
+    {
+      "path": "apps/desktop/src/preload.cjs",
+      "change": "modified",
+      "sha256": "39b5866b17b02cd9e2022bff8abfaa516fdc3b808f96605ae97588ad618604e8"
+    },
+    {
+      "path": "docs/TERMINAL_OFFLINE_BROWSER_ACCEPTANCE.json",
+      "change": "added",
+      "sha256": "1b81d91b3c61e064024adc444664c5fb4cda7944507c9fe3fb639311c0810363"
+    },
+    {
+      "path": "docs/TERMINAL_VERIFICATION.md",
+      "change": "added",
+      "sha256": "706b5a1b28283a93f824f654ccb37966ca907bbfb447f227fe547e0576517518"
+    },
+    {
+      "path": "final_app.py",
+      "change": "modified",
+      "sha256": "45b29b820a41ec11c0d1565e3bd65732d237efffa992ee045215169fc0f50b23"
+    },
+    {
+      "path": "public/assets/final.js",
+      "change": "modified",
+      "sha256": "256372c61116bbbc6e7f1919507c680da37285cfe3407031ae14863aac56b582"
+    },
+    {
+      "path": "public/assets/vt-pro-chart.js",
+      "change": "modified",
+      "sha256": "2d8005291227c7b9afe6b5e1bd9f20d6c19b2d158dcbc128b00e1eb21aff6a97"
+    },
+    {
+      "path": "public/assets/vt-terminal-indicators.js",
+      "change": "added",
+      "sha256": "6b3a69f62f11ed57be28f74d76787a1c0495ae12a6d0471fa224b449200cb666"
+    },
+    {
+      "path": "public/assets/vt-terminal.css",
+      "change": "added",
+      "sha256": "044b7b53c43d59038f09837b0e5fa5c190caa5ac03f2f3b6224f820b4521155c"
+    },
+    {
+      "path": "public/final.html",
+      "change": "modified",
+      "sha256": "c285bb710671179841f9f72f99c742839315401fab8c0d0bdceb44c1f834b382"
+    },
+    {
+      "path": "scripts/Build-Windows.ps1",
+      "change": "modified",
+      "sha256": "4b048b32eef2dd382ada855ba470dc5ef7025d599391fb18aeb6b9bacc430acb"
+    },
+    {
+      "path": "tests/e2e_product.py",
+      "change": "modified",
+      "sha256": "50b4d8bd3e4b69041cf0e8f050547d6b292cdf2a339822ce0be5f9d56a2f1ad6"
+    },
+    {
+      "path": "tests/e2e_terminal_offline.py",
+      "change": "added",
+      "sha256": "99bc2d5ea878494ac1980865ff5b8ee8d89ec5cac7e2d34fc46e7aa4b0d458da"
+    },
+    {
+      "path": "tests/e2e_terminal_upgrade.py",
+      "change": "added",
+      "sha256": "b5274a38252ad83289cbaf647cf83a2fa1ca45784273c3e8bed8a62c7acd4093"
+    },
+    {
+      "path": "tests/test_mt5_instrument_catalog.py",
+      "change": "modified",
+      "sha256": "f1303ea34e5354419e2cda120c3fd62eeac0f36cf6eb9ed7062459328cbeadf6"
+    },
+    {
+      "path": "tests/test_paper_product_integrity.py",
+      "change": "modified",
+      "sha256": "ccead0d34baf105c21f7412c92f287a3e4e8400e6575f465c4e917dd299a0f0d"
+    },
+    {
+      "path": "tests/test_terminal_api_upgrade.py",
+      "change": "added",
+      "sha256": "753e8741b71552aac5efb78db953e8aa24551985733f5fab6525311e57940506"
+    },
+    {
+      "path": "tests/test_terminal_clock_upgrade.py",
+      "change": "added",
+      "sha256": "38a46386e5b5b28179e30165b957c362d02ad1e36744916146917f7585b667d3"
+    },
+    {
+      "path": "tests/test_terminal_indicators.cjs",
+      "change": "added",
+      "sha256": "9357c8e99b092028c739ccc949727a0bc155aa964bad1c2d4cbb9d97e0df1755"
+    },
+    {
+      "path": "vtcore/brokers.py",
+      "change": "modified",
+      "sha256": "72d834edb44125356f96b37f8a93762615fb53d3a631b40bba54caf5004820c7"
+    },
+    {
+      "path": "vtcore/market.py",
+      "change": "modified",
+      "sha256": "1a0d965956b453a3067d24bd1a2728e6fc42d72b696a20652c99f6fad45da8b2"
+    },
+    {
+      "path": "vtcore/mt5_clock.py",
+      "change": "added",
+      "sha256": "95b43dd8ba02b35c02529fb3e136e0e54b9adc58247bce7844e876c0a8bd8716"
+    },
+    {
+      "path": "vtcore/research19.py",
+      "change": "modified",
+      "sha256": "2b56213be49fa53ea05517312bca0581a32f9410533b6dbc88d87b2a735a6273"
+    },
+    {
+      "path": "vtcore/runtime.py",
+      "change": "modified",
+      "sha256": "995d988a254604bda192abd4b76bddc2f431fdbff1c11f28ac5e0a7f37a59e8d"
+    }
+  ]
+}

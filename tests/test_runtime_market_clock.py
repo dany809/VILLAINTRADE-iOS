@@ -18,6 +18,8 @@ class BrokerFixture:
     def __init__(self, **credentials):
         self.credentials = credentials
         self.market_timestamp_basis = credentials.get('market_timestamp_basis', 'utc')
+        self.history_time_policy = credentials.get('history_time_policy', 'utc')
+        self.time_policy = MT5MarketClock(self.market_timestamp_basis).setting
         self.closed = False
         self.instances.append(self)
 

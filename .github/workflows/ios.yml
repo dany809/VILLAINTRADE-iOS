@@ -30,7 +30,7 @@ jobs:
           cache-dependency-path: apps/mobile/package-lock.json
       - name: Web unit tests
         working-directory: apps/mobile
-        run: npm ci && npm test
+        run: npm ci && npm run test:dependencies && npm audit && npm test
       - name: Build native simulator app
         working-directory: apps/mobile
         run: bash scripts/ios-build.sh simulator
@@ -71,6 +71,8 @@ jobs:
         working-directory: apps/mobile
         run: |
           npm ci
+          npm run test:dependencies
+          npm audit
           npm test
           npm run ios:sync
           python3 scripts/ios-verify.py

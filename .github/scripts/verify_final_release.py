@@ -19,6 +19,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 INSTALLER = 'VILLAINTRADE-FINAL-Setup.exe'
+RELEASE_INPUT_POLICY = json.loads((Path(__file__).resolve().parents[2] / 'packaging/release-input-policy.json').read_text())
 SHA = re.compile(r'[0-9a-f]{64}')
 COMMIT = re.compile(r'[0-9a-f]{40}')
 SOURCE_REQUIRED = {'backend_host.py','final_app.py','vtcore/runtime.py','vtcore/brokers.py',
@@ -27,11 +28,12 @@ SOURCE_REQUIRED = {'backend_host.py','final_app.py','vtcore/runtime.py','vtcore/
     'public/final.html','public/assets/v11-worlds.js','apps/desktop/src/main.cjs',
     'apps/desktop/package.json','apps/mobile/package.json','apps/mobile/package-lock.json',
     'apps/mobile/ios/App/App.xcodeproj/project.pbxproj','apps/mobile/src/style.css',
-    'scripts/Build-Windows.ps1','scripts/build-backend.py','requirements-final.txt',
+    'scripts/Build-Windows.ps1','scripts/build-backend.py','requirements-final.txt','packaging/release-input-policy.json',
     'tests/test_backend_host.py','tests/test_final_strategy.py','tests/test_ecosystem_api.py'}
 WINDOWS_STEPS = (
     'Install pinned backend and official Windows MT5 SDK',
     'Build and test dedicated mobile web assets for bundled preview',
+    'Terminal indicator regression tests',
     'Backend regression suite', 'Audit complete mobile dependency graph',
     'Freeze Windows backend', 'Exercise actual frozen Windows backend and restart',
     'Desktop shell regression tests', 'Audit complete desktop dependency graph',
@@ -69,6 +71,12 @@ def safe_relative(name):
     return (isinstance(name,str) and bool(name) and '\\' not in name
             and not PurePosixPath(name).is_absolute() and '..' not in PurePosixPath(name).parts
             and ':' not in name and '\x00' not in name)
+
+
+def reference_media_path(name):
+    p=PurePosixPath(name)
+    return (p.suffix.lower() in RELEASE_INPUT_POLICY['excluded_media_suffixes'] or
+            any(part.lower() in {d.lower() for d in RELEASE_INPUT_POLICY['excluded_reference_directories']} for part in p.parts))
 
 
 def private_source_path(name):
@@ -307,6 +315,7 @@ def verify_source(archive, checkout):
         require(set(names)==expected, 'Source ZIP contains unmanifested or missing files')
         for name,digest in files.items():
             require(safe_relative(name) and not private_source_path(name) and SHA.fullmatch(digest), 'Invalid or private source manifest entry')
+            require(not reference_media_path(name), 'Reference media is forbidden in source release')
             value=source.read('VILLAINTRADE/'+name)
             require(sha256(value)==digest and git(checkout,'show',commit+':'+name)==value, 'Source ZIP differs from committed Git bytes: '+name)
     return {'source_commit':commit,'archive':archive.name,'sha256':file_sha(archive),'bytes':archive.stat().st_size,'files':len(files)}

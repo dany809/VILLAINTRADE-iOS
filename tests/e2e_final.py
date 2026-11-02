@@ -76,7 +76,7 @@ def run():
                 page.locator("#auth-submit").click()
                 expect(page.locator("#auth-dialog")).not_to_be_visible(timeout=10000)
                 checks.append("TOTP confirmation revokes session and fresh two-factor login succeeds")
-                for name in ["command", "agents", "warroom", "markets", "accounts", "strategy", "performance", "security"]:
+                for name in ["command", "agents", "markets", "accounts", "strategy", "performance", "security"]:
                     page.locator(f'.nav[data-page="{name}"]').click()
                     expect(page.locator(f"#page-{name}")).to_be_visible()
                     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), f"Horizontal overflow on {name} at1440"
@@ -102,7 +102,7 @@ def run():
                 page.locator("#strategy-form button[type=submit]").click()
                 expect(page.locator("#toast")).to_contain_text("Strategy configuration validated and saved")
                 checks.append("Strategy configuration loads and unchanged validated configuration persists through real API")
-                page.locator('.nav[data-page="warroom"]').click()
+                page.locator('.nav[data-page="agents"]').click()
                 note = "Engineering browser smoke test: inspect recorded market uncertainty."
                 page.locator("#warroom-message").fill(note)
                 page.locator("#warroom-message-form button[type=submit]").click()
@@ -172,7 +172,7 @@ def run():
                 assert page.evaluate("window.VT_PRO_CHART && window.Plotly && Plotly.version"), "Full Plotly bundle missing"
                 checks.append("Full Plotly chart engine is loaded alongside original V11 worlds")
                 page.set_viewport_size({"width": 1920, "height": 1200})
-                for name in ["command", "agents", "warroom", "markets", "accounts", "strategy", "performance", "security"]:
+                for name in ["command", "agents", "markets", "accounts", "strategy", "performance", "security"]:
                     page.locator(f'.nav[data-page="{name}"]').click()
                     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), f"Horizontal overflow on {name} at1920"
                 checks.append("All eight workspaces fit1920 with no horizontal overflow")

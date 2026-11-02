@@ -11,8 +11,8 @@ ROLES = [
     ("Strategy Analyst", "Evaluate every measured custom liquidity-sweep strategy check. Veto any absent required confirmation."),
     ("Quantitative Researcher", "Evaluate historical and out-of-sample research, costs, sample size and uncertainty. Missing research means no established trading edge."),
     ("Risk Commander", "Evaluate account equity, margin, exposure, stop distance, costs and risk limits. Missing economics requires abstention."),
-    ("Consensus Engine", "Review all preceding findings. Explain disagreements. Approval requires all preceding agents to approve and deterministic checks to pass."),
-    ("System Commander", "Review operational health, evidence timestamps, all prior agents and audit continuity. Any failure or unresolved uncertainty vetoes execution."),
+    ("Consensus Engine", "Independently identify weak evidence and circular agreement, then challenge the actual peer assessments. Do not manufacture disagreement."),
+    ("System Commander", "Coordinate targeted questions and synthesize the recorded evidence and unresolved objections. Recommendation never authorizes execution."),
 ]
 
 
@@ -39,7 +39,7 @@ def _safe_evidence(value, depth=0):
     if isinstance(value, dict):
         output = {}
         forbidden = {"password", "api_key", "apikey", "token", "authorization", "credentials", "secret",
-                     "private_key", "privatekey", "mnemonic", "seed_phrase", "recovery_phrase", "signing_key", "account_id", "account_number", "login", "server", "account_name", "account_server", "position_id", "order_id", "ticket", "identifier", "id", "terminal_path"}
+                     "private_key", "privatekey", "mnemonic", "seed_phrase", "recovery_phrase", "signing_key", "account_id", "account_number", "login", "server", "account_name", "account_server", "position_id", "order_id", "ticket", "identifier", "id", "terminal_path", "_council_account_scope"}
         for key, item in value.items():
             if not isinstance(key, str):
                 raise ModelUnavailable("Evidence keys must be text")
@@ -194,7 +194,23 @@ class ModelProvider:
         else:payload['max_tokens']=output
         if not reasoning:payload['temperature']=0
         if gpt_oss:payload['reasoning_effort']='low'
-        if self._state()['output_mode']=='json_object':payload['response_format']={'type':'json_object'}
+        from .council_research import research_prompt, response_format
+        supplied=json.loads(evidence)
+        if supplied.get('request_kind')=='council_v1':
+            from .council_protocol import prompt, schema
+            payload['messages'][0]['content']=prompt(role,supplied)
+            if gpt_oss:
+                payload['response_format']={'type':'json_schema','json_schema':{'name':'vt_council_'+supplied['phase'],'strict':True,'schema':schema(supplied)}}
+                self._state()['output_mode']='json_schema'
+            elif self._state()['output_mode']=='json_object':payload['response_format']={'type':'json_object'}
+            return payload
+        if supplied.get('request_kind')=='research_question':
+            payload['messages'][0]['content']=research_prompt(role)
+        mode=self._state()['output_mode']
+        if gpt_oss and mode in ('json_object','json_schema'):
+            payload['response_format']=response_format(supplied)
+            self._state()['output_mode']='json_schema'
+        elif mode=='json_object':payload['response_format']={'type':'json_object'}
         return payload
 
     @staticmethod
@@ -203,24 +219,25 @@ class ModelProvider:
         import re
         return diagnostic.get('http_status') in (400,422) and bool(re.search(r'response_format|json[_ -]?(?:mode|object|schema)',text,re.I)) and bool(re.search(r'unsupported|not support|not available|invalid.*format',text,re.I))
 
-    async def infer(self,role,context,*,force=False):
+    async def infer(self,role,context,*,force=False,budget=None):
         import hashlib
         provider=self.config.get('provider','openai')
         if not self.configured:raise self._failure('AI_NOT_CONFIGURED')
         try:context=_safe_evidence(context);evidence=json.dumps(context,allow_nan=False,separators=(',',':'))
         except (TypeError,ValueError,OverflowError):raise self._failure('AI_INVALID_EVIDENCE') from None
-        budget=max(2000,min(100000,int(self.config.get('max_context_chars',24000))))
-        if len(evidence)>budget:raise self._failure('AI_EVIDENCE_TOO_LARGE')
+        context_budget=max(2000,min(100000,int(self.config.get('max_context_chars',24000))))
+        if len(evidence)>context_budget:raise self._failure('AI_EVIDENCE_TOO_LARGE')
         state=self._state();fingerprint=hashlib.sha256((role+evidence).encode()).hexdigest()
         async with self._lock():
             cooldown=self.cooldown_info()
             if cooldown['active']:raise ModelUnavailable('Provider requests paused; check AI status and retry after the indicated cooldown.',cooldown['code'],cooldown['diagnostic'])
             cache=state['cache'].get(fingerprint)
-            if not force and cache and time.time()-cache[0]<30 and context.get('execution_ready') is not True:return dict(cache[1])
+            if budget is None and not force and cache and time.time()-cache[0]<30 and context.get('execution_ready') is not True:return dict(cache[1])
             payload=self._payload(role,evidence)
             async with httpx.AsyncClient(timeout=35,**({'transport':self.transport} if self.transport is not None else {}),follow_redirects=False,trust_env=provider!='ollama') as client:
                 for attempt in range(3):
                     estimate=math.ceil(sum(len(m['content']) for m in payload['messages'])/4)+payload.get('max_tokens',payload.get('max_completion_tokens',650))
+                    if budget is not None:budget.claim(estimate)
                     self._claim(estimate)
                     try:response=await client.post(self.ENDPOINTS[provider],headers=self._headers(),json=payload)
                     except httpx.RequestError:
@@ -242,14 +259,33 @@ class ModelProvider:
                     try:
                         body=response.json();choice=body['choices'][0]
                         if choice.get('finish_reason')=='length':raise ValueError('Truncated output')
-                        raw=choice['message']['content'];result=_validate_result(json.loads(raw),context)
-                    except (KeyError,IndexError,TypeError,ValueError):
+                        raw=choice['message']['content']
+                        if context.get('request_kind')=='council_v1':
+                            from .council_protocol import validate
+                            result=validate(json.loads(raw),context)
+                        else:result=_validate_result(json.loads(raw),context)
+                    except (KeyError,IndexError,TypeError,ValueError) as exc:
+                        # Report only allowlisted validation codes, never model text or secrets.
+                        category=('OUTPUT_TRUNCATED' if str(exc)=='Truncated output' else
+                                  'INVALID_FIELDS' if str(exc)=='Invalid response fields' else
+                                  'INVALID_DECISION' if str(exc)=='Invalid decision' else
+                                  'INVALID_EVIDENCE_REFERENCES' if str(exc) in ('Invalid evidence references','Approval requires evidence references') else
+                                  'INVALID_JSON_OR_ENVELOPE')
                         if attempt<2:
+                            if attempt==0:
+                                payload['messages'].append({'role':'system','content':
+                                    'Your previous output failed '+category+'. Return only the specified JSON fields. ' +
+                                    ('Keep strings short and cite only supplied evidence/message references. ' if context.get('request_kind')=='council_v1' else 'Keep reason below 1800 characters. Cite only supplied top-level evidence keys. ') +
+                                    'No markdown fences or extra fields. Do not invent missing evidence.'})
                             await asyncio.sleep(2**attempt);continue
-                        raise self._failure('AI_INVALID_RESPONSE',seconds=15) from None
+                        raise self._failure('AI_INVALID_RESPONSE',seconds=15,
+                            diagnostic={'validation_error':category,
+                                        'message':'Structured response rejected: '+category+'.',
+                                        'remediation':'No approval granted. Review the reported format error; historical failures remain in the journal.'}) from None
                     usage=body.get('usage',{}).get('total_tokens')
                     if isinstance(usage,int) and not isinstance(usage,bool) and usage>=0:
                         stamp,_=self._quota()['tokens'][-1];self._quota()['tokens'][-1]=(stamp,usage)
+                        if budget is not None:budget.settle(estimate,usage)
                     state.update(code=None,until=0,failures=0,diagnostic=None)
                     if len(state['cache'])>128:state['cache'].clear()
                     state['cache'][fingerprint]=(time.time(),result)
@@ -329,30 +365,41 @@ class AgentNetwork:
         self.statuses = [{"id": i + 1, "name": name, "role": role, "status": "inactive", "last_decision": None} for i, (name, role) in enumerate(ROLES)]
 
     async def analyze(self, context):
-        findings = []
-        for index, (name, role) in enumerate(ROLES):
-            status = self.statuses[index]
-            status["status"] = "analyzing"
-            preceding=[{**f,'reason':f['reason'][:1000]+(' [summary truncated]' if len(f['reason'])>1000 else '')} for f in findings]
-            shared = dict(context, preceding_agents=preceding)
-            try:
-                result = _validate_result(await self.provider.infer(role, shared), shared)
-                result["model_generated"] = True
-                # Model voting can only narrow the independent execution boundary.
-                if result["decision"] == "approve" and (context.get("execution_ready") is not True or context.get("strategy", {}).get("valid") is not True or any(f["decision"] != "approve" for f in findings)):
-                    result = dict(result, decision="reject", reason="Deterministic veto: prerequisites or preceding approvals missing. " + result["reason"])
-                status["status"] = "ready"
-            except Exception as exc:
-                # Do not journal provider exception text: it can include headers,
-                # request bodies or other credentials from a third-party SDK.
-                result = {"decision": "abstain", "confidence": 0, "reason": AI_ERROR_HINTS.get(exc.code,"AI analysis failed; no approval granted") if isinstance(exc,ModelUnavailable) else "AI analysis failed; no approval granted", "evidence_keys": [], "diagnostic_code": exc.code if isinstance(exc,ModelUnavailable) else "AI_INTERNAL", "model_generated": False}
-                if isinstance(exc,ModelUnavailable): result["diagnostic"]=exc.public()
-                status["status"] = "unavailable"
-            result.update(agent_id=index + 1, name=name, role=role, timestamp=time.time(), approved=result["decision"] == "approve")
-            status["last_decision"] = result
-            findings.append(result)
-            self.store.event("agent_message", result)
-            if self.on_event:
-                await self.on_event(result)
-        self.store.remember(context["market"], context["symbol"], {"agents": findings, "strategy": context.get("strategy"), "source": (context.get("quote") or {}).get("source")})
-        return findings
+        """Compatibility votes from the substantive council; no execution is performed.
+
+        The analyze() signature and six-vote return contract are retained.
+        Runtime's live/paper candidate paths call this method, then their unchanged
+        risk, unanimity, fresh-data and authorization gates.
+        """
+        from .council import Council, read_run
+        from .council_protocol import NAMES
+        for status in self.statuses: status['status']='analyzing'
+        council=Council(self.store,self.provider)
+        ctx={**context,'council_mode':'analysis','user_question':'Evaluate this measured trade candidate. Debate material uncertainties before a recommendation.',
+             'recommendation_checks':{'risk_passed':context.get('execution_ready') is True,
+                                      'hard_veto':bool(context.get('blockers'))},
+             'health':{**context.get('health',{}),'audit_integrity':self.store.verify_journal()}}
+        decision=await council.run(ctx)
+        record=read_run(self.store,decision['run_id']) or {}
+        assessments=record.get('assessments',{})
+        result=[]
+        for index,(name,role) in enumerate(ROLES):
+            assessment=assessments.get(NAMES[index])
+            approved=(decision.get('verdict')=='BUY' and decision.get('status')=='complete'
+                      and context.get('execution_ready') is True and context.get('strategy',{}).get('valid') is True
+                      and assessment is not None and assessment.get('stance')=='BUY')
+            finding={'agent_id':index+1,'name':name,'role':role,'timestamp':time.time(),
+                     'decision':'approve' if approved else 'abstain' if assessment is None else 'reject',
+                     'approved':approved,'confidence':0,  # Legacy transport field, not a probability.
+                     'reason':assessment['summary'] if assessment else 'Specialist unavailable; no vote fabricated.',
+                     'evidence_keys':['strategy','quote'] if assessment else [],
+                     'model_generated':assessment is not None,'council_run_id':decision['run_id'],
+                     'execution_authorized':False}
+            if NAMES[index] in record.get('failures',{}):
+                finding['diagnostic']=record['failures'][NAMES[index]].get('diagnostic',{})
+                finding['diagnostic_code']=record['failures'][NAMES[index]]['code']
+            self.statuses[index].update(status='ready' if assessment else 'unavailable',last_decision=finding)
+            result.append(finding)
+        self.store.remember(context['market'],context['symbol'],{'agents':result,'strategy':context.get('strategy'),
+                            'council_run_id':decision['run_id'],'source':(context.get('quote') or {}).get('source')})
+        return result

@@ -1,0 +1,4 @@
+{
+  "excluded_media_suffixes": [".mp4", ".mov", ".m4v", ".webm", ".avi", ".mkv", ".mpeg", ".mpg"],
+  "excluded_reference_directories": ["reference-video", "reference-frames", "reference-inputs", "cinematic-input-20261102", "VILLAINTRADE-CODEX-HANDOFF"]
+}
