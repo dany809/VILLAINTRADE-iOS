@@ -52,7 +52,7 @@ def run():
                 page.locator('.nav[data-page="research"]').click()
                 page.get_by_role('button',name='Chart saved observations',exact=True).click()
                 expect(page.locator('#quote-price')).to_have_text('HISTORICAL RESEARCH')
-                page.wait_for_function("document.getElementById('professional-chart').data?.[0]?.name==='Preserved sampled quotes'")
+                page.wait_for_function("() => document.getElementById('professional-chart').data?.[0]?.name==='Preserved sampled quotes'")
                 page.set_viewport_size({'width':1200,'height':760});page.wait_for_timeout(250)
                 assert page.evaluate("document.getElementById('professional-chart').data?.[0]?.y?.join(',')")=='10,11'
                 checks.append('Saved research observation chart survives navigation redraw and actual viewport resize')

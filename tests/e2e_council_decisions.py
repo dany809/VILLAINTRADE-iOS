@@ -2,6 +2,7 @@
 import asyncio,json,os,subprocess,sys,tempfile,time,urllib.request,uuid
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
+ARTIFACT_DIR=Path(os.getenv('VT_BROWSER_ARTIFACT_DIR',str(ROOT/'docs')))
 sys.path.insert(0,str(ROOT));sys.path.insert(0,str(ROOT/'tests'))
 PORT=18864;URL=f'http://127.0.0.1:{PORT}'
 
@@ -81,7 +82,7 @@ def run():
     rid=result['run_id']
     page.locator('.nav[data-page=agents]').click();expect(page.locator('#page-agents')).to_be_visible()
     assert page.locator('.nav[data-page=warroom]').count()==0 and page.locator('#const-stage .node').count()==6
-    page.wait_for_function('window.VT_V11_AGENTS && window.VT_V11_AGENTS.ready()')
+    page.wait_for_function('() => window.VT_V11_AGENTS && window.VT_V11_AGENTS.ready()')
     checks.append('Original six V11 worlds and one unified Agents navigation preserved')
     page.locator('#warroom-refresh').click()
     card=page.locator('.council-decision-card[data-run-id="'+rid+'"]')
@@ -90,7 +91,7 @@ def run():
     assert page.locator('.council-decision-card').count()==1
     checks.append('One compact WAIT card; full evidence and discussion hidden by default')
     page.evaluate("document.querySelector('.council-heading p').textContent='SYNTHETIC ACCEPTANCE FIXTURE · NOT LIVE ANALYSIS';document.getElementById('toast').hidden=true;")
-    page.screenshot(path='/mnt/data/VILLAINTRADE-Council-Decision-Preview.png',full_page=True)
+    page.screenshot(path=str(ARTIFACT_DIR/'VILLAINTRADE-Council-Decision-Preview.png'),full_page=True)
     card.locator('.council-why-button').click();expect(card.locator('.council-positions')).to_be_visible()
     assert card.locator('.council-position').count()==6
     checks.append('Why performs authenticated detail retrieval and shows six specialist positions')
@@ -101,7 +102,7 @@ def run():
     page.locator('#warroom-refresh').click();expect(card.locator('.council-why')).to_be_visible()
     checks.append('Periodic journal refresh preserves the open explanation instead of collapsing it')
     page.evaluate("document.getElementById('warroom-feed').scrollTop=0;document.getElementById('toast').hidden=true;")
-    page.screenshot(path='/mnt/data/VILLAINTRADE-Council-Why-Preview.png',full_page=True)
+    page.screenshot(path=str(ARTIFACT_DIR/'VILLAINTRADE-Council-Why-Preview.png'),full_page=True)
     for w,h in [(1920,1080),(1440,1000),(1024,900),(390,844)]:
      page.set_viewport_size({'width':w,'height':h});page.wait_for_timeout(80)
      assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'),f'Overflow at {w}'

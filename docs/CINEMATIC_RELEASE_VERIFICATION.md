@@ -28,6 +28,7 @@ Local source-candidate results on 2 November 2026:
 | Actual Linux Electron | 42 passed; zero renderer errors | Native development window under Xvfb, real isolated Python backend; not Windows installer evidence |
 | Cinematic browser acceptance | Passed; zero page/console errors | Real Chromium/FastAPI, 320/390/768/1440 layouts, six rendered planets, compact verdict/evidence and actual logout; labelled isolated council fixtures |
 | Independent visual/privacy review | 9 passed; zero page errors | Actual browser, six populated fixture thesis cards and both mobile layout repairs |
+| Existing browser suites | 71 compound checks passed across six suites; zero page errors | Actual Chromium; final27/product7/Council workspace8/Council decision11/terminal offline9/terminal upgrade9 |
 | Final delivery/export gates | 97 passed | Media exclusion, source provenance and release-gate regressions |
 | Full desktop and mobile npm audits | Zero findings | Installed locked dependency graphs |
 | Independent clock/reconnect review | 166 passed | Five independent failure probes plus relevant regression coverage |
@@ -39,6 +40,8 @@ Available local validation includes the complete Python suite, desktop/mobile un
 Native CI must pass before an installer is published: frozen backend startup/restart and native MT5 SDK import, real Electron window, secure remembered-session behavior, occupied-port recovery, actual NSIS install/reinstall/uninstall, and upgrade while preserving isolated database/key/history fixtures. iOS must build on macOS with native origin-policy tests and a separately verified arm64 iPhoneOS binary. An unsigned IPA still needs valid owner signing before installation.
 
 Browser fixtures are clearly labeled engineering records. They exercise chart candles, compact verdicts, evidence expansion, objections, revisions, layout, privacy and error behavior; they are not evidence of successful real Groq/HFM/Phantom access. Research collector/schema, strategy/risk/security cores, native iPhone files and original V11 artwork are covered by the preservation report.
+
+The broader browser run also verified a genuine public Kraken SOL/USD quote and five-minute candles through the backend and chart. That read-only public-data success does not establish HFM account, AI-provider or wallet connectivity. Three older browser scripts initially failed in the polling harness under strict CSP; their identical predicates now use callable functions instead of retry-time eval. Three hardcoded screenshot destinations were made portable. No assertion, timeout or production security policy was weakened. The native Windows build is rerun after these test-source repairs.
 
 ## Visual comparison and limits
 

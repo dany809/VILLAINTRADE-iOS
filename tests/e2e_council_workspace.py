@@ -2,6 +2,7 @@
 import json,os,subprocess,sys,tempfile,time,urllib.request,uuid
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
+ARTIFACT_DIR=Path(os.getenv('VT_BROWSER_ARTIFACT_DIR',str(ROOT/'docs')))
 PORT=18861;URL=f'http://127.0.0.1:{PORT}'
 
 def run():
@@ -44,7 +45,7 @@ def run():
     page.locator('.nav[data-page=agents]').click();expect(page.locator('#page-agents')).to_be_visible();expect(page.locator('#page-warroom')).to_be_visible()
     assert page.locator('.nav[data-page=warroom]').count()==0
     assert page.locator('#const-stage .node').count()==6
-    page.wait_for_function('window.VT_V11_AGENTS && window.VT_V11_AGENTS.ready()')
+    page.wait_for_function('() => window.VT_V11_AGENTS && window.VT_V11_AGENTS.ready()')
     checks.append('One AI Agents navigation item opens original six V11 worlds and shared discussion together')
     page.locator('#const-stage .node[data-member=Delta]').click()
     expect(page.locator('#world-name')).to_have_text('Delta');expect(page.locator('#warroom-agent')).to_have_value('Delta')
@@ -89,7 +90,7 @@ def run():
     page.locator('#warroom-refresh').click();page.wait_for_timeout(400)
     page.evaluate("()=>{document.getElementById('toast').hidden=true;document.getElementById('warroom-feed').scrollTop=0;window.scrollTo(0,0);}")
     # Avoid preview showing an accidentally open setup secret: page is not Security.
-    page.screenshot(path='/mnt/data/VILLAINTRADE-Unified-Council-Preview.png',full_page=True)
+    page.screenshot(path=str(ARTIFACT_DIR/'VILLAINTRADE-Unified-Council-Preview.png'),full_page=True)
     checks.append('Actual rendered combined workspace screenshot saved with synthetic-data label')
     page.locator('#logout').click();expect(page.locator('#auth-dialog')).to_be_visible()
     assert 'DEMO / NOT LIVE ANALYSIS' not in page.locator('#warroom-feed').text_content()
