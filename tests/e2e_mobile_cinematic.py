@@ -251,6 +251,8 @@ def run(dist: Path, output: Path):
     report = {'passed': len(checks), 'checks': checks, 'page_errors': errors, 'fixture_api': True,
               'test_type': 'Real Chromium touch rendering of production web assets; isolated synthetic API fixtures',
               'native_iphone_verified': False, 'real_provider_verified': False, 'financial_transactions': 0,
+              'production_entry_sha256': hashlib.sha256((dist / 'index.html').read_bytes()).hexdigest(),
+              'scene_sha256': hashlib.sha256((dist / 'cinematic/penthouse-dusk.webp').read_bytes()).hexdigest(),
               'asset_directory': str(dist), 'limitations': ['No physical iPhone, Keychain, Face ID or real account/provider acceptance']}
     (output / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
     print(json.dumps(report, indent=2))

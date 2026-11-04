@@ -27,6 +27,8 @@ bash scripts/ios-build.sh test
 
 The last two commands require macOS/Xcode. `.github/workflows/ios.yml` separately compiles the actual arm64 iPhoneOS executable and runs `package-device-ipa.py`; it never packages a simulator as an IPA. For local browser acceptance, run `python tests/e2e_mobile_cinematic.py` from the repository with Playwright/Chromium installed, after building mobile assets. That same test accepts `--dist` pointing at the `public/` directory extracted from the new IPA.
 
+GitHub Actions reported exhausted artifact storage during this release. The manual `iphone-cinematic-release.yml` workflow therefore runs web/security checks, simulator compilation, native XCTest and device compilation in one macOS job, then uploads the verified IPA, source and evidence directly to a private GitHub Release. It does not delete existing artifacts or weaken tests. Both supported macOS 15 runner pools can be selected; queue time and compilation success must be reported honestly. There is no new downloadable IPA until that workflow completes successfully.
+
 ## Install and rollback
 
 Download the artifact from the successful run for this release and confirm its report says version **21.0.1**, build **22**, and **cinematic-mobile-v1**. Sign using your existing valid certificate and compatible provisioning profile; keep the same bundle identifier (`com.villaintrade.mobile`) and signing identity when updating to preserve the local app container where iOS permits. Do not delete the installed app just to update its appearance.
