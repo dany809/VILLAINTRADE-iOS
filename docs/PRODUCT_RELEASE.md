@@ -1,4 +1,6 @@
-# VILLAINTRADE 21 — product scope and engineering inventory
+# VILLAINTRADE 21 — preserved stabilization inventory
+
+This inventory records the earlier stabilization work retained by the cinematic release. Its historical source/check counts are not current native-build certification. For the current reconciled source, redesign, verification and rollback, start with [CINEMATIC_RELEASE_VERIFICATION.md](CINEMATIC_RELEASE_VERIFICATION.md) and the exact artifact report published in Releases.
 
 ## Source of truth and architecture
 

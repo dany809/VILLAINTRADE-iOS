@@ -14,7 +14,11 @@ Configure the AI provider privately in Security and run Test AI Provider. The si
 
 ## Current documentation
 
-- [Release scope, architecture and verification inventory](docs/PRODUCT_RELEASE.md)
+- [Cinematic release, current verification and interactive preview](docs/CINEMATIC_RELEASE_VERIFICATION.md)
+- [Reconciled source identity and preserved improvements](docs/CINEMATIC_BASELINE_VERIFICATION.md)
+- [Cinematic upgrade and rollback](docs/CINEMATIC_ROLLBACK.md)
+
+- [Preserved stabilization architecture and historical verification inventory](docs/PRODUCT_RELEASE.md)
 - [Private iPhone connection](docs/ecosystem/REMOTE_CONNECTION.md)
 - [Native iPhone build and signing](docs/IOS_NATIVE.md)
 - [Paper evaluation and upgrade recovery](docs/PRODUCT_RELEASE.md#evaluation-and-recovery)

@@ -80,3 +80,17 @@ Open `http://127.0.0.1:18921` on that same computer and establish a new preview-
 - Real-money execution stays disabled. A passing application test or simulated trade is not evidence of a profitable strategy.
 
 Upgrade and recovery: follow [CINEMATIC_ROLLBACK.md](CINEMATIC_ROLLBACK.md). Keep the entire private backend-data folder and separately configured original Research30 journal together with their encryption material. None belongs in a source archive, issue comment or release upload.
+
+## Installed recovery follow-up — 4 November 2026
+
+The first final-candidate Windows run, `41377050763` at `0b46311`, passed 1,298 backend tests plus 6 subtests (zero skips), desktop/mobile/indicator checks, audits, actual frozen SDK and lifecycle checks, the native Electron window and NSIS compilation. Its installed executable then failed the forced-crash recovery assertion. That installer was **not published as verified**; a successful compilation was not substituted for installed acceptance.
+
+Review reproduced two supervisor defects independently: a temporary occupied port stopped recovery after one attempt, and the bind probe could retain a reconnecting client socket while waiting to close. The probe now closes accepted sockets immediately; automatic recovery retries only port-unavailable failures within the existing bounded crash budget. It never attaches to or terminates another service, and manual/initial occupied-port errors still fail immediately. Existing nonce/build identity and single-writer checks remain. Repeated operational process errors retain ownership of a still-live backend until its actual exit, and stale callbacks cannot demote a replacement process. The old failure log did not record the internal lifecycle state, so it cannot establish which exact path caused that run; new failed-smoke reports retain only non-secret readiness/PID/phase/build-verification fields.
+
+The follow-up desktop suite passed 50/50 tests, and independent real-process/TCP review passed five adversarial probes. Native publication still requires a fresh successful full Windows run after these repairs, including actual installation, recovery, upgrade and data-preservation checks. The release artifact's generated engineering report is authoritative for that subsequent result. No timeout, meaningful assertion, CSP or security gate was weakened.
+
+## Measured rendering
+
+On 2 November, actual cloud headless Chromium with frontend assets at `0b46311` and a warm isolated development API took 1.807 seconds to show login in a fresh browser. Across 48 transitions through all eight workspaces, median navigation was 112 ms, p95 184 ms and maximum 246 ms, including Playwright and two animation frames. Post-GC counts remained 2,777 DOM nodes, 284 listeners and two canvases in all six cycles; heap grew approximately 243 KB and then plateaued. There were zero page errors or failed requests.
+
+The existing Plotly bundle dominated cold resource bytes (4.84 MB); the new scene is 150 KB. Visible V11 animation sampled approximately 30 callbacks per second in cloud software rendering. These measurements do not claim physical-PC GPU/60 fps performance, frozen-backend startup timing or every final backend change loaded into the already-warm development API. Native startup and recovery measurements belong to the actual installer reports.
