@@ -1,0 +1,194 @@
+name: Build and publish cinematic iPhone release
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Supported macOS runner pool
+        type: choice
+        default: macos-15-intel
+        options:
+          - macos-15-intel
+          - macos-15
+permissions:
+  contents: read
+concurrency:
+  group: iphone-cinematic-release-${{ github.ref_name }}
+  cancel-in-progress: false
+jobs:
+  native_release:
+    name: Test, compile and publish the actual cinematic iPhone app
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: '1'
+      VT_ENABLE_LIVE_EXECUTION: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Confirm private destination and immutable release identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = 'dany809/VILLAINTRADE-iOS'
+          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq '.private')" = true
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          VT_TAG="mobile-21.0.1-${GITHUB_SHA:0:7}"
+          if gh release view "$VT_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'This immutable mobile release already exists; its assets were not replaced.' >&2
+            exit 1
+          fi
+          mkdir -p release/evidence
+      - name: Test packaging and source-release rejection rules
+        run: |
+          python -m pip install pytest==9.1.1
+          python -m pytest -q tests/test_device_ipa.py .github/scripts --junitxml=release/evidence/packaging-tests.xml
+      - name: Test mobile workflows and audit locked dependencies
+        working-directory: apps/mobile
+        run: |
+          npm ci
+          npm run test:dependencies
+          npm audit --json > ../../release/evidence/mobile-npm-audit.json
+          npm test -- --reporter=default --reporter=junit --outputFile=../../release/evidence/mobile-tests.xml
+          npm run ios:sync
+          python3 scripts/ios-verify.py
+      - name: Compile actual simulator application
+        working-directory: apps/mobile
+        run: bash scripts/ios-build.sh simulator
+      - name: Run actual native origin-policy XCTest
+        working-directory: apps/mobile
+        run: bash scripts/ios-build.sh test
+      - name: Compile actual unsigned arm64 iPhoneOS application
+        working-directory: apps/mobile
+        run: |
+          xcodebuild -resolvePackageDependencies -project ios/App/App.xcodeproj -scheme App -onlyUsePackageVersionsFromResolvedFile
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -onlyUsePackageVersionsFromResolvedFile build
+      - name: Verify actual device binary and current cinematic assets
+        working-directory: apps/mobile
+        run: |
+          python3 scripts/package-device-ipa.py \
+            build/DerivedData/Build/Products/Release-iphoneos/App.app \
+            ../../release/VILLAINTRADE-iOS-CINEMATIC-21.0.1-UNSIGNED.ipa
+      - name: Export exact clean source and native test evidence
+        run: |
+          python scripts/package_final_source.py --output release/VILLAINTRADE-IPHONE-CINEMATIC-SOURCE.zip > release/evidence/source-export.json
+          test -d apps/mobile/build/iOS-Native-Tests.xcresult
+          ditto -c -k --keepParent apps/mobile/build/iOS-Native-Tests.xcresult release/evidence/iOS-Native-Tests.xcresult.zip
+          cp docs/IOS_NATIVE_VERIFICATION.json release/evidence/native-project-structure.json
+          python - <<'PY'
+          import hashlib,json,os,zipfile
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          release=Path('release')
+          def digest(path):
+              with path.open('rb') as stream:return hashlib.file_digest(stream,'sha256').hexdigest()
+          def junit(name,minimum):
+              tree=ET.parse(release/'evidence'/name).getroot()
+              cases=list(tree.iter('testcase'))
+              assert len(cases)>=minimum, 'Missing expected test coverage: '+name
+              assert not any(n.tag in ('failure','error','skipped') for n in tree.iter()), 'Failed/skipped test blocks publication: '+name
+              for suite in tree.iter('testsuite'):
+                  assert all(int(suite.attrib.get(k,0))==0 for k in ('failures','errors','skipped'))
+              return len(cases)
+          mobile_count=junit('mobile-tests.xml',87)
+          packaging_count=junit('packaging-tests.xml',116)
+          audit=json.loads((release/'evidence/mobile-npm-audit.json').read_text())
+          assert audit.get('vulnerabilities')=={} and audit['metadata']['vulnerabilities']['total']==0
+          source=json.loads((release/'evidence/source-export.json').read_text())
+          assert source['source_commit']==os.environ['GITHUB_SHA']
+          assert source['crc_verified'] and source['all_included_bytes_verified']
+          assert digest(release/source['archive'])==source['sha256']
+          ipa=release/'VILLAINTRADE-iOS-CINEMATIC-21.0.1-UNSIGNED.ipa'
+          device=json.loads(ipa.with_suffix('.ipa.json').read_text())
+          assert device['app_version']=='21.0.1' and str(device['build_number'])=='22'
+          assert device['platform']=='iPhoneOS device' and device['architecture']=='arm64'
+          assert device['signed'] is False and device['ready_to_install_without_signing'] is False
+          assert device['visual_edition']=='cinematic-mobile-v1' and device['native_bundle_matches_current_web_build'] is True
+          assert device['sha256']==digest(ipa) and device['bytes']==ipa.stat().st_size
+          with zipfile.ZipFile(ipa) as archive:
+              assert archive.testzip() is None
+              for name,expected in device['web_assets_sha256'].items():
+                  assert hashlib.sha256(archive.read('Payload/App.app/public/'+name)).hexdigest()==expected
+          report={
+              'source_commit':os.environ['GITHUB_SHA'],
+              'workflow_run':os.environ['GITHUB_SERVER_URL']+'/'+os.environ['GITHUB_REPOSITORY']+'/actions/runs/'+os.environ['GITHUB_RUN_ID'],
+              'mobile_tests_passed':mobile_count,'packaging_tests_passed':packaging_count,
+              'npm_vulnerabilities':0,'native_simulator_compilation':'passed',
+              'native_xctest':'passed; detailed xcresult included',
+              'device':device,'source':source,
+              'physical_iphone_verified':False,'provider_authentication_verified':False,
+              'financial_transactions':0,
+              'publication':'GitHub Release assets; no Actions artifact upload or storage required',
+          }
+          (release/'IPHONE-VERIFICATION.json').write_text(json.dumps(report,indent=2)+'\n')
+          notes=f'''# VILLAINTRADE Mobile 21.0.1 — Cinematic, build 22
+
+          This is a newly compiled arm64 iPhoneOS application with the desktop's shared dusk scene, glass surfaces, touch navigation and unified agents/council workspace. The login and Security screens show **Mobile 21.0.1 · Cinematic**. It is not the previous IPA renamed or re-signed.
+
+          Source: `{report['source_commit']}`. [Native build and test run]({report['workflow_run']}).
+
+          | Check | Result |
+          |---|---|
+          | Mobile workflow tests | {mobile_count} passed |
+          | Packaging/release rejection tests | {packaging_count} passed |
+          | Full locked npm audit | Zero vulnerabilities |
+          | Actual simulator compilation | Passed |
+          | Actual native origin-policy XCTest | Passed; result bundle included |
+          | Actual arm64 iPhoneOS compilation | Passed |
+          | Bundled cinematic scene and web assets | Exact current-build hashes verified |
+          | Signing / physical iPhone acceptance | Not performed |
+
+          Download the IPA and verify SHA256SUMS.txt before signing with your own valid compatible certificate/profile. Keep the existing bundle identifier and signing identity when updating where iOS permits. Do not uninstall merely to update the appearance. An unsigned IPA cannot be installed without valid signing. Owner signing credentials are not included or requested.
+
+          Connect to the existing private HTTPS Windows backend; the app never runs MT5 or research collection on the phone. Existing authentication/Keychain/risk controls remain unchanged. Real-money trading remains locked. HFM, AI-provider, Phantom and physical-device acceptance require the owner's configured services and are not established by fixture tests.
+
+          The source ZIP contains the exact complete project without private databases, keys, reference video or signing material. The evidence ZIP contains test reports and the native XCTest result. The original Windows application is not rebuilt by this mobile-only release. No financial transaction or profitability claim is made.
+
+          See docs/IPHONE_CINEMATIC_RELEASE.md in the source for setup, verification and rollback. Keep the existing backend workspace intact. This workflow publishes directly to the private repository's Releases because Actions artifact storage was exhausted; it still requires all software tests and both native platforms to pass first.
+          '''
+          (release/'IPHONE-RELEASE.md').write_text('\n'.join(line[10:] if line.startswith('          ') else line for line in notes.splitlines())+'\n')
+          with zipfile.ZipFile(release/'VILLAINTRADE-IPHONE-VERIFICATION.zip','x',zipfile.ZIP_DEFLATED) as archive:
+              for path in sorted((release/'evidence').rglob('*')):
+                  if path.is_file(): archive.write(path,'evidence/'+path.relative_to(release/'evidence').as_posix())
+              archive.write(release/'IPHONE-VERIFICATION.json','IPHONE-VERIFICATION.json')
+          assets=[path for path in sorted(release.iterdir()) if path.is_file()]
+          (release/'SHA256SUMS.txt').write_text(''.join(digest(path)+'  '+path.name+'\n' for path in assets))
+          print(json.dumps({'source_commit':report['source_commit'],'mobile_tests':mobile_count,'packaging_tests':packaging_count,'ipa_sha256':device['sha256'],'scene_sha256':device['scene_sha256']},indent=2))
+          PY
+      - name: Publish immutable private mobile release after all native checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq '.private')" = true
+          VT_TAG="mobile-21.0.1-${GITHUB_SHA:0:7}"
+          if gh release view "$VT_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'This immutable mobile release already exists; no assets were replaced.' >&2
+            exit 1
+          fi
+          gh release create "$VT_TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title 'VILLAINTRADE Mobile 21.0.1 — Cinematic (unsigned)' \
+            --prerelease --notes-file release/IPHONE-RELEASE.md \
+            release/VILLAINTRADE-iOS-CINEMATIC-21.0.1-UNSIGNED.ipa \
+            release/VILLAINTRADE-iOS-CINEMATIC-21.0.1-UNSIGNED.ipa.json \
+            release/VILLAINTRADE-iOS-CINEMATIC-21.0.1-UNSIGNED.ipa.sha256 \
+            release/VILLAINTRADE-IPHONE-CINEMATIC-SOURCE.zip \
+            release/VILLAINTRADE-IPHONE-CINEMATIC-SOURCE.zip.sha256 \
+            release/VILLAINTRADE-IPHONE-VERIFICATION.zip \
+            release/IPHONE-VERIFICATION.json release/IPHONE-RELEASE.md release/SHA256SUMS.txt

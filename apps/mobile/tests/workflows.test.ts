@@ -19,6 +19,31 @@ beforeEach(async()=>{
 });
 afterEach(()=>{vi.clearAllTimers();vi.useRealTimers();vi.unstubAllGlobals();document.body.innerHTML='';});
 describe('actual mobile control workflows with isolated provider fixtures',()=>{
+ it('keeps the six specialists and council composer in the same workspace',async()=>{
+  await login();click('[data-page="agents"]');
+  expect(document.querySelectorAll('.agent-card')).toHaveLength(6);
+  expect(document.querySelector('#chat-form')).not.toBeNull();
+  click('[data-action="audit"]');expect(document.querySelector('#content')!.textContent).toContain('Technical audit');
+  expect(document.querySelectorAll('.agent-card')).toHaveLength(6);
+  click('[data-page="more"]');click('[data-page="warroom"]');
+  expect(document.querySelector('#app')!.getAttribute('data-page')).toBe('agents');
+  expect(document.querySelector('.bottom-nav [data-page="agents"]')!.getAttribute('aria-current')).toBe('page');
+  expect(document.querySelector('#chat-form')).not.toBeNull();
+ });
+ it('routes an individual specialist conversation through the existing authenticated command',async()=>{
+  Element.prototype.scrollIntoView=vi.fn();
+  const previous=handler;handler=(url,options)=>url.endsWith('/sync/commands')?response({version:2,result:{recorded:true}}):previous(url,options);
+  await login();click('[data-page="agents"]');click('[data-agent="2"]');click('[data-action="talk-agent"]');
+  expect((document.querySelector('#chat-agent')as HTMLSelectElement).value).toBe('Charlie');
+  expect(document.activeElement?.id).toBe('chat-message');
+  (document.querySelector('#chat-message')as HTMLTextAreaElement).value='Isolated research question';
+  document.querySelector('#chat-form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));await flush();
+  const findCommand=()=>fetcher.mock.calls.find(([url,options])=>String(url).endsWith('/commands')&&String(options.body).includes('warroom.message'));
+  await vi.waitFor(()=>expect(findCommand()).toBeDefined());await flush();
+  const command=findCommand();
+  expect(command).toBeDefined();
+  expect(JSON.parse(command![1].body)).toMatchObject({operation:'warroom.message',payload:{agent:'Charlie',message:'Isolated research question'}});
+ });
  it('login renders verified state and lock removes private views',async()=>{await login();expect(document.querySelector('#content')!.textContent).toContain('123');click('[data-page="more"]');click('[data-page="settings"]');click('[data-action="lock"]');expect(document.querySelector('#login-form')).not.toBeNull();expect(document.querySelector('#content')!.textContent).not.toContain('ACCOUNT EQUITY');});
  it('displays private HTTPS proxy errors without pretending login succeeded',async()=>{handler=()=>Promise.resolve(new Response('<html>wrong upstream</html>',{status:200}));await login();expect(document.querySelector('#login-error')!.textContent).toContain('non-JSON');expect(document.querySelector('#login-form')).not.toBeNull();});
  it('a delayed crypto request cannot replace a selected gold quote',async()=>{
