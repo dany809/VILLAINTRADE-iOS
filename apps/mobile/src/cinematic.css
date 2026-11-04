@@ -124,7 +124,7 @@ body.cinematic-mobile {
 .cinematic-mobile .metric span { color: #e1d8d1; font-size: 9px; line-height: 1.5; letter-spacing: .7px; }
 .cinematic-mobile .metric strong { font-size: 24px; font-weight: 500; color: #fff9f4; }
 .cinematic-mobile .metric small { font-size: 10px; color: #cfc6c0; }
-.cinematic-mobile .hero { background: linear-gradient(120deg, #3e4146b8, #35374065); min-height: 240px; padding: 24px 18px; }
+.cinematic-mobile .hero { background: linear-gradient(120deg, #3e4146b8, #35374065); grid-template-columns: 1fr; min-height: 0; padding: 24px 18px; }
 .cinematic-mobile .hero h2 { font-size: 32px; font-weight: 500; line-height: 1.13; }
 .cinematic-mobile .hero .eyebrow { font-size: 8px; letter-spacing: 1.1px; }
 .cinematic-mobile .hero .button { font-size: 11px; padding: 11px; }
@@ -276,7 +276,6 @@ body.cinematic-mobile {
   .cinematic-mobile .login-art { height: 150px; }
   .cinematic-mobile .login-art .planet { width: 103px; height: 103px; }
   .cinematic-mobile .login-panel { max-width: 470px; }
-  .cinematic-mobile .hero { min-height: 280px; }
   .cinematic-mobile .hero h2 { font-size: 39px; }
   .cinematic-mobile .metric strong { font-size: 21px; }
 }
@@ -287,10 +286,8 @@ body.cinematic-mobile {
   .cinematic-mobile .connection-badge { font-size: 7px; padding: 8px; }
   .cinematic-mobile main { padding-left: 13px; padding-right: 13px; }
   .cinematic-mobile .status-banner { margin-left: 12px; margin-right: 12px; }
-  .cinematic-mobile .hero { grid-template-columns: 1.15fr 1fr; padding: 18px 13px; }
+  .cinematic-mobile .hero { padding: 18px 13px; }
   .cinematic-mobile .hero h2 { font-size: 28px; }
-  .cinematic-mobile .hero-planet .planet { width: 91px; height: 91px; }
-  .cinematic-mobile .hero-planet .orbit { width: 114px; height: 114px; }
   .cinematic-mobile .panel { padding-left: 14px; padding-right: 14px; }
   .cinematic-mobile .metric { padding: 15px 12px; }
   .cinematic-mobile .metric strong { font-size: 21px; }

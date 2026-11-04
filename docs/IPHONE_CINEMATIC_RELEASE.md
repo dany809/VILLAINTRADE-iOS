@@ -1,8 +1,10 @@
-# VILLAINTRADE Mobile 21.0.1 — Cinematic, build 22
+# VILLAINTRADE Mobile 21.0.2 — Cinematic, build 23
+
+The 21.0.2 update removes only the decorative Home planet and its reserved space; all six specialist planets remain in Agents. The prior 21.0.1 cinematic release remains available for rollback.
 
 The prior 21.0.0 IPA retained the original mobile appearance. This release changes the dedicated iPhone application itself, using the exact original dusk-interior artwork shared with the cinematic desktop. It includes glass panels, floating navigation, consistent SVG icons, colored research cards, touch-sized controls and the existing six planetary identities. Agents and War Room now share one workspace; previous War Room navigation remains a working alias.
 
-The login and Security screens identify **Mobile 21.0.1 · Cinematic**. Re-signing the old IPA cannot produce this interface. The native packager rejects an old application version, mismatched build number, missing scene, stale web assets or a non-cinematic active entry point. Its JSON report records actual bundled asset hashes and `visual_edition: cinematic-mobile-v1`.
+The login and Security screens identify **Mobile 21.0.2 · Cinematic**. Re-signing the old IPA cannot produce this interface. The native packager rejects an old application version, mismatched build number, missing scene, stale web assets or a non-cinematic active entry point. Its JSON report records actual bundled asset hashes and `visual_edition: cinematic-mobile-v1`.
 
 ## Verification
 
@@ -31,8 +33,8 @@ GitHub Actions reported exhausted artifact storage during this release. The manu
 
 ## Install and rollback
 
-Download the artifact from the successful run for this release and confirm its report says version **21.0.1**, build **22**, and **cinematic-mobile-v1**. Sign using your existing valid certificate and compatible provisioning profile; keep the same bundle identifier (`com.villaintrade.mobile`) and signing identity when updating to preserve the local app container where iOS permits. Do not delete the installed app just to update its appearance.
+Download the artifact from the successful run for this release and confirm its report says version **21.0.2**, build **23**, and **cinematic-mobile-v1**. Sign using your existing valid certificate and compatible provisioning profile; keep the same bundle identifier (`com.villaintrade.mobile`) and signing identity when updating to preserve the local app container where iOS permits. Do not delete the installed app just to update its appearance.
 
 Open the app and confirm the scene and version label before connecting to your existing private HTTPS backend. The Windows backend remains authoritative; no database migration or new study is needed. Keep your existing endpoint and authenticator available if iOS requires a fresh login. Signing/device-registration issues must be resolved with the certificate/profile owner, never by sharing private keys or recovery phrases in this repository.
 
-For rollback, retain the previous signed app and the same backend workspace. The source checkpoint is main commit `8d195e2a6447ce0a34f4264f44721628ba7ba021`, preserved in Git and in the local engineering bundle created before this work. No owner data was accessed or reset.
+For rollback, retain the previous signed app and the same backend workspace. The immediate rollback checkpoint is the 21.0.1 source commit `77c5465f5e87ae2394465e4d4860a89dedf05a2f`, preserved in Git, its immutable mobile release and a local engineering bundle created before this change. No owner data was accessed or reset.

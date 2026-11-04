@@ -342,14 +342,14 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
                 CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 22;
+				CURRENT_PROJECT_VERSION = 23;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 14.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 21.0.1;
+				MARKETING_VERSION = 21.0.2;
 				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
 				PRODUCT_BUNDLE_IDENTIFIER = com.villaintrade.mobile;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -365,14 +365,14 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
                 CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 22;
+				CURRENT_PROJECT_VERSION = 23;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 14.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 21.0.1;
+				MARKETING_VERSION = 21.0.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.villaintrade.mobile;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
@@ -384,7 +384,7 @@
 
         A20000000000000000000193 /* Debug */ = { isa = XCBuildConfiguration; buildSettings = {
             BUNDLE_LOADER = "$(TEST_HOST)";
-            CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 22;
+            CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 23;
             GENERATE_INFOPLIST_FILE = YES; IPHONEOS_DEPLOYMENT_TARGET = 14.0;
             PRODUCT_BUNDLE_IDENTIFIER = com.villaintrade.mobile.tests;
             PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 5.0;
@@ -395,7 +395,7 @@
 
         A20000000000000000000194 /* Release */ = { isa = XCBuildConfiguration; buildSettings = {
             BUNDLE_LOADER = "$(TEST_HOST)";
-            CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 22;
+            CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 23;
             GENERATE_INFOPLIST_FILE = YES; IPHONEOS_DEPLOYMENT_TARGET = 14.0;
             PRODUCT_BUNDLE_IDENTIFIER = com.villaintrade.mobile.tests;
             PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 5.0;

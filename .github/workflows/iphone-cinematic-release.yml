@@ -46,7 +46,7 @@ jobs:
           test "$GITHUB_REPOSITORY" = 'dany809/VILLAINTRADE-iOS'
           test "$(gh api "repos/$GITHUB_REPOSITORY" --jq '.private')" = true
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          VT_TAG="mobile-21.0.1-${GITHUB_SHA:0:7}"
+          VT_TAG="mobile-21.0.2-${GITHUB_SHA:0:7}"
           if gh release view "$VT_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo 'This immutable mobile release already exists; its assets were not replaced.' >&2
             exit 1
@@ -84,7 +84,7 @@ jobs:
         run: |
           python3 scripts/package-device-ipa.py \
             build/DerivedData/Build/Products/Release-iphoneos/App.app \
-            ../../release/VILLAINTRADE-iOS-CINEMATIC-21.0.1-UNSIGNED.ipa
+            ../../release/VILLAINTRADE-iOS-CINEMATIC-21.0.2-UNSIGNED.ipa
       - name: Export exact clean source and native test evidence
         run: |
           python scripts/package_final_source.py --output release/VILLAINTRADE-IPHONE-CINEMATIC-SOURCE.zip > release/evidence/source-export.json
@@ -114,9 +114,9 @@ jobs:
           assert source['source_commit']==os.environ['GITHUB_SHA']
           assert source['crc_verified'] and source['all_included_bytes_verified']
           assert digest(release/source['archive'])==source['sha256']
-          ipa=release/'VILLAINTRADE-iOS-CINEMATIC-21.0.1-UNSIGNED.ipa'
+          ipa=release/'VILLAINTRADE-iOS-CINEMATIC-21.0.2-UNSIGNED.ipa'
           device=json.loads(ipa.with_suffix('.ipa.json').read_text())
-          assert device['app_version']=='21.0.1' and str(device['build_number'])=='22'
+          assert device['app_version']=='21.0.2' and str(device['build_number'])=='23'
           assert device['platform']=='iPhoneOS device' and device['architecture']=='arm64'
           assert device['signed'] is False and device['ready_to_install_without_signing'] is False
           assert device['visual_edition']=='cinematic-mobile-v1' and device['native_bundle_matches_current_web_build'] is True
@@ -137,9 +137,9 @@ jobs:
               'publication':'GitHub Release assets; no Actions artifact upload or storage required',
           }
           (release/'IPHONE-VERIFICATION.json').write_text(json.dumps(report,indent=2)+'\n')
-          notes=f'''# VILLAINTRADE Mobile 21.0.1 — Cinematic, build 22
+          notes=f'''# VILLAINTRADE Mobile 21.0.2 — Cinematic, build 23
 
-          This is a newly compiled arm64 iPhoneOS application with the desktop's shared dusk scene, glass surfaces, touch navigation and unified agents/council workspace. The login and Security screens show **Mobile 21.0.1 · Cinematic**. It is not the previous IPA renamed or re-signed.
+          This update removes the decorative planet from Home and reclaims its layout space. All six agent planets remain in the Agents workspace. This is a newly compiled arm64 iPhoneOS application with the desktop's shared dusk scene, glass surfaces, touch navigation and unified agents/council workspace. The login and Security screens show **Mobile 21.0.2 · Cinematic**. It is not the previous IPA renamed or re-signed.
 
           Source: `{report['source_commit']}`. [Native build and test run]({report['workflow_run']}).
 
@@ -177,17 +177,17 @@ jobs:
         run: |
           set -euo pipefail
           test "$(gh api "repos/$GITHUB_REPOSITORY" --jq '.private')" = true
-          VT_TAG="mobile-21.0.1-${GITHUB_SHA:0:7}"
+          VT_TAG="mobile-21.0.2-${GITHUB_SHA:0:7}"
           if gh release view "$VT_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo 'This immutable mobile release already exists; no assets were replaced.' >&2
             exit 1
           fi
           gh release create "$VT_TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title 'VILLAINTRADE Mobile 21.0.1 — Cinematic (unsigned)' \
+            --title 'VILLAINTRADE Mobile 21.0.2 — Cinematic (unsigned)' \
             --prerelease --notes-file release/IPHONE-RELEASE.md \
-            release/VILLAINTRADE-iOS-CINEMATIC-21.0.1-UNSIGNED.ipa \
-            release/VILLAINTRADE-iOS-CINEMATIC-21.0.1-UNSIGNED.ipa.json \
-            release/VILLAINTRADE-iOS-CINEMATIC-21.0.1-UNSIGNED.ipa.sha256 \
+            release/VILLAINTRADE-iOS-CINEMATIC-21.0.2-UNSIGNED.ipa \
+            release/VILLAINTRADE-iOS-CINEMATIC-21.0.2-UNSIGNED.ipa.json \
+            release/VILLAINTRADE-iOS-CINEMATIC-21.0.2-UNSIGNED.ipa.sha256 \
             release/VILLAINTRADE-IPHONE-CINEMATIC-SOURCE.zip \
             release/VILLAINTRADE-IPHONE-CINEMATIC-SOURCE.zip.sha256 \
             release/VILLAINTRADE-IPHONE-VERIFICATION.zip \
