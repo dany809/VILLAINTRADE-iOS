@@ -9,6 +9,73 @@ def request(url, *, nonce=None, method='GET'):
         return json.loads(response.read())
 
 
+# VT_SIDECAR_EXIT_WAIT_V1_BEGIN
+class _WindowsSmokeChild:
+    """Wait for the exact test child, not just disappearance of its HTTP port.
+
+    Open the handle immediately after the test launcher exits. The handle pins
+    the process object, avoiding PID reuse while shutdown is being observed.
+    No process is terminated, and access errors/timeouts remain test failures.
+    """
+    def __init__(self, pid):
+        if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 1 or pid == os.getpid():
+            raise AssertionError('Invalid isolated smoke child PID')
+        self.pid = pid
+        self.handle = None
+        self.kernel = None
+        if os.name != 'nt':
+            return
+        import ctypes
+        from ctypes import wintypes
+        self.ctypes = ctypes
+        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+        kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        kernel.WaitForSingleObject.restype = wintypes.DWORD
+        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel.CloseHandle.restype = wintypes.BOOL
+        self.kernel = kernel
+        # SYNCHRONIZE only: this handle cannot terminate or modify the backend.
+        handle = kernel.OpenProcess(0x00100000, False, pid)
+        if not handle:
+            error = ctypes.get_last_error()
+            if error == 87:  # ERROR_INVALID_PARAMETER: the PID has already exited.
+                return
+            raise ctypes.WinError(error)
+        self.handle = handle
+
+    def wait(self, timeout=30):
+        if self.handle is None:
+            return
+        if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not 0 < timeout <= 120:
+            raise ValueError('Smoke exit timeout must be in (0, 120] seconds')
+        result = self.kernel.WaitForSingleObject(self.handle, int(timeout * 1000))
+        if result == 0:  # WAIT_OBJECT_0: the process has actually terminated.
+            return
+        if result == 258:  # WAIT_TIMEOUT
+            raise AssertionError(
+                'Frozen backend stopped responding but did not exit within '
+                + str(timeout) + ' seconds after parent exit; lock cleanup is not accepted as success')
+        if result == 0xFFFFFFFF:  # WAIT_FAILED
+            raise self.ctypes.WinError(self.ctypes.get_last_error())
+        raise AssertionError('Unexpected process wait result: ' + str(result))
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if self.handle is not None:
+            handle, self.handle = self.handle, None
+            if not self.kernel.CloseHandle(handle) and exc_type is None:
+                raise self.ctypes.WinError(self.ctypes.get_last_error())
+        if exc is not None:
+            # A later TemporaryDirectory cleanup error must not hide the cause.
+            print('PARENT-EXIT SMOKE FAILURE: ' + str(exc), file=sys.stderr, flush=True)
+        return False
+# VT_SIDECAR_EXIT_WAIT_V1_END
+
+
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--binary',required=True,type=Path);parser.add_argument('--report',type=Path);args=parser.parse_args()
     if not args.binary.is_file():raise SystemExit('Frozen executable is missing; no successful package is claimed.')
@@ -93,13 +160,19 @@ for attempt in range(300):
 child.terminate();raise SystemExit('Parent-exit child failed readiness')
 """
         subprocess.run([sys.executable,'-c',launcher,str(args.binary.resolve()),str(directory),str(parent_port),nonce,str(parent_marker)],env=env,check=True,timeout=35)
-        assert json.loads(parent_marker.read_text())['ready']
-        for attempt in range(100):
-            try:request('http://127.0.0.1:'+str(parent_port)+'/api/final/health')
-            except (OSError,ValueError,urllib.error.URLError):break
-            time.sleep(.1)
-        else:raise AssertionError('Frozen backend kept serving after its parent exited')
-        checks.append({'parent_exit':'actual separate parent process exited after verified readiness','backend_stopped_serving':True,'passed':True})
+        parent_state=json.loads(parent_marker.read_text())
+        assert parent_state['ready']
+        with _WindowsSmokeChild(parent_state['child_pid']) as child_exit:
+            for attempt in range(100):
+                try:request('http://127.0.0.1:'+str(parent_port)+'/api/final/health')
+                except (OSError,ValueError,urllib.error.URLError):break
+                time.sleep(.1)
+            else:raise AssertionError('Frozen backend kept serving after its parent exited')
+            # Uvicorn closes its listener BEFORE completing lifespan shutdown.
+            # Windows still forbids removal of .desktop-backend.lock until the
+            # backend has exited. Waiting on its process handle closes this race.
+            child_exit.wait(timeout=30)
+        checks.append({'parent_exit':'actual separate parent process exited after verified readiness','backend_stopped_serving':True,'windows_process_exit_wait_verified':os.name=='nt','passed':True})
         manifests=list((directory/'desktop_backups').glob('native_*/verification.json'))
         assert len(manifests)==1 and json.loads(manifests[0].read_text())['original_database_modified'] is False
     report={'type':'Actual frozen executable smoke test','binary':str(args.binary),'build_identity':expected_identity,'native_sdk':actual_sdk,'crash_recovery_verified':True,'checks':checks,'verified_backup_after_restart':True,'financial_transactions':0,'real_broker_authentication':False,'private_model_credentials_used':False,'passed':True}

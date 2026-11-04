@@ -97,7 +97,7 @@ class PaperEngine:
         """Legacy observations used strict UTC; never reinterpret their dates."""
         basis=observation.get('timestamp_basis','utc')
         policy=observation.get('timestamp_policy','utc_v1' if basis=='utc' else None)
-        if (basis,policy) not in (('utc','utc_v1'),('hfm_server','hfm_server_calendar_v1')):
+        if (basis,policy) not in (('utc','utc_v1'),('hfm_server','hfm_server_calendar_v1'),('hfm_server_eu','hfm_server_eu_legacy_v1')):
             raise PaperError('Unknown paper observation timestamp policy')
         return basis,policy
 

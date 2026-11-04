@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('villaintradeDesktop',Object.freeze({
   openSettings:()=>ipcRenderer.invoke('vt:open-settings'),
   openBrowser:()=>ipcRenderer.invoke('vt:open-browser'),
   selectTerminal:()=>ipcRenderer.invoke('vt:select-terminal'),
+  openNativeTerminal:()=>ipcRenderer.invoke('vt:open-native-terminal'),
   rememberDevice:value=>ipcRenderer.invoke('vt:remember-device',value),
   restoreDevice:()=>ipcRenderer.invoke('vt:restore-device'),
   forgetDevice:token=>ipcRenderer.invoke('vt:forget-device',token),

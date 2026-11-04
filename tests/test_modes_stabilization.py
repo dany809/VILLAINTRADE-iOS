@@ -52,6 +52,10 @@ async def auth(client):
 
 class Broker:
     def __init__(self,**kwargs):
+        from vtcore.mt5_time import MT5MarketClock
+        self.market_timestamp_basis = kwargs.get('market_timestamp_basis', 'utc')
+        self.history_time_policy = kwargs.get('history_time_policy', 'utc')
+        self.time_policy = MT5MarketClock(self.market_timestamp_basis).setting
         self.closed=False
     async def account(self):
         return {'account_id':'ENGINEERING_ACCOUNT_ONLY','source':'ENGINEERING_BROKER_ONLY',

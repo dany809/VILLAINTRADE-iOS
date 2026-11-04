@@ -32,7 +32,7 @@ def run():
                 page.locator('.nav[data-page="markets"]').click()
                 held=[]
                 page.route('**/api/final/markets/crypto/quote?*',lambda route:held.append(route))
-                page.route('**/api/final/markets/crypto/candles?*',lambda route:route.fulfill(json={'candles':[],'source':'ENGINEERING_FIXTURE'}))
+                page.route('**/api/final/markets/crypto/chart-candles?*',lambda route:route.fulfill(json={'candles':[],'source':'ENGINEERING_FIXTURE'}))
                 page.locator('#market-form button[type=submit]').click()
                 for _ in range(100):
                     if held:break
@@ -44,7 +44,7 @@ def run():
                 expect(page.locator('#quote-symbol')).to_have_text('NO FEED LOADED')
                 expect(page.locator('#quote-price')).to_have_text('—')
                 checks.append('Delayed crypto fixture response cannot overwrite selected Gold chart or quote')
-                page.unroute('**/api/final/markets/crypto/quote?*');page.unroute('**/api/final/markets/crypto/candles?*')
+                page.unroute('**/api/final/markets/crypto/quote?*');page.unroute('**/api/final/markets/crypto/chart-candles?*')
                 # The real research UI must retain a sampled-observation chart
                 # across its queued market navigation draw and resize callbacks.
                 page.route('**/api/final/research30/state',lambda route:route.fulfill(json={'phase':'FIXTURE_ONLY','theses':[{'mint':'ENGINEERING-RESEARCH-FIXTURE','score':1,'scored_utc':'2026-10-28T00:00:00Z','detail':{'classification':'FIXTURE_ONLY'}}]}))
@@ -52,7 +52,7 @@ def run():
                 page.locator('.nav[data-page="research"]').click()
                 page.get_by_role('button',name='Chart saved observations',exact=True).click()
                 expect(page.locator('#quote-price')).to_have_text('HISTORICAL RESEARCH')
-                page.wait_for_function("document.getElementById('professional-chart').data?.[0]?.name==='Preserved sampled quotes'")
+                page.wait_for_function("() => document.getElementById('professional-chart').data?.[0]?.name==='Preserved sampled quotes'")
                 page.set_viewport_size({'width':1200,'height':760});page.wait_for_timeout(250)
                 assert page.evaluate("document.getElementById('professional-chart').data?.[0]?.y?.join(',')")=='10,11'
                 checks.append('Saved research observation chart survives navigation redraw and actual viewport resize')
@@ -76,7 +76,7 @@ def run():
                 page.locator('[data-market="crypto"]').click()
                 partial=[]
                 page.route('**/api/final/markets/crypto/quote?*',lambda route:route.fulfill(json={'symbol':'PRIVATE-QUOTE-FIXTURE','price':555,'source':'ENGINEERING_FIXTURE'}))
-                page.route('**/api/final/markets/crypto/candles?*',lambda route:partial.append(route))
+                page.route('**/api/final/markets/crypto/chart-candles?*',lambda route:partial.append(route))
                 page.locator('#market-form button[type=submit]').click()
                 for _ in range(100):
                     if partial:break
@@ -87,7 +87,7 @@ def run():
                 expect(page.locator('#quote-price')).to_have_text('—')
                 expect(page.locator('#quote-symbol')).to_have_text('NO FEED LOADED')
                 checks.append('A fulfilled quote cannot repopulate the chart after its parallel candles request expires the session')
-                page.unroute('**/api/final/markets/crypto/quote?*');page.unroute('**/api/final/markets/crypto/candles?*')
+                page.unroute('**/api/final/markets/crypto/quote?*');page.unroute('**/api/final/markets/crypto/chart-candles?*')
                 page.locator('#auth-password').fill(password);page.locator('#auth-submit').click();expect(page.locator('#auth-dialog')).not_to_be_visible()
                 page.route('**/api/final/settings/ai/models',lambda route:route.fulfill(status=200,content_type='text/html',body='<html>Proxy login</html>'))
                 page.locator('.nav[data-page="security"]').click();page.locator('#ai-model-list').click()
@@ -104,7 +104,7 @@ def run():
                 page.locator('#refresh').click()
                 expect(page.locator('#paper-open')).to_contain_text('PRIVATE-PAPER-FIXTURE')
                 page.route('**/api/final/warroom',lambda route:route.fulfill(json={'messages':private_snapshot['warroom']}))
-                page.locator('.nav[data-page="warroom"]').click();expect(page.locator('#warroom-feed')).to_contain_text('PRIVATE-WARROOM-FIXTURE')
+                page.locator('.nav[data-page="agents"]').click();expect(page.locator('#warroom-feed')).to_contain_text('PRIVATE-WARROOM-FIXTURE')
                 page.route('**/api/final/research30/state',lambda route:route.fulfill(json={'phase':'FIXTURE_ONLY','theses':[{'mint':'PRIVATE-RESEARCH-FIXTURE','score':1,'detail':{'classification':'FIXTURE_ONLY'}}]}))
                 page.locator('.nav[data-page="research"]').click();expect(page.locator('#research-theses')).to_contain_text('PRIVATE-RESEARCH-FIXTURE')
                 page.unroute('**/api/final/state');page.unroute('**/api/final/warroom');page.unroute('**/api/final/research30/state')

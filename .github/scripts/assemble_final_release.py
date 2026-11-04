@@ -63,17 +63,17 @@ def main():
     shutil.copy2(ipa,release/ipa.name)
     verification['ios_device_artifact']={**ipa_report,'binary_rechecked':True,'physical_device_verified':False}
     (release/'VERIFIED-ENGINEERING-REPORT.json').write_text(json.dumps(verification,indent=2)+'\n')
-    files=subprocess.check_output(['git','diff','--name-only','062883b70fdf8c98eb6d6ee1a06406e00ca3e78e',verification['source']['source_commit']],cwd=ROOT,text=True).splitlines()
+    files=subprocess.check_output(['git','diff','--name-only','c0d00fce47a59f9880f14549d037c3a6a9896673',verification['source']['source_commit']],cwd=ROOT,text=True).splitlines()
     (release/'FILES-MODIFIED.txt').write_text('\n'.join(files)+'\n')
     windows_url=f"https://github.com/dany809/VILLAINTRADE-iOS/actions/runs/{verification['windows_run_id']}"
     ios_url=f"https://github.com/dany809/VILLAINTRADE-iOS/actions/runs/{verification['ios_run_id']}"
-    report=f'''# VILLAINTRADE 21 — verified release report
+    report=f'''# VILLAINTRADE 21 — cinematic integrated release
 
-This is the canonical release for the implemented Windows/iPhone paper-evaluation scope. Available native build and installation checks have passed. Owner HFM/AI/wallet/device acceptance remains pending; no real-money submission or profitability claim is made.
+This is the reconciled cinematic release from the newest source available to this session; the owner PC development directory was not accessible. Available native build and installation checks have passed. Owner HFM/AI/wallet/device acceptance remains pending; no real-money submission or profitability claim is made.
 
 | Verification | Evidence | Result |
 |---|---|---|
-| Windows backend | Actual Windows runner, isolated fixtures | {windows['backend']['tests']} passed; zero failures/errors/skips |
+| Windows backend | Actual Windows runner, isolated fixtures | {windows['backend']['tests']} passed plus {windows['backend'].get('subtests_passed',0)} subtests; zero failures/errors/skips |
 | Desktop unit | Actual Windows runner JUnit | {windows['desktop_tests']['tests']} passed |
 | Mobile web | Actual Windows runner JUnit + production build | {windows['mobile_tests']['tests']} passed |
 | Frozen backend | Actual exe/native SDK import, restart/crash, parent exit, writer lock | Passed |
@@ -87,15 +87,25 @@ Windows run: {windows_url}
 
 iOS run: {ios_url}
 
+The replacement macOS run `41857500225` was canceled before compilation because hosted runners were unavailable. The successful iOS run above is reused only after the strict gate verifies byte-identical mobile/branding/shared-chart source. Its IPA remains unsigned and requires owner signing.
+
 Runtime commit: `{verification['windows_source_commit']}`.
 Source commit: `{verification['source']['source_commit']}`.
 iOS commit: `{verification['ios_source_commit']}`.
 Backend identity: `{windows['build_identity']['build_id']}`.
 Installer signing: **{windows['authenticode_status']}**.
 
-The gate independently compares frozen input hashes with delivered source, validates successful native job steps, rejects failed/skipped backend tests, checks installer/IPA bytes and includes all evidence/checksums. Post-build changes, if present, are restricted to delivery tooling/documentation. `FILES-MODIFIED.txt` lists the exact difference from the preceding stabilization source062883b. `SHA256SUMS.txt` covers every deliverable. `docs/RELEASE_VALIDATION_HISTORY.md` in the source records the earlier rejected Windows candidates and their failures; they are not substituted for the accepted native runs above.
+The gate independently compares frozen input hashes with delivered source, validates successful native job steps, rejects failed/skipped backend tests, checks installer/IPA bytes and includes all evidence/checksums. Post-build changes, if present, are restricted to delivery tooling/documentation. `FILES-MODIFIED.txt` lists the exact difference from the verified main baseline c0d00fc. `SHA256SUMS.txt` covers every deliverable. `docs/RELEASE_VALIDATION_HISTORY.md` in the source records the earlier rejected Windows candidates and their failures; they are not substituted for the accepted native runs above.
 
-## Meaningful repairs and simplification
+The installed recovery failure in candidate `0b46311` was repaired and the actual installed checks rerun successfully at `e307418`. Publisher `41861336883` subsequently withheld release because pytest 9.1.1 counts successful subtests in its XML aggregate without separate testcase nodes. The delivery-only parser repair validates that exact difference against the original authenticated Windows job log; minimum actual testcase counts and all failure/skip rejection rules remain enforced. No application binary or test assertion was changed for publication.
+
+## Cinematic integration and preserved repairs
+
+The active eight-workspace interface now uses a new dusk interior, translucent glass, floating navigation, responsive phone rail, compact authentic metrics and journal activity. The original V11 planets remain byte-identical. Agents and War Room stay unified with one BUY / NO BUY / WAIT result, authenticated Why evidence and stored specialist objections/revisions. The advanced Plotly terminal retains 21 periods, 40 studies and saved-layout recovery. Reference video, extracted frames and private runtime data are excluded from every deliverable.
+
+Both available source candidates were preserved and compared: verified main c0d00fc and the later reconstructed Council/terminal handoff. Council account scope, shared SDK reconnect preflight and independent history-clock restoration were repaired during reconciliation. Compatible dependency fixes retain the direct framework versions with zero full-graph advisories. Read docs/CINEMATIC_BASELINE_VERIFICATION.md, docs/CINEMATIC_RELEASE_VERIFICATION.md and docs/CINEMATIC_ROLLBACK.md for provenance, design limits, interactive source preview and recovery.
+
+The following existing stabilization improvements are retained:
 
 MT5 observations are pinned to the connected account, native requests cannot accumulate behind cancelled operations, and actual terminal history includes reported fees/currency/net results. Provider caches are labeled; malformed payloads remain unavailable. Paper fills use the confirmed quote with preserved cost assumptions; chronology, source ownership, contract units, exposure, duplicate setup consumption, recovery and backtest entry economics are enforced. Partial/ambiguous execution confirmations remain unresolved, and production live submission remains locked.
 
@@ -113,9 +123,9 @@ Removed obsolete release-transfer workflows, tracked old source/archive copies a
 4. Install the iPhone IPA only after signing with your valid compatible certificate/profile. Use private authenticated HTTPS/Tailscale to the awake backend. Physical device, biometric and keyboard/reconnection checks remain pending; the phone never runs the terminal/collector itself.
 5. Compare original Research30 dates/checkpoints/counts before resuming. Configure sourced costs and begin supervised paper evaluation only after real feed/AI checks. The engineering tests establish accounting behavior, not positive expectancy.
 
-For rollback, quit the app and retain a copy of the present workspace before installing the previous verified release. Restore the **complete matching DB/key snapshot together**, plus the separate study journal if needed. Never overwrite a newer journal with a partial database or delete keys to bypass an error. Do not run two writable backends against the workspace.
+For rollback, quit the app and retain a copy of the present workspace before installing the previous verified release. Keep current private data intact when rolling back application code. If data recovery is required, preserve both copies and restore only a **complete matching DB/key snapshot together**, plus the separate study journal if needed. Never overwrite a newer journal with a partial database or delete keys to bypass an error. Do not run two writable backends against the workspace.
 
-Publisher signing, Apple signing, physical owner devices, actual HFM/provider/wallet acceptance, Windows Hello, remote APNs delivery and signed automatic updates remain explicit external or unimplemented capabilities. The app does not advertise them as working. No tests were disabled or weakened to obtain this release. Linux intentionally skips only the actual Windows ACL test; the accepted Windows suite requires zero skips.'''
+Publisher signing, Apple signing, physical owner devices, actual HFM/provider/wallet acceptance, Windows Hello, remote APNs delivery and signed automatic updates remain explicit external or unimplemented capabilities. The app does not advertise them as working. No tests were disabled or weakened to obtain this release. Linux explicitly skips native Windows-only ACL/process-handle checks; the accepted Windows suite requires zero skips.'''
     (release/'ENGINEERING-REPORT.md').write_text(report,encoding='utf-8')
     with zipfile.ZipFile(release/'VILLAINTRADE-VERIFICATION.zip','x',zipfile.ZIP_DEFLATED) as archive:
         for path in sorted((release/'evidence').rglob('*')):

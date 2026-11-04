@@ -14,7 +14,8 @@ spec.loader.exec_module(source)
 REQUIRED = ['backend_host.py', 'final_app.py', 'vtcore/runtime.py', 'vtcore/brokers.py',
     'apps/desktop/package.json', 'apps/mobile/ios/App/App.xcodeproj/project.pbxproj',
     'apps/mobile/src/style.css', 'scripts/Build-Windows.ps1', 'tests/test_backend_host.py',
-    'tests/test_ecosystem_packaging.py', 'package_ecosystem.py', 'STAGE23_BACKEND_HASHES.txt']
+    'tests/test_ecosystem_packaging.py', 'package_ecosystem.py', 'STAGE23_BACKEND_HASHES.txt',
+        'packaging/release-input-policy.json']
 
 
 def repository(tmp_path):
@@ -84,3 +85,40 @@ def test_source_symlinks_are_refused(tmp_path):
     subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--quiet', '-m', 'symlink fixture'], cwd=root, check=True)
     with pytest.raises(ValueError, match='symlink/submodule'):
         source.export(root, tmp_path / 'forbidden.zip')
+
+
+@pytest.mark.parametrize('name', ['public/reference.mp4', 'public/REFERENCE.MOV',
+    'reference-frames/frame.png', 'reference-video/clip.dat', 'docs/reference-inputs/original.txt'])
+def test_reference_media_is_excluded_from_committed_source_archive(tmp_path, name):
+    root = repository(tmp_path)
+    commit_file(root, name, 'REFERENCE_INPUT_FIXTURE_DO_NOT_DISTRIBUTE')
+    commit_file(root, 'public/assets/penthouse-dusk.webp', 'ORIGINAL_GENERATED_ASSET_FIXTURE')
+    output = tmp_path / 'source.zip'
+    source.export(root, output)
+    with zipfile.ZipFile(output) as archive:
+        assert 'VILLAINTRADE/' + name not in archive.namelist()
+        assert archive.read('VILLAINTRADE/public/assets/penthouse-dusk.webp') == b'ORIGINAL_GENERATED_ASSET_FIXTURE'
+
+
+def test_export_omits_generated_browser_evidence_but_keeps_current_written_report(tmp_path):
+    root = repository(tmp_path)
+    stale = ['docs/COUNCIL_DECISION_BROWSER_ACCEPTANCE.json',
+             'docs/TERMINAL_OFFLINE_BROWSER_ACCEPTANCE.json',
+             'docs/TERMINAL_CHANGE_MANIFEST.json',
+             'docs/PRODUCT_BROWSER_REPORT.json',
+             'docs/terminal-upgrade-preview.png']
+    for name in stale:
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('INHERITED_GENERATED_EVIDENCE_FIXTURE')
+    current = 'docs/CINEMATIC_RELEASE_REPORT.md'
+    (root / current).write_text('Current written report fixture, with verification boundaries.')
+    subprocess.run(['git', 'add', 'docs'], cwd=root, check=True)
+    subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                    'commit', '--quiet', '-m', 'browser evidence fixtures'], cwd=root, check=True)
+    output = tmp_path / 'source.zip'
+    source.export(root, output)
+    with zipfile.ZipFile(output) as archive:
+        names = set(archive.namelist())
+        assert all('VILLAINTRADE/' + name not in names for name in stale)
+        assert 'VILLAINTRADE/' + current in names

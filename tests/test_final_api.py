@@ -152,7 +152,8 @@ async def test_warroom_persistence_no_implicit_execution(client, app):
         assert "Explain why" in (await client.get("/api/final/warroom", headers=headers)).text
         await asyncio.gather(*app.state.runtime.message_tasks)
         messages = app.state.runtime.store.events(100)
-        assert sum(e["kind"] == "agent_message" for e in messages) == 6
+        assert sum(e["kind"] == "council_result" for e in messages) == 1
+        assert all(e["payload"].get("execution_authorized") is False for e in messages if e["kind"] == "council_result")
         assert app.state.runtime.gateway.list_proposals() == []
         assert (await client.post("/api/final/warroom/message", headers=headers, json={"message": "private_key: secret"})).status_code == 422
         assert app.state.runtime.store.verify_journal()

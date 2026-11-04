@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import struct
 import subprocess
+import sys
 from types import SimpleNamespace
 import zipfile
 
@@ -79,6 +80,107 @@ def test_junit_rejects_entities_and_inconsistent_case_totals(tmp_path):
     with pytest.raises(ValueError):gate.verify_junit(path)
     junit(path);path.write_text(path.read_text().replace('tests="772"','tests="773"'))
     with pytest.raises(ValueError):gate.verify_junit(path)
+
+
+BACKEND_LOG_MARKER=('##[group]Run python -m pytest -q tests research30/tests warroom/tests '
+                    'research30_resilient/tests --junitxml=windows-backend-tests.xml')
+
+
+def backend_log(path,summary='772 passed, 1 warning, 6 subtests passed in 12.34s (0:00:12)'):
+    path.write_text('2026-11-04T15:00:00.0000000Z '+BACKEND_LOG_MARKER+'\n'
+        '2026-11-04T15:00:00.1000000Z ##[endgroup]\n'
+        '2026-11-04T15:01:00.0000000Z '+summary+'\n'
+        '2026-11-04T15:01:01.0000000Z ##[group]Run python scripts/build-backend.py\n'
+        '2026-11-04T15:01:02.0000000Z 16 passed, 1 warning in 5.35s\n')
+
+
+def subtest_junit(path,count=772,subtests=6,child=''):
+    # Matches pytest9.1's compacted unittest.subTest reporting: no successful
+    # subtest nodes, only aggregate count plus the individual parent cases.
+    junit(path,count=count,child=child)
+    path.write_text(path.read_text().replace('<testsuite tests=', '<testsuite name="pytest" tests=').replace(
+        f'tests="{count}"',f'tests="{count+subtests}"'))
+
+
+def test_pytest_compacted_subtests_require_correlated_job_summary(tmp_path):
+    path=tmp_path/'tests.xml';log=tmp_path/'job.log'
+    subtest_junit(path);backend_log(log)
+    with pytest.raises(ValueError,match='inconsistent'):gate.verify_junit(path)
+    assert gate.backend_summary_from_log(log)=={'tests':772,'subtests_passed':6}
+    assert gate.verify_junit(path,backend_summary=gate.backend_summary_from_log(log))=={
+        'tests':772,'reported_tests':778,'subtests_passed':6,'failures':0,'errors':0,'skipped':0}
+
+
+def test_no_subtest_summary_preserves_the_existing_junit_result_shape(tmp_path):
+    path=tmp_path/'tests.xml';log=tmp_path/'job.log'
+    subtest_junit(path,subtests=0);backend_log(log,'772 passed in 12.34s')
+    assert gate.verify_junit(path,backend_summary=gate.backend_summary_from_log(log))=={
+        'tests':772,'failures':0,'errors':0,'skipped':0}
+
+
+@pytest.mark.parametrize('summary',[
+    {'tests':771,'subtests_passed':6}, {'tests':773,'subtests_passed':6},
+    {'tests':772,'subtests_passed':5}, {'tests':772,'subtests_passed':7},
+    {'tests':772,'subtests_passed':-1}, {'tests':772,'subtests_passed':True},
+])
+def test_subtest_summary_cannot_explain_arbitrary_aggregate_mismatch(tmp_path,summary):
+    path=tmp_path/'tests.xml';subtest_junit(path)
+    with pytest.raises(ValueError):gate.verify_junit(path,backend_summary=summary)
+
+
+def test_subtests_cannot_inflate_required_parent_test_minimum(tmp_path):
+    path=tmp_path/'tests.xml';subtest_junit(path,count=771)
+    with pytest.raises(ValueError,match='inconsistent'):
+        gate.verify_junit(path,backend_summary={'tests':771,'subtests_passed':6})
+
+
+@pytest.mark.parametrize('child',['<failure/>','<error/>','<skipped/>',
+                                 '<subtest><failure/></subtest>'])
+def test_passing_subtest_summary_never_hides_xml_failure_or_skip(tmp_path,child):
+    path=tmp_path/'tests.xml';subtest_junit(path,child=child)
+    with pytest.raises(ValueError,match='Hidden failed/skipped'):
+        gate.verify_junit(path,backend_summary={'tests':772,'subtests_passed':6})
+
+
+@pytest.mark.parametrize('summary',[
+    '772 passed, 1 failed, 6 subtests passed in 12.34s',
+    '772 passed, 1 error, 6 subtests passed in 12.34s',
+    '772 passed, 1 skipped, 6 subtests passed in 12.34s',
+    '772 passed, 6 subtests failed in 12.34s',
+    '772 passed, 6 subtests passed, 6 subtests passed in 12.34s',
+    '16 passed in 1.0s\n772 passed, 6 subtests passed in 12.34s',
+    '',
+])
+def test_backend_log_cannot_hide_failed_or_ambiguous_summary(tmp_path,summary):
+    path=tmp_path/'job.log';backend_log(path,summary)
+    with pytest.raises(ValueError):gate.backend_summary_from_log(path)
+
+
+def test_backend_log_requires_exact_unique_step_and_ignores_other_test_suites(tmp_path):
+    path=tmp_path/'job.log';backend_log(path)
+    value=path.read_text()
+    assert gate.backend_summary_from_log(path)=={'tests':772,'subtests_passed':6}
+    path.write_text(value.replace(BACKEND_LOG_MARKER,'##[group]Run unrelated tests'))
+    with pytest.raises(ValueError):gate.backend_summary_from_log(path)
+    path.write_text(value+value)
+    with pytest.raises(ValueError):gate.backend_summary_from_log(path)
+
+
+def test_actual_pytest_unittest_subtest_xml_is_verified_without_inflating_cases(tmp_path):
+    source=tmp_path/'test_actual_subtest_fixture.py'
+    source.write_text('import unittest\nclass Counts(unittest.TestCase):\n'
+        ' def test_values(self):\n  for value in range(3):\n'
+        '   with self.subTest(value=value): self.assertGreaterEqual(value,0)\n')
+    report=tmp_path/'actual.xml'
+    result=subprocess.run([sys.executable,'-m','pytest','-q',str(source),'--junitxml='+str(report)],
+                          capture_output=True,text=True,timeout=30)
+    assert result.returncode==0,result.stdout+result.stderr
+    log=tmp_path/'actual.log'
+    log.write_text(BACKEND_LOG_MARKER+'\n'+result.stdout)
+    summary=gate.backend_summary_from_log(log)
+    assert summary=={'tests':1,'subtests_passed':3}
+    assert gate.verify_junit(report,minimum=1,backend_summary=summary)=={
+        'tests':1,'reported_tests':4,'subtests_passed':3,'failures':0,'errors':0,'skipped':0}
 
 
 @pytest.fixture
@@ -260,6 +362,17 @@ def test_private_source_file_is_rejected_even_if_manifest_and_git_agree(source_r
     head=commit(repo,'Fixture private-path rejection')
     path=source_zip(repo,head,tmp_path/'source.zip')
     with pytest.raises(ValueError,match='private source'):gate.verify_source(path,repo)
+
+
+@pytest.mark.parametrize('name', ['public/reference.mp4', 'public/REFERENCE.MOV',
+                                'public/reference-frames/frame.png'])
+def test_reference_media_is_rejected_even_if_manifest_and_git_agree(source_repo,tmp_path,name):
+    repo,head=source_repo
+    reference=repo/name;reference.parent.mkdir(parents=True,exist_ok=True)
+    reference.write_text('REFERENCE_INPUT_FIXTURE_DO_NOT_DISTRIBUTE')
+    head=commit(repo,'Fixture reference-input rejection')
+    path=source_zip(repo,head,tmp_path/'source.zip')
+    with pytest.raises(ValueError,match='Reference media'):gate.verify_source(path,repo)
 
 
 def test_only_delivery_changes_can_postdate_tested_windows_and_mobile_commits(source_repo):

@@ -76,7 +76,7 @@ def run():
                 page.locator("#auth-submit").click()
                 expect(page.locator("#auth-dialog")).not_to_be_visible(timeout=10000)
                 checks.append("TOTP confirmation revokes session and fresh two-factor login succeeds")
-                for name in ["command", "agents", "warroom", "markets", "accounts", "strategy", "performance", "security"]:
+                for name in ["command", "agents", "markets", "accounts", "strategy", "performance", "security"]:
                     page.locator(f'.nav[data-page="{name}"]').click()
                     expect(page.locator(f"#page-{name}")).to_be_visible()
                     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), f"Horizontal overflow on {name} at1440"
@@ -88,7 +88,7 @@ def run():
                 page.screenshot(path=str(ROOT/'docs'/'research30-preview.png'),full_page=True)
                 checks.append('Integrated Research30 controls show unavailable original journal honestly without creating a replacement')
                 page.locator('.nav[data-page="agents"]').click()
-                page.wait_for_function("window.VT_V11_AGENTS && window.VT_V11_AGENTS.ready()", timeout=10000)
+                page.wait_for_function("() => window.VT_V11_AGENTS && window.VT_V11_AGENTS.ready()", timeout=10000)
                 assert page.locator("#const-stage .node").count() == 6
                 page.locator('#const-stage .node[data-agent="4"]').click()
                 expect(page.locator("#world-name")).to_have_text("Echo")
@@ -96,13 +96,13 @@ def run():
                 expect(page.locator("#motion")).to_have_attribute("aria-pressed", "true")
                 checks.append("Original unchanged V11 renderer draws six worlds; agent selection and pause work")
                 page.locator('.nav[data-page="strategy"]').click()
-                page.wait_for_function("document.getElementById('strategy-config').value.length > 20")
+                page.wait_for_function("() => document.getElementById('strategy-config').value.length > 20")
                 config = json.loads(page.locator("#strategy-config").input_value())
                 assert config, "Strategy configuration not loaded"
                 page.locator("#strategy-form button[type=submit]").click()
                 expect(page.locator("#toast")).to_contain_text("Strategy configuration validated and saved")
                 checks.append("Strategy configuration loads and unchanged validated configuration persists through real API")
-                page.locator('.nav[data-page="warroom"]').click()
+                page.locator('.nav[data-page="agents"]').click()
                 note = "Engineering browser smoke test: inspect recorded market uncertainty."
                 page.locator("#warroom-message").fill(note)
                 page.locator("#warroom-message-form button[type=submit]").click()
@@ -120,11 +120,11 @@ def run():
                 expect(page.locator("#market-source")).to_contain_text("kraken-public")
                 expect(page.locator("#quote-time")).to_have_text("—")
                 checks.append("Actual public Kraken SOLUSD quote and five-minute candles render; missing market-event timestamp stays unavailable")
-                page.wait_for_function("document.getElementById('professional-chart').data?.length >= 2")
+                page.wait_for_function("() => document.getElementById('professional-chart').data?.length >= 2")
                 page.locator('#chart-type').select_option('Line')
-                page.wait_for_function("document.getElementById('professional-chart').data?.[0]?.type === 'scatter'")
+                page.wait_for_function("() => document.getElementById('professional-chart').data?.[0]?.type === 'scatter'")
                 page.locator('#chart-indicator').select_option('RSI')
-                page.wait_for_function("document.getElementById('professional-chart').data.some(t=>t.name.includes('RSI'))")
+                page.wait_for_function("() => document.getElementById('professional-chart').data.some(t=>t.name.includes('RSI'))")
                 page.once('dialog',lambda dialog:dialog.accept('100'))
                 page.get_by_role('button',name='Horizontal level',exact=True).click()
                 page.get_by_role('button',name='Save layout & drawings',exact=True).click()
@@ -172,7 +172,7 @@ def run():
                 assert page.evaluate("window.VT_PRO_CHART && window.Plotly && Plotly.version"), "Full Plotly bundle missing"
                 checks.append("Full Plotly chart engine is loaded alongside original V11 worlds")
                 page.set_viewport_size({"width": 1920, "height": 1200})
-                for name in ["command", "agents", "warroom", "markets", "accounts", "strategy", "performance", "security"]:
+                for name in ["command", "agents", "markets", "accounts", "strategy", "performance", "security"]:
                     page.locator(f'.nav[data-page="{name}"]').click()
                     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), f"Horizontal overflow on {name} at1920"
                 checks.append("All eight workspaces fit1920 with no horizontal overflow")

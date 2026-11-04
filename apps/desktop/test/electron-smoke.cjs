@@ -23,7 +23,7 @@ async function run(){
  const metrics={};let startupStarted;
  const reportPath=process.env.VT_NATIVE_E2E_REPORT?path.resolve(process.env.VT_NATIVE_E2E_REPORT):path.join(root,'docs','DESKTOP_NATIVE_E2E.json');
  const fixtureMessage='Installer acceptance engineering fixture: no account credentials or financial orders.';
- let app;
+ let app,window;
  try{
   fs.mkdirSync(nativeDirectory,{recursive:true,mode:0o700});
   fs.writeFileSync(path.join(nativeDirectory,'desktop-settings.json'),JSON.stringify({dataDir:backendDirectory,port,closeToTray:false,notifications:false,launchAtLogin:false}),{mode:0o600});
@@ -37,7 +37,7 @@ async function run(){
   assert.equal(identity.packaged,!!installed,'Packaged acceptance must launch actual installed executable');
   if(process.platform==='win32')assert.equal(identity.noSandbox,false,'Windows acceptance must preserve Chromium sandbox');
   checks.push('Application identity and isolated user-data directory verified before account setup');
-  let window=await app.firstWindow();window.setDefaultTimeout(30000);window.on('pageerror',e=>errors.push(e.message));
+  window=await app.firstWindow();window.setDefaultTimeout(30000);window.on('pageerror',e=>errors.push(e.message));
   await window.waitForURL('http://127.0.0.1:'+port+'/',{timeout:120000});
   await window.locator('#auth-dialog').waitFor({state:'visible'});metrics.cold_start_to_login_ms=Math.round(performance.now()-startupStarted);checks.push(installed?'Installed native window automatically starts its actual bundled frozen backend':'Native development window automatically starts an actual isolated Python backend');
   const exposure=await window.evaluate(()=>({node:typeof require,process:typeof process,native:typeof window.villaintradeDesktop}));if(exposure.node!=='undefined'||exposure.process!=='undefined'||exposure.native!=='object')throw new Error('Renderer isolation failed');checks.push('Node and process unavailable to the renderer; only the narrow native bridge is exposed');
@@ -55,12 +55,13 @@ async function run(){
     rememberedSaved=true;checks.push('Actual Windows safeStorage/DPAPI encrypts an opt-in revocable device credential; no password or plaintext credential is persisted');
   }else{checks.push('Remembered-login availability reports actual platform secure-store support; no plaintext fallback used');}
   await window.locator('.nav[data-page=agents]').click();await window.waitForFunction(()=>window.VT_V11_AGENTS&&window.VT_V11_AGENTS.ready());if(await window.locator('#const-stage .node').count()!==6)throw new Error('Original planetary agents missing');checks.push('Unchanged V11 planetary renderer displays all six individual agents');
-  for(const name of ['command','warroom','markets','accounts','strategy','performance','security','research']){await window.locator('.nav[data-page='+name+']').click();await window.locator('#page-'+name).waitFor({state:'visible'});if(!await window.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))throw new Error('Native layout overflow: '+name);}checks.push('All nine existing workspaces render in the native desktop window without horizontal overflow');
+  for(const name of ['command','agents','markets','accounts','strategy','performance','security','research']){await window.locator('.nav[data-page='+name+']').click();await window.locator('#page-'+name).waitFor({state:'visible'});if(!await window.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))throw new Error('Native layout overflow: '+name);}checks.push('All eight workspaces, including the merged AI Agents / War Room, render in the native desktop window without horizontal overflow');
   await window.locator('.nav[data-page=markets]').click();
   checks.push(...await require('./market-clock-fixture.cjs').marketClockFixture(window));
   checks.push(...await require('./chart-fixture.cjs').chartFixture(window));
+  checks.push(...await require('./cinematic-fixture.cjs').cinematicFixture(window,{responsive:false}));
   await window.locator('.nav[data-page=research]').click();await window.locator('#research-health').filter({hasText:'JOURNAL_UNAVAILABLE'}).waitFor({state:'visible'});if(fs.existsSync(path.join(tmp,'unavailable-original-study.sqlite')))throw new Error('Original journal replaced');checks.push('Research30 missing-journal state is honest and creates no replacement study');
-  await window.locator('.nav[data-page=warroom]').click();await window.locator('#warroom-message').fill(fixtureMessage);await window.locator('#warroom-message-form button[type=submit]').click();
+  await window.locator('.nav[data-page=agents]').click();await window.locator('#warroom-message').fill(fixtureMessage);await window.locator('#warroom-message-form button[type=submit]').click();
   await waitUntil(()=>window.evaluate(async message=>{const token=sessionStorage.getItem('vt_session');const response=await fetch('/api/final/warroom',{headers:{Authorization:'Bearer '+token}});return response.ok&&(await response.json()).messages.some(event=>event.kind==='user_message'&&event.payload?.message===message);},fixtureMessage),'Authenticated War Room did not persist the engineering message');
   checks.push('Credential-free engineering message persisted in actual authenticated War Room journal');
   await app.evaluate(({app})=>app.getAppMetrics());const cpuSampleStart=performance.now();
@@ -121,6 +122,13 @@ async function run(){
   if(errors.length)throw new Error('Native renderer errors: '+errors.join('; '));checks.push('No uncaught renderer JavaScript errors');
   const files={};for(const name of ['villaintrade.sqlite','master.key']){const file=path.join(backendDirectory,name);assert.ok(fs.existsSync(file));files[name]=crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');}
   const report={metrics,type:`Actual ${process.platform} Electron ${installed?'installed package and bundled frozen':'development window and real'} backend acceptance`,checks,passed:checks.length,page_errors:errors,platform:process.platform,packaged:identity.packaged,version:identity.version,user_data_isolated:true,native_windows_verified:process.platform==='win32',windows_installer_verified:false,backend_directory:backendDirectory,backend_files_sha256:files,journal_fixture_sha256:crypto.createHash('sha256').update(fixtureMessage).digest('hex'),financial_transactions:0,provider_credentials_used:false,chromium_no_sandbox_test_override:process.platform==='linux',limitations:['No actual broker authentication or financial order submitted','Native notification delivery and Windows login autostart require separate checks',...(process.platform==='win32'?[]:['Windows installer/signature/MT5 terminal not exercised on Linux']),...(installed?[]:['Development smoke does not itself verify an installed package'])]};fs.writeFileSync(reportPath,JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));
+ }catch(error){
+  // Preserve controlled lifecycle evidence before cleanup. Never serialize the
+  // full bridge/settings object, credentials, provider output or private paths.
+  let lifecycle=null;
+  try{lifecycle=await window?.evaluate(async()=>{const s=await window.villaintradeDesktop.get();return {ready:s.backendReady,pid:s.backendProcessId,phase:s.status?.phase,packaged:s.packaged,build_verified:Boolean(s.backendIdentity&&s.expectedBackendIdentity&&s.backendIdentity.build_id===s.expectedBackendIdentity.build_id)};});}catch{}
+  const failure={failed:true,passed:checks.length,checks,platform:process.platform,packaged:Boolean(installed),failure:error.message,lifecycle,financial_transactions:0,provider_credentials_used:false};
+  fs.mkdirSync(path.dirname(reportPath),{recursive:true});fs.writeFileSync(reportPath,JSON.stringify(failure,null,2));console.error(JSON.stringify(failure,null,2));throw error;
  }finally{if(app)await app.close();if(ownedWorkspace)fs.rmSync(tmp,{recursive:true,force:true,maxRetries:20,retryDelay:200});}
 }
 run().catch(e=>{console.error(e.stack);process.exitCode=1;});

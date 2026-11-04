@@ -11,7 +11,8 @@
     "test": "node --test test/*.test.cjs",
     "test:native": "node test/electron-smoke.cjs",
     "build:win": "electron-builder --win nsis --x64 --config build-config.cjs",
-    "build:linux": "electron-builder --linux dir --config build-config.cjs"
+    "build:linux": "electron-builder --linux dir --config build-config.cjs",
+    "postinstall": "node scripts/vt-minimatch-compat.cjs"
   },
   "dependencies": {
     "electron-updater": "6.8.11"
@@ -23,5 +24,8 @@
   },
   "engines": {
     "node": ">=22"
+  },
+  "overrides": {
+    "minimatch": "11.0.1"
   }
 }

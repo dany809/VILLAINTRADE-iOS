@@ -85,7 +85,18 @@ function notification(event, now=Date.now()/1000) {
   if(!copy || !Number.isFinite(stamp) || Math.abs(now-stamp)>300)return null;
   return {id:String(event.id),kind:event.kind,title:copy[0],body:copy[1]};
 }
-function checkPort(port) {return new Promise((resolve,reject)=>{const server=net.createServer();server.once('error',()=>reject(new Error('The selected local port is already in use. Stop the older VILLAINTRADE backend or choose another desktop port.')));server.listen({host:'127.0.0.1',port,exclusive:true},()=>server.close(resolve));});}
+function checkPort(port, createServer=net.createServer) {
+  return new Promise((resolve,reject)=>{
+    // A stale browser poll can reach this short-lived bind probe. It is not an
+    // HTTP service: close accepted sockets so close() cannot wait indefinitely.
+    const server=createServer(socket=>{socket.on('error',()=>{});socket.destroy();});
+    server.once('error',()=>{
+      const error=new Error('The selected local port is already in use. Stop the older VILLAINTRADE backend or choose another desktop port.');
+      error.code='VT_PORT_UNAVAILABLE';reject(error);
+    });
+    server.listen({host:'127.0.0.1',port,exclusive:true},()=>server.close(resolve));
+  });
+}
 function verifyBuildIdentity(data,expected){
   if(!expected)return true; // Source development has no packaged identity.
   const actual=data?.build_identity;
@@ -125,22 +136,20 @@ class BackendSupervisor extends EventEmitter {
     // Do not forward arbitrary provider errors or raw process output to logs/UI.
     child.stdout?.resume();child.stderr?.resume();
     let launchFailed=false;
-    child.once('error',()=>{launchFailed=true;if(this.child===child)this.child=null;this.status('ERROR','The managed backend could not start. Verify the installed sidecar and antivirus quarantine history.');});
+    child.on('error',()=>{
+      if(this.child!==child||generation!==this.generation)return;
+      // ChildProcess errors also include failed kill operations. An allocated
+      // PID remains our responsibility until exit; do not abandon a live writer.
+      launchFailed=!Number.isInteger(child.pid);
+      if(launchFailed){this.child=null;this.status('ERROR','The managed backend could not start. Verify the installed sidecar and antivirus quarantine history.');}
+      else this.status('ERROR','A managed backend operation failed. Its process remains tracked; no replacement writer was started.');
+    });
     child.once('exit',(code)=>{
-      if (this.child===child) this.child=null;this.ready=false;this.health=null;
+      if(this.child!==child)return;
+      this.child=null;this.ready=false;this.health=null;
       if (this.stopping) return;
       this.status('ERROR','The managed backend exited (code '+String(code ?? 'signal')+'). Account data has not been reset.');
-      const now=Date.now();this.retries=this.retries.filter(t=>now-t<300000);
-      if (this.retries.length>=this.crashLimit) {this.status('STOPPED','Automatic recovery paused after repeated failures. Use Retry after checking diagnostics.');return;}
-      this.retries.push(now);
-      this.timer=setTimeout(async()=>{
-        this.timer=null;
-        // A crash can precede the initial health check. Wait until that launch
-        // settles; otherwise start() would reuse its failed readiness promise.
-        try{await this.startPromise;}catch{}
-        if(this.stopping||generation!==this.generation)return;
-        this.start(this.options).catch(()=>this.status('STOPPED','Recovery could not start the backend. Use Retry or change the local port.'));
-      },this.retryDelay(this.retries.length));
+      this.scheduleRecovery(generation);
     });
     const deadline=Date.now()+this.readyTimeout;
     while (Date.now()<deadline && this.child===child && !this.stopping) {
@@ -160,6 +169,29 @@ class BackendSupervisor extends EventEmitter {
     if (this.child===child && !this.stopping) {await this.stop();throw new Error('Backend readiness timed out. Check the selected data folder, matching master.key, installed dependencies and database health.');}
     if(launchFailed)throw new Error('The managed backend executable could not be launched. Reinstall the complete application or check antivirus quarantine.');
     if(!this.stopping&&generation===this.generation)throw new Error('The managed backend exited before it was ready. Check desktop diagnostics; automatic recovery is bounded and preserves the workspace.');
+  }
+  scheduleRecovery(generation){
+    if(this.stopping||generation!==this.generation||this.timer)return;
+    const now=Date.now();this.retries=this.retries.filter(t=>now-t<300000);
+    if(this.retries.length>=this.crashLimit){this.status('STOPPED','Automatic recovery paused after repeated failures. Use Retry after checking diagnostics.');return;}
+    this.retries.push(now);
+    this.timer=setTimeout(async()=>{
+      this.timer=null;
+      // A crash can precede readiness. Do not reuse the failed start promise.
+      try{await this.startPromise;}catch{}
+      if(this.stopping||generation!==this.generation)return;
+      const pending=this.start(this.options),attemptGeneration=this.generation;
+      try{await pending;}catch(error){
+        if(this.stopping||attemptGeneration!==this.generation)return;
+        // Windows can retain the crashed listener briefly. Recheck the port
+        // within the SAME crash budget; never attach to or terminate its owner.
+        // Initial/manual occupied-port failures still reject immediately.
+        if(error.code==='VT_PORT_UNAVAILABLE'&&!this.child){
+          this.status('ERROR','Recovery is waiting for the local port to become available. No second backend was started.');
+          this.scheduleRecovery(attemptGeneration);
+        }else if(!this.timer){this.status('STOPPED','Recovery could not start the backend. Use Retry or change the local port.');}
+      }
+    },this.retryDelay(this.retries.length));
   }
   stop(){
     if(this.stopPromise)return this.stopPromise;

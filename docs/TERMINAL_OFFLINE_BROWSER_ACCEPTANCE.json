@@ -1,0 +1,15 @@
+{
+  "checks": [
+    "Actual bundled Plotly and chart code render 240 labelled fixture candles",
+    "Four chart types render",
+    "RSI and MACD subpanes render together through real controls",
+    "Horizontal drawing, serialization, undo and redo; storage is an in-memory test double",
+    "Catalog control and unavailable-depth state work with explicit adapter test double",
+    "Native capability limits are visible in the UI",
+    "Timeframe invokes the bound loader",
+    "Desktop 1600px renderer has no horizontal overflow",
+    "Private renderer reset removes chart observations"
+  ],
+  "page_errors": [],
+  "mode": "offline Chromium actual production chart assets; API and storage test doubles; not full installed app acceptance"
+}

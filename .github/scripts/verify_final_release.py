@@ -19,6 +19,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 INSTALLER = 'VILLAINTRADE-FINAL-Setup.exe'
+RELEASE_INPUT_POLICY = json.loads((Path(__file__).resolve().parents[2] / 'packaging/release-input-policy.json').read_text())
 SHA = re.compile(r'[0-9a-f]{64}')
 COMMIT = re.compile(r'[0-9a-f]{40}')
 SOURCE_REQUIRED = {'backend_host.py','final_app.py','vtcore/runtime.py','vtcore/brokers.py',
@@ -27,11 +28,12 @@ SOURCE_REQUIRED = {'backend_host.py','final_app.py','vtcore/runtime.py','vtcore/
     'public/final.html','public/assets/v11-worlds.js','apps/desktop/src/main.cjs',
     'apps/desktop/package.json','apps/mobile/package.json','apps/mobile/package-lock.json',
     'apps/mobile/ios/App/App.xcodeproj/project.pbxproj','apps/mobile/src/style.css',
-    'scripts/Build-Windows.ps1','scripts/build-backend.py','requirements-final.txt',
+    'scripts/Build-Windows.ps1','scripts/build-backend.py','requirements-final.txt','packaging/release-input-policy.json',
     'tests/test_backend_host.py','tests/test_final_strategy.py','tests/test_ecosystem_api.py'}
 WINDOWS_STEPS = (
     'Install pinned backend and official Windows MT5 SDK',
     'Build and test dedicated mobile web assets for bundled preview',
+    'Terminal indicator regression tests',
     'Backend regression suite', 'Audit complete mobile dependency graph',
     'Freeze Windows backend', 'Exercise actual frozen Windows backend and restart',
     'Desktop shell regression tests', 'Audit complete desktop dependency graph',
@@ -69,6 +71,12 @@ def safe_relative(name):
     return (isinstance(name,str) and bool(name) and '\\' not in name
             and not PurePosixPath(name).is_absolute() and '..' not in PurePosixPath(name).parts
             and ':' not in name and '\x00' not in name)
+
+
+def reference_media_path(name):
+    p=PurePosixPath(name)
+    return (p.suffix.lower() in RELEASE_INPUT_POLICY['excluded_media_suffixes'] or
+            any(part.lower() in {d.lower() for d in RELEASE_INPUT_POLICY['excluded_reference_directories']} for part in p.parts))
 
 
 def private_source_path(name):
@@ -122,7 +130,41 @@ def verify_run(run, jobs, repository, workflow, required_jobs):
     return run['head_sha']
 
 
-def verify_junit(path, minimum=772, allow_direct_cases=False):
+def backend_summary_from_log(path):
+    """Corroborate pytest's compacted subtests with the authenticated job log.
+
+    pytest 9.1 counts successful unittest.subTest calls in testsuite.tests but
+    emits only their parent testcase. The XML alone cannot explain that excess.
+    The publisher fetches this log from the verified Windows job; no log content
+    is copied into the public report, only the validated numeric summary.
+    """
+    require(Path(path).stat().st_size <= 32*1024*1024, 'Oversized Windows job log')
+    lines=[]
+    for line in Path(path).read_text(encoding='utf-8-sig').splitlines():
+        line=re.sub(r'\x1b\[[0-9;]*m', '', line)
+        lines.append(re.sub(r'^\d{4}-\d{2}-\d{2}T\S+\s+', '', line).strip())
+    marker=('##[group]Run python -m pytest -q tests research30/tests warroom/tests '
+            'research30_resilient/tests --junitxml=windows-backend-tests.xml')
+    starts=[i for i,line in enumerate(lines) if line==marker]
+    require(len(starts)==1, 'Missing or ambiguous backend regression job-log step')
+    start=starts[0]+1
+    end=next((i for i in range(start,len(lines)) if lines[i].startswith('##[group]Run ')),len(lines))
+    summaries=[]
+    for line in lines[start:end]:
+        match=re.fullmatch(r'(\d+ passed(?:, \d+ (?:warnings?|subtests passed))*) in \d+(?:\.\d+)?s(?: \([^\r\n]+\))?',line)
+        if not match:continue
+        counts={}
+        for part in match[1].split(', '):
+            count,name=part.split(' ',1)
+            name='warnings' if name in ('warning','warnings') else name
+            require(name not in counts, 'Repeated backend summary counter')
+            counts[name]=int(count)
+        summaries.append({'tests':counts['passed'],'subtests_passed':counts.get('subtests passed',0)})
+    require(len(summaries)==1, 'Missing or ambiguous passing backend regression summary')
+    return summaries[0]
+
+
+def verify_junit(path, minimum=772, allow_direct_cases=False, backend_summary=None):
     raw=Path(path).read_bytes()
     require(b'<!DOCTYPE' not in raw.upper() and b'<!ENTITY' not in raw.upper(), 'JUnit DTD/entity not allowed')
     root=ET.fromstring(raw)
@@ -137,9 +179,24 @@ def verify_junit(path, minimum=772, allow_direct_cases=False):
     require(bool(suites), 'No backend JUnit suites')
     summary={k:sum(int(s.attrib[k]) for s in suites) for k in ('tests','failures','errors','skipped')}
     cases=list(root.iter('testcase'))
-    require(summary['tests']>=minimum and len(cases)==summary['tests'], 'Backend test count is missing or inconsistent')
+    # Count actual parent cases for the required regression minimum. Subtests
+    # must never inflate that floor, and unexplained mismatches still fail.
+    require(len(cases)>=minimum, 'Backend test count is missing or inconsistent')
     require(all(summary[k]==0 for k in ('failures','errors','skipped')), 'Backend failure/error/skip blocks release')
-    require(not any(c.tag in ('failure','error','skipped') for case in cases for c in case), 'Hidden failed/skipped backend case')
+    require(not any(c.tag in ('failure','error','skipped') for case in cases for c in case.iter()), 'Hidden failed/skipped backend case')
+    if backend_summary is not None:
+        require(type(backend_summary.get('tests')) is int and backend_summary['tests']==len(cases)
+                and type(backend_summary.get('subtests_passed')) is int and backend_summary['subtests_passed']>=0,
+                'Backend job-log parent/subtest count disagrees with JUnit')
+        require(len(suites)==1 and suites[0].get('name')=='pytest'
+                and summary['tests']==len(cases)+backend_summary['subtests_passed'],
+                'Backend aggregate is not the verified pytest parent/subtest total')
+        if backend_summary['subtests_passed']:
+            summary['reported_tests']=summary['tests']
+            summary['tests']=len(cases)
+            summary['subtests_passed']=backend_summary['subtests_passed']
+    else:
+        require(len(cases)==summary['tests'], 'Backend test count is missing or inconsistent')
     return summary
 
 
@@ -167,7 +224,7 @@ def verify_native(report, *, installed):
             'Native secure-session/crash recovery acceptance missing')
 
 
-def verify_windows_payload(root, windows_commit, checkout, minimum=772, final_commit=None):
+def verify_windows_payload(root, windows_commit, checkout, minimum=772, final_commit=None, backend_summary=None):
     root=Path(root)
     exes=[p for p in root.rglob('*') if p.is_file() and p.suffix.lower()=='.exe']
     require(len(exes)==1 and exes[0].name==INSTALLER, 'Expected exactly one final Windows installer')
@@ -180,7 +237,7 @@ def verify_windows_payload(root, windows_commit, checkout, minimum=772, final_co
         binary.seek(offset)
         require(binary.read(4)==b'PE\0\0', 'Installer has no Windows PE signature')
     verify_checksum(installer,unique(root,'SHA256SUMS.txt'))
-    junit=verify_junit(unique(root,'windows-backend-tests.xml'),minimum)
+    junit=verify_junit(unique(root,'windows-backend-tests.xml'),minimum,backend_summary=backend_summary)
     manifests={name:read_json(unique(root,name)) for name in (
         'BUILD-MANIFEST.json','WINDOWS_SIDECAR_SMOKE.json','DESKTOP_NATIVE_E2E.json',
         'WINDOWS_INSTALLED_E2E.json','WINDOWS_INSTALLER_ACCEPTANCE.json')}
@@ -307,6 +364,7 @@ def verify_source(archive, checkout):
         require(set(names)==expected, 'Source ZIP contains unmanifested or missing files')
         for name,digest in files.items():
             require(safe_relative(name) and not private_source_path(name) and SHA.fullmatch(digest), 'Invalid or private source manifest entry')
+            require(not reference_media_path(name), 'Reference media is forbidden in source release')
             value=source.read('VILLAINTRADE/'+name)
             require(sha256(value)==digest and git(checkout,'show',commit+':'+name)==value, 'Source ZIP differs from committed Git bytes: '+name)
     return {'source_commit':commit,'archive':archive.name,'sha256':file_sha(archive),'bytes':archive.stat().st_size,'files':len(files)}
@@ -329,8 +387,10 @@ def verify(args):
                           {name:('macos-15',steps) for name,steps in IOS_STEPS.items()})
     source=verify_source(args.source_zip,args.git_root)
     compatibility=verify_source_compatibility(args.git_root,windows_commit,source['source_commit'],ios_commit)
+    backend_log=getattr(args,'windows_backend_log',None)
+    backend_summary=backend_summary_from_log(backend_log) if backend_log else None
     payload=verify_windows_payload(args.windows_artifacts,windows_commit,args.git_root,args.minimum_backend_tests,
-                                   final_commit=source['source_commit'])
+                                   final_commit=source['source_commit'],backend_summary=backend_summary)
     return {'verified':True,'repository':args.repository,'source':source,'windows':payload,
             'windows_run_id':windows['id'],'windows_source_commit':windows_commit,
             'ios_run_id':ios['id'],'ios_source_commit':ios_commit,'compatibility':compatibility,
@@ -346,6 +406,7 @@ def main():
     for name in ('windows-run','windows-jobs','windows-artifacts','ios-run','ios-jobs','source-zip','git-root'):
         parser.add_argument('--'+name,type=Path,required=True)
     parser.add_argument('--repository',default='dany809/VILLAINTRADE-iOS')
+    parser.add_argument('--windows-backend-log',type=Path)
     parser.add_argument('--minimum-backend-tests',type=int,default=772)
     parser.add_argument('--output',type=Path)
     args=parser.parse_args()

@@ -150,44 +150,24 @@ class Runtime:
         if self.broker and hasattr(self.broker, "close"):
             await self.broker.close()
 
-    async def discuss(self, message, agent=None):
-        """Research replies share observed context; chat cannot create orders."""
-        watchlist = self.store.get("watchlist", DEFAULT_WATCH)
-        watch = watchlist[0] if watchlist else {"market": "crypto", "symbol": "unselected"}
-        market, symbol = watch["market"], watch["symbol"]
-        desk = self.store.get("desk:" + market, {}) or {}
-        context = {"market": market, "symbol": symbol, "user_question": message,
-                   "evidence_observation": {"kind": "cached", "observed_at": desk.get("timestamp"), "age_seconds": max(0, time.time() - desk["timestamp"]) if isinstance(desk.get("timestamp"), (int, float)) else None, "freshness_verified": False},
-                   "quote": desk.get("quote"), "strategy": desk.get("strategy") or {"valid": False},
-                   "account": self.store.get("account"), "positions": self.store.get("positions", []),
-                   "historical_research": _research_summary(self.store.get("backtest:" + market + ":" + symbol)),
-                   "memory": self.store.memories(market, symbol, 1),
-                   "execution_ready": False, "blockers": ["User discussion never authorizes execution or creates proposals"],
-                   "health": {"audit_integrity": self.store.verify_journal()}}
-        network = AgentNetwork(self.store, ModelProvider(self.ai_config()),
-                               on_event=lambda msg: self.publish({"type": "agent_message", "data": msg}))
+    async def discuss(self, message, agent=None, subject=None):
+        """Read-only research is separate from monitoring votes and execution."""
+        from .council_research import build_context
+        from .council import Council
         try:
-            if agent is None:
-                await network.analyze(context)
-            else:
-                from .agents import ROLES,ModelUnavailable
-                index=('Alpha','Bravo','Charlie','Delta','Echo','Foxtrot').index(agent)
-                try:
-                    answer=await network.provider.infer(ROLES[index][1],context)
-                    answer=dict(answer,decision='abstain',approved=False,model_generated=True)
-                except ModelUnavailable as exc:
-                    answer={'decision':'abstain','approved':False,'confidence':0,'reason':str(exc),'evidence_keys':[],'diagnostic_code':exc.code,'diagnostic':exc.public(),'model_generated':False}
-                answer.update(agent_id=index+1,name=ROLES[index][0],role=ROLES[index][0],timestamp=time.time())
-                self.store.event('agent_message',answer)
-                await self.publish({'type':'agent_message','data':answer})
+            context=await build_context(self, message, subject)
+            provider=ModelProvider(self.ai_config())
+            await Council(self.store, provider, self.publish, tool=lambda _:build_context(self,message,subject)).run(context,agent)
         except Exception as exc:
-            self.store.event("discussion_unavailable", {"error_type": type(exc).__name__})
+            # Exception text may contain provider bodies or credentials.
+            self.store.event("discussion_unavailable", {"error_type":type(exc).__name__,
+                "reason":"Research unavailable; no trade authorization was created."})
 
-    def request_discussion(self, message, agent=None):
+    def request_discussion(self, message, agent=None, subject=None):
         # Bound concurrent inference requests independently of the market loop.
         if self.message_tasks:
             return False
-        task = asyncio.create_task(self.discuss(message,agent=agent), name="warroom-research-discussion")
+        task = asyncio.create_task(self.discuss(message,agent=agent,subject=subject), name="warroom-research-discussion")
         self.message_tasks.add(task)
         task.add_done_callback(self.message_tasks.discard)
         return True
@@ -207,13 +187,25 @@ class Runtime:
         if previous is not None:
             return previous
         saved = self.security.credentials.get('broker.mt5') or {}
+        if 'time_policy' in saved and 'market_timestamp_basis' not in saved:
+            from .mt5_time import MT5MarketClock
+            return MT5MarketClock.from_setting(saved['time_policy']).basis
         return saved.get('market_timestamp_basis', 'utc')
 
-    def _check_mt5_timestamp_change(self, basis):
+    def mt5_history_time_policy(self):
+        # Preserve the independently confirmed history interpretation across
+        # restart/disconnect, just as we preserve market interpretation.
+        previous = self.store.get('mt5_history_time_policy')
+        if previous is not None:
+            return previous
+        saved = self.security.credentials.get('broker.mt5') or {}
+        return saved.get('history_time_policy', 'utc')
+
+    def _check_mt5_timestamp_change(self, basis, *, history=None, restored_previous=None):
         from .brokers import BrokerError
         from .mt5_time import MT5MarketClock, MT5TimeError
         try:
-            MT5MarketClock(basis)  # Validate before constructing/initializing an SDK owner.
+            MT5MarketClock(basis)
         except MT5TimeError:
             raise BrokerError('Invalid market timestamp interpretation',
                               code='MT5_CLOCK_POLICY_INVALID', retryable=False) from None
@@ -223,12 +215,69 @@ class Runtime:
             self.paper.timestamp_policy(p['order'].get('fill_observation') or
                                         p['order'].get('prepared_observation') or {})[0] != basis
             for p in positions)
-        active = (self.store.get('monitor_enabled', False) or
-                  bool(self.task and not self.task.done()) or positions or
-                  self.gateway.status()['unreconciled_orders'])
-        if incompatible or (basis != self.mt5_timestamp_basis() and active):
-            raise BrokerError('MT5 market timestamp policy cannot change with active evidence',
+        active = self._mt5_timestamp_active(positions)
+        current = getattr(self.broker, 'market_timestamp_basis', self.mt5_timestamp_basis())
+        current_history = getattr(self.broker, 'history_time_policy', self.mt5_history_time_policy())
+        if restored_previous is not None and self.broker is None:
+            # A verified account-specific archive profile can supply missing
+            # legacy state, but cannot override an established policy marker
+            # or explicit encrypted connection setting.
+            saved = self.security.credentials.get('broker.mt5') or {}
+            if self.store.get('mt5_market_timestamp_basis') is None and not ({'market_timestamp_basis', 'time_policy'} & saved.keys()):
+                current = restored_previous[0]
+            if self.store.get('mt5_history_time_policy') is None and 'history_time_policy' not in saved:
+                current_history = restored_previous[1]
+        history_changed = history is not None and history != current_history
+        if incompatible or ((basis != current or history_changed) and active):
+            raise BrokerError('MT5 timestamp policy cannot change with active evidence',
                               code='MT5_TIMESTAMP_POLICY_CHANGE_BLOCKED')
+
+    def _mt5_timestamp_active(self, positions=None):
+        if positions is None:
+            positions = self.paper.state()['positions']
+        return bool(self.store.get('monitor_enabled', False) or
+                    (self.task and not self.task.done()) or positions or
+                    self.gateway.status()['unreconciled_orders'])
+
+    async def set_mt5_time_policies(self, market, history, token):
+        self.security.verify(token, require_fresh=True, require_2fa=True)
+        from .brokers import MT5Broker, BrokerError
+        from .mt5_time import MT5MarketClock, MT5TimeError
+        from .mt5_clock import validate_policy, ClockPolicyError
+        try:
+            clock = MT5MarketClock.from_setting(market)
+            validate_policy(history)
+        except (MT5TimeError, ClockPolicyError):
+            raise BrokerError('Invalid MT5 timestamp policy', code='MT5_CLOCK_POLICY_INVALID') from None
+        async with self.scan_lock:
+            async with self.connection_lock:
+                broker = self.broker
+                if not isinstance(broker, MT5Broker):
+                    raise BrokerError('Connect the intended MT5 account first', code='BROKER_REQUIRED')
+                self._check_mt5_timestamp_change(clock.basis, history=history)
+                await broker.account()  # Revalidate server/login identity before persisting.
+                self.security.verify(token, require_fresh=True, require_2fa=True)
+                key = str(broker._account_identity)
+                policies = self.store.get('mt5_time_policies', {})
+                if not isinstance(policies, dict):
+                    raise BrokerError('Invalid saved clock policy map', code='MT5_CLOCK_POLICY_CONFLICT')
+                credentials = self.security.credentials.get('broker.mt5')
+                # Keep both released configuration shapes consistent. No historical
+                # observations, journal entries or paper positions are rewritten.
+                if credentials is not None:
+                    updated = dict(credentials, market_timestamp_basis=clock.basis,
+                                   history_time_policy=history)
+                    updated.pop('time_policy', None)
+                    self.security.credentials.set('broker.mt5', updated)
+                policies = {**policies, key:{'market':market, 'history':history}}
+                self.store.set('mt5_time_policies', policies)
+                self.store.set('mt5_market_timestamp_basis', clock.basis)
+                self.store.set('mt5_history_time_policy', history)
+                broker.set_time_policies(market, history)
+                self.gateway.invalidate_pending(token, 'mt5_clock_policy_changed')
+                self.store.event('mt5_clock_policy_changed', {'market':market, 'history':history})
+                return {'saved':True, 'market':market, 'history':history,
+                        'pending_proposals_invalidated':True}
 
     async def _connect(self, provider, credentials, persist=True):
         from .brokers import OandaBroker, MT5Broker
@@ -236,21 +285,120 @@ class Runtime:
             allowed = {"token", "account_id"}
             constructor = OandaBroker
         elif provider == "mt5":
-            allowed = {"login", "password", "server", "path", "market_timestamp_basis"}
+            allowed = {"login", "password", "server", "path", "market_timestamp_basis", "time_policy", "history_time_policy"}
             constructor = MT5Broker
         else:
             raise ValueError("Supported account providers: oanda, mt5. MT4 requires a separately licensed bridge; Phantom is read-only here.")
         if set(credentials) - allowed:
             raise ValueError("Unsupported credential fields")
+        explicit_market = 'market_timestamp_basis' in credentials or 'time_policy' in credentials
+        policies = {}
+        preflight_policy = None
+        preflight_saved = False
         if provider == 'mt5':
-            self._check_mt5_timestamp_change(credentials.get('market_timestamp_basis', 'utc'))
+            from .brokers import BrokerError
+            from .mt5_time import MT5MarketClock, MT5TimeError
+            from .mt5_clock import validate_policy, ClockPolicyError
+            policies = self.store.get('mt5_time_policies', {})
+            if not isinstance(policies, dict):
+                raise BrokerError('Invalid saved clock policy map', code='MT5_CLOCK_POLICY_CONFLICT')
+            # Resolve an existing owner's profile before touching the native
+            # singleton. An unrelated map entry never authorizes skipping this
+            # guard: candidate initialization would retire the working owner.
+            identity = getattr(self.broker, '_account_identity', None)
+            if identity is not None:
+                requested_login = credentials.get('login')
+                if requested_login is None:
+                    requested_login = identity[0]
+                try:
+                    if isinstance(requested_login, bool) or int(requested_login) <= 0:
+                        raise ValueError()
+                    requested_login = str(int(requested_login))
+                except (ValueError, TypeError, OverflowError):
+                    raise BrokerError('MT5 login must be a positive integer', code='MT5_AUTHENTICATION_FAILED',
+                                      diagnostic_stage='authentication', retryable=False) from None
+                requested_identity = (requested_login,
+                                      str(credentials.get('server') or identity[1]).casefold())
+                known_identity = (str(identity[0]), str(identity[1]).casefold())
+                same_path = not credentials.get('path') or credentials['path'] == getattr(self.broker, 'path', None)
+                if requested_identity != known_identity or not same_path:
+                    # The current account cannot establish a different terminal's
+                    # stored profile. Explicit clock choices remain available;
+                    # omitted choices must pass the conservative UTC preflight.
+                    if policies and self._mt5_timestamp_active() and not (explicit_market and 'history_time_policy' in credentials):
+                        raise BrokerError('The intended account clock profile cannot be confirmed while evidence is active',
+                                          code='MT5_TIMESTAMP_POLICY_CHANGE_BLOCKED')
+                    preflight_policy = ('utc', 'utc')
+                else:
+                    saved_policy = policies.get(str(identity))
+                    if saved_policy is None:
+                        preflight_policy = ('utc', 'utc')
+                    else:
+                        try:
+                            preflight_policy = (MT5MarketClock.from_setting(saved_policy['market']).basis,
+                                                validate_policy(saved_policy['history']))
+                            preflight_saved = True
+                        except (KeyError, TypeError, MT5TimeError, ClockPolicyError):
+                            raise BrokerError('Invalid saved clock policy', code='MT5_CLOCK_POLICY_CONFLICT') from None
+        if provider == 'mt5' and explicit_market:
+            from .mt5_time import MT5MarketClock, MT5TimeError
+            try:
+                chosen = MT5MarketClock.from_setting(credentials['time_policy']).basis if 'time_policy' in credentials else credentials['market_timestamp_basis']
+            except MT5TimeError:
+                from .brokers import BrokerError
+                raise BrokerError('Invalid market clock setting', code='MT5_CLOCK_POLICY_INVALID') from None
+            history = credentials.get('history_time_policy', preflight_policy[1] if preflight_policy else None)
+            if not persist and preflight_saved:
+                if chosen != preflight_policy[0] or ('history_time_policy' in credentials and history != preflight_policy[1]):
+                    raise BrokerError('Saved clock settings disagree', code='MT5_CLOCK_POLICY_CONFLICT')
+            self._check_mt5_timestamp_change(chosen, history=history)
+        elif provider == 'mt5' and preflight_policy is not None:
+            if not persist and preflight_saved and 'history_time_policy' in credentials and credentials['history_time_policy'] != preflight_policy[1]:
+                raise BrokerError('Saved history clock settings disagree', code='MT5_CLOCK_POLICY_CONFLICT')
+            self._check_mt5_timestamp_change(preflight_policy[0], history=credentials.get('history_time_policy', preflight_policy[1]))
+        elif provider == 'mt5' and not policies:
+            self._check_mt5_timestamp_change('utc', history=credentials.get('history_time_policy'))
         candidate = constructor(**credentials)
         # Confirm credentials against the provider before persisting connection.
         try:
             account, positions = await asyncio.gather(candidate.account(), candidate.positions())
             account = self._checked_account(account, positions)
+            policy_key = None
+            if provider == 'mt5' and getattr(candidate, '_account_identity', None) is not None:
+                from .brokers import BrokerError
+                from .mt5_time import MT5MarketClock, MT5TimeError
+                from .mt5_clock import validate_policy, ClockPolicyError
+                policy_key = str(candidate._account_identity)
+                policies = self.store.get('mt5_time_policies', {})
+                if not isinstance(policies, dict):
+                    raise BrokerError('Invalid saved clock policy map', code='MT5_CLOCK_POLICY_CONFLICT')
+                saved_policy = policies.get(policy_key)
+                if saved_policy is not None:
+                    try:
+                        saved_clock = MT5MarketClock.from_setting(saved_policy['market'])
+                        saved_history = validate_policy(saved_policy['history'])
+                    except (KeyError, TypeError, MT5TimeError, ClockPolicyError):
+                        raise BrokerError('Invalid saved clock policy', code='MT5_CLOCK_POLICY_CONFLICT') from None
+                    # Startup restoration cannot silently choose between disagreeing
+                    # released storage formats. An explicit authenticated connection
+                    # can resolve the conflict, after the usual active-state guards.
+                    if explicit_market and not persist and saved_clock.basis != candidate.market_timestamp_basis:
+                        raise BrokerError('Saved market clock settings disagree', code='MT5_CLOCK_POLICY_CONFLICT')
+                    if 'history_time_policy' in credentials and not persist and saved_history != candidate.history_time_policy:
+                        raise BrokerError('Saved history clock settings disagree', code='MT5_CLOCK_POLICY_CONFLICT')
+                    market = candidate.time_policy if explicit_market else saved_clock.setting
+                    history = candidate.history_time_policy if 'history_time_policy' in credentials else saved_history
+                    restored_previous = (saved_clock.basis, saved_history) if (not persist and self.broker is None) else None
+                    self._check_mt5_timestamp_change(MT5MarketClock.from_setting(market).basis, history=history, restored_previous=restored_previous)
+                    candidate.set_time_policies(market, history)
+                else:
+                    self._check_mt5_timestamp_change(candidate.market_timestamp_basis, history=candidate.history_time_policy)
             if persist:
-                self.security.credentials.set("broker." + provider, credentials)
+                saved_credentials = dict(credentials)
+                if provider == 'mt5' and 'time_policy' in saved_credentials:
+                    saved_credentials['market_timestamp_basis'] = candidate.market_timestamp_basis
+                    saved_credentials.pop('time_policy', None)
+                self.security.credentials.set("broker." + provider, saved_credentials)
         except BaseException:
             if hasattr(candidate, "close"):
                 await candidate.close()
@@ -262,7 +410,11 @@ class Runtime:
         self.broker = candidate
         self.store.set("connected_provider", provider)
         if provider == 'mt5':
-            self.store.set('mt5_market_timestamp_basis', credentials.get('market_timestamp_basis', 'utc'))
+            self.store.set('mt5_market_timestamp_basis', candidate.market_timestamp_basis)
+            self.store.set('mt5_history_time_policy', candidate.history_time_policy)
+            if policy_key is not None and persist:
+                policies = self.store.get('mt5_time_policies', {})
+                self.store.set('mt5_time_policies', {**policies, policy_key:{'market':candidate.time_policy, 'history':candidate.history_time_policy}})
         self._account_snapshot(account, positions)
         self.store.event("account_connected", {"provider": provider})
         self.ensure_account_monitor()

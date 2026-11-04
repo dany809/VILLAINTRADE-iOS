@@ -7,6 +7,12 @@ March and October. HFM states those dates, but does not state the transition
 hour on its trading-hours page. Consequently this profile rejects the entire
 two transition dates instead of guessing a fold, gap or transition hour.
 
+The separately named hfm_server_eu profile retains the later terminal overlay's
+explicit legacy choice. It assumes a conventional 01:00 UTC European switch,
+which has not been verified with HFM observations, and rejects ambiguous or
+nonexistent wall times. It is never an alias for the conservative calendar
+profile, and is never selected automatically.
+
 Sources:
 https://www.mql5.com/en/docs/python_metatrader5/mt5copyratesrange_py
 https://www.hfm.com/int/en/trading-instruments/trading-hours
@@ -62,16 +68,33 @@ class MT5MarketClock:
     basis: str = 'utc'
 
     def __post_init__(self) -> None:
-        if not isinstance(self.basis, str) or self.basis not in ('utc', 'hfm_server'):
+        if not isinstance(self.basis, str) or self.basis not in ('utc', 'hfm_server', 'hfm_server_eu'):
             raise MT5TimeError('market_timestamp_basis_invalid')
 
     @property
     def policy(self) -> str:
-        return 'hfm_server_calendar_v1' if self.basis == 'hfm_server' else 'utc_v1'
+        return {'utc':'utc_v1','hfm_server':'hfm_server_calendar_v1','hfm_server_eu':'hfm_server_eu_legacy_v1'}[self.basis]
+
+    @property
+    def setting(self) -> str:
+        return {'utc':'utc','hfm_server':'hfm-server-calendar','hfm_server_eu':'hfm-server-eu'}[self.basis]
+
+    @classmethod
+    def from_setting(cls, setting):
+        names={'utc':'utc','hfm-server-calendar':'hfm_server','hfm-server-eu':'hfm_server_eu'}
+        if not isinstance(setting,str) or setting not in names:
+            raise MT5TimeError('market_timestamp_basis_invalid')
+        return cls(names[setting])
 
     def _offset(self, raw_epoch: float) -> int:
         if self.basis == 'utc':
             return 0
+        if self.basis == 'hfm_server_eu':
+            from .mt5_clock import to_utc, ClockPolicyError
+            try:
+                return int(round(raw_epoch-to_utc(raw_epoch,'hfm-server-eu')))
+            except ClockPolicyError:
+                raise MT5TimeError('hfm_transition_time_unverified') from None
         wall_date = datetime.fromtimestamp(raw_epoch, timezone.utc).date()
         spring = _last_sunday(wall_date.year, 3)
         autumn = _last_sunday(wall_date.year, 10)

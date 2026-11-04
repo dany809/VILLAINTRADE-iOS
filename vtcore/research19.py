@@ -251,7 +251,7 @@ class Research19:
         if phase not in ('PAUSED','NOT_STARTED','COMPLETE') and (age is None or age>45):phase='STALE_OBSERVER'
         quote_age=time.time()-parse_time(meta['last_observation_utc']).timestamp() if meta['last_observation_utc'] else None
         if running and phase=='RUNNING' and (quote_age is None or quote_age>self.interval*3):phase='NO_RECENT_QUOTES'
-        return {'available':True,'running':running,'collector_running_verified':running and age is not None and age<=45,'phase':phase,'metadata':meta,'health':checkpoint,'heartbeat_age_seconds':age,'last_quote_age_seconds':quote_age,'gaps':gaps,'enabled':self.runtime.store.get('research19_enabled',False),'owner_is_this_application':checkpoint.get('owner')==self.owner,'execution_authorized':False}
+        return {'expected_start_utc':START,'expected_end_utc':END,'available':True,'running':running,'collector_running_verified':running and age is not None and age<=45,'phase':phase,'metadata':meta,'health':checkpoint,'heartbeat_age_seconds':age,'last_quote_age_seconds':quote_age,'gaps':gaps,'enabled':self.runtime.store.get('research19_enabled',False),'owner_is_this_application':checkpoint.get('owner')==self.owner,'execution_authorized':False}
     def theses(self):
         try:
             verify_existing(self.path,False)

@@ -86,6 +86,16 @@ async function selectTerminal(){
   if(!path.isAbsolute(selected)||path.basename(selected).toLowerCase()!=='terminal64.exe'||!fs.statSync(selected).isFile())throw new Error('Select the 64-bit MetaTrader 5 terminal64.exe. Other executables are not supported.');
   return {cancelled:false,path:selected};
 }
+async function openNativeTerminal(){
+  const picked=await selectTerminal();if(picked.cancelled)return picked;
+  const answer=await dialog.showMessageBox(mainWindow,{type:'question',buttons:['Cancel','Open native MT5'],defaultId:0,cancelId:0,
+    message:'Open the selected native MetaTrader 5 terminal?',
+    detail:'This opens the full separate MT5 application with its existing account and Expert Advisor settings. VILLAINTRADE does not submit an order or synchronize drawings. Review any existing native automation before opening.'});
+  if(answer.response!==1)return {cancelled:true};
+  const {spawn}=require('node:child_process');
+  await new Promise((resolve,reject)=>{const child=spawn(picked.path,[],{shell:false,detached:true,stdio:'ignore'});child.once('error',reject);child.once('spawn',()=>{child.unref();resolve();});});
+  return {opened:true,separateNativeApplication:true};
+}
 async function restoreDevice(){
   const credential=rememberedLogin.read();if(!credential)return {restored:false};
   let response;
@@ -130,6 +140,7 @@ function ipc(){
   ipcMain.handle('vt:open-settings',event=>{senderAllowed(event);openSettings();return true;});
   ipcMain.handle('vt:open-browser',event=>{senderAllowed(event);return openWalletBrowser();});
   ipcMain.handle('vt:select-terminal',event=>{backendSender(event);return selectTerminal();});
+  ipcMain.handle('vt:open-native-terminal',event=>{backendSender(event);return openNativeTerminal();});
   ipcMain.handle('vt:remember-device',(event,value)=>{backendSender(event);return rememberedLogin.save(value);});
   ipcMain.handle('vt:restore-device',event=>{backendSender(event);return restoreDevice();});
   ipcMain.handle('vt:forget-device',(event,token)=>{senderAllowed(event);return forgetDevice(token);});

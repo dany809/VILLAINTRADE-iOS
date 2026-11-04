@@ -135,3 +135,74 @@ test('managed process receives a workspace path containing spaces and non-ASCII 
   const manager=supervisor();
   try{await manager.start({port:await freePort(),dataDir:tmp});const response=await fetch(manager.url+'/fixture-path');assert.equal((await response.json()).dataDir,tmp);}finally{await manager.stop();fs.rmSync(tmp,{recursive:true,force:true});}
 });
+
+test('bind probe closes a stale browser connection before waiting for listener shutdown',async()=>{
+  const port=await freePort();let client,probe,accepted=false;
+  const createServer=handler=>{
+    probe=net.createServer(handler);const listen=probe.listen.bind(probe);
+    probe.listen=(options,ready)=>{
+      // Hold the listening notification until a real TCP connection is
+      // accepted, reproducing an in-flight browser reconnect at the probe.
+      probe.once('connection',()=>{accepted=true;ready();});
+      return listen(options,()=>{client=net.connect(options.port,options.host);client.on('error',()=>{});});
+    };
+    return probe;
+  };
+  try{
+    await Promise.race([checkPort(port,createServer),new Promise((_,reject)=>setTimeout(()=>reject(new Error('Bind probe retained the stale connection')),1000))]);
+    assert.equal(accepted,true);assert.equal(probe.listening,false);
+  }finally{client?.destroy();if(probe?.listening)await new Promise(resolve=>probe.close(resolve));}
+});
+
+test('automatic crash recovery retries a transient occupied port within its original budget',async()=>{
+  const {spawn}=require('node:child_process');let spawned=0,interference,blocked=0;
+  const manager=supervisor({crashLimit:3,retryDelay:()=>25,spawnFn:(...args)=>{spawned++;return spawn(...args);}});
+  const options={port:await freePort(),dataDir:os.tmpdir()};
+  try{
+    await manager.start(options);const old=manager.child;
+    const recovered=once(manager,'ready');
+    manager.on('status',event=>{if(event.detail.startsWith('Recovery is waiting')){blocked++;interference.close();}});
+    old.once('exit',()=>{interference=net.createServer(socket=>socket.destroy());interference.listen(options.port,'127.0.0.1');});
+    old.kill();
+    await Promise.race([recovered,new Promise((_,reject)=>setTimeout(()=>reject(new Error('Transient port prevented bounded recovery')),5000))]);
+    assert.equal(blocked,1);assert.equal(spawned,2);assert.equal(manager.ready,true);
+    assert.notEqual(manager.child.pid,old.pid);assert.equal(manager.retries.length,2);
+  }finally{await manager.stop();if(interference?.listening)await new Promise(resolve=>interference.close(resolve));}
+});
+
+test('persistent foreign listener exhausts bounded recovery without spawning or attaching',async()=>{
+  const {spawn}=require('node:child_process');let spawned=0,interference,blocked=0;
+  const manager=supervisor({crashLimit:3,retryDelay:()=>25,spawnFn:(...args)=>{spawned++;return spawn(...args);}});
+  const options={port:await freePort(),dataDir:os.tmpdir()};
+  try{
+    await manager.start(options);
+    const stopped=new Promise(resolve=>manager.on('status',event=>{if(event.detail.startsWith('Recovery is waiting'))blocked++;if(event.phase==='STOPPED')resolve(event);}));
+    manager.child.once('exit',()=>{interference=net.createServer(socket=>socket.destroy());interference.listen(options.port,'127.0.0.1');});
+    manager.child.kill();
+    const result=await Promise.race([stopped,new Promise((_,reject)=>setTimeout(()=>reject(new Error('Foreign listener recovery did not stop')),5000))]);
+    assert.match(result.detail,/repeated failures/);assert.equal(blocked,3);assert.equal(spawned,1);
+    assert.equal(interference.listening,true);assert.equal(manager.ready,false);assert.equal(manager.child,null);assert.equal(manager.retries.length,3);
+  }finally{await manager.stop();if(interference?.listening)await new Promise(resolve=>interference.close(resolve));}
+});
+
+test('an operational child error retains ownership until actual process exit',async()=>{
+  const manager=supervisor();const options={port:await freePort(),dataDir:os.tmpdir()};
+  try{
+    await manager.start(options);const child=manager.child;
+    const failure=new Error('Engineering failed kill fixture');failure.code='EPERM';child.emit('error',failure);child.emit('error',failure);
+    assert.doesNotThrow(()=>process.kill(child.pid,0));assert.equal(manager.child,child);
+    await manager.start(options);assert.equal(manager.child,child);
+    await manager.stop();assert.equal(child.exitCode,0);assert.equal(manager.child,null);
+  }finally{await manager.stop();}
+});
+
+test('stale child exit and error callbacks cannot demote a newer owner',async()=>{
+  const manager=supervisor();const options={port:await freePort(),dataDir:os.tmpdir()};
+  try{
+    await manager.start(options);const old=manager.child;
+    const oldExit=old.listeners('exit')[0],oldError=old.listeners('error')[0];
+    await manager.stop();await manager.start(options);const current=manager.child,health=manager.health;
+    oldExit(9);oldError(new Error('Engineering stale callback fixture'));
+    assert.equal(manager.child,current);assert.equal(manager.ready,true);assert.equal(manager.health,health);assert.equal(manager.timer,null);
+  }finally{await manager.stop();}
+});

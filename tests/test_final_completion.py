@@ -47,7 +47,34 @@ async def test_safe_errors_include_codes_never_provider_secret(monkeypatch):
         with pytest.raises(BrokerError) as e:await reader.request('GET','https://api.kraken.com/test')
         assert e.value.public()[1]['code']==code and 'SECRET' not in str(e.value.public())
 
-def quote(price=100):return {'symbol':'SOLUSD','price':price,'bid':price-.01,'ask':price+.01,'observed_at':time.time(),'source':'MOCK_ENGINEERING_ONLY'}
+# VT_COMPLETION_QUOTE_CLOCK_V1_BEGIN
+_completion_last_quote_time = None
+
+@pytest.fixture(autouse=True)
+def _reset_completion_quote_clock():
+    """Reset only this test module's synthetic observation sequence."""
+    global _completion_last_quote_time
+    _completion_last_quote_time = None
+    yield
+    _completion_last_quote_time = None
+
+
+def quote(price=100, *, stamp=None):
+    """Different synthetic events need distinct times, even on a coarse clock.
+
+    Explicit stamps are preserved for duplicate/out-of-order rejection tests.
+    Never apply this test-data sequencing to real provider observations.
+    """
+    global _completion_last_quote_time
+    if stamp is None:
+        now = time.time()
+        stamp = now if _completion_last_quote_time is None else max(
+            now, _completion_last_quote_time + 0.0001
+        )
+        _completion_last_quote_time = stamp
+    return {'symbol':'SOLUSD','price':price,'bid':price-.01,'ask':price+.01,
+            'observed_at':stamp,'source':'MOCK_ENGINEERING_ONLY'}
+# VT_COMPLETION_QUOTE_CLOCK_V1_END
 def votes():return [dict(agent_id=i,decision='approve',approved=True) for i in range(1,7)]
 def setup():return {'valid':True,'side':'buy','entry':100,'stop_loss':95,'take_profit':112,'setup_id':'engineering-sweep-one','timestamp':time.time()}
 
@@ -109,21 +136,22 @@ async def test_integrated_real_strategy_six_votes_paper_exit_and_restart(tmp_pat
     for i,r in enumerate(high):r['timestamp']=start+i*3600
     for i,r in enumerate(low):r['timestamp']=start+21000+i*300
     class Feed:
-        async def quote(self,market,symbol):return quote(102.8)
+        async def quote(self,market,symbol):return {**quote(102.8),'timestamp':time.time(),'timestamp_verified':True}
         async def candles(self,market,symbol,timeframe,count):return high if timeframe=='1h' else low
     class Model:
         configured=True
         calls=0
         def __init__(self,config):pass
-        async def infer(self,role,context):
+        async def infer(self,role,context,*,budget=None):
+            from council_fixture import reply
             Model.calls+=1
             assert context['execution_mode']=='PAPER_SIMULATION'
-            return {'decision':'approve','confidence':.8,'reason':'Synthetic engineering fixture meets measured rules','evidence_keys':['strategy']}
-    runtime=Runtime(tmp_path/'runtime');runtime.paper.configure({'enabled':True});monkeypatch.setattr(runtime,'market_service',lambda:Feed());monkeypatch.setattr(module,'ModelProvider',Model)
+            return reply(context)
+    runtime=Runtime(tmp_path/'runtime');runtime.store.set('backtest:crypto:SOLUSD',{'edge_established':True,'source':'SYNTHETIC_TEST'});runtime.paper.configure({'enabled':True});monkeypatch.setattr(runtime,'market_service',lambda:Feed());monkeypatch.setattr(module,'ModelProvider',Model)
     async def no_live(*a,**k):raise AssertionError('Paper simulation must never call a live gateway')
     monkeypatch.setattr(runtime.gateway,'execute',no_live)
     report=await runtime.scan({'market':'crypto','symbol':'SOLUSD','timeframe':'5m'})
-    assert report['strategy']['valid'] and len(report['agents'])==6 and Model.calls==6
+    assert report['strategy']['valid'] and len(report['agents'])==6 and Model.calls==8
     state=runtime.paper.state();assert len(state['positions'])==1
     position=state['positions'][0];runtime.paper.mark('crypto','SOLUSD',quote(position['target']+1))
     recovered=Runtime(tmp_path/'runtime').paper.state()
@@ -175,3 +203,54 @@ def test_research_view_never_initializes_missing_or_unrelated_databases(tmp_path
     before=path.read_bytes();monkeypatch.setenv('VT_RESEARCH30_DB_PATH',str(path))
     r=snapshot(tmp_path);assert r['status']=='JOURNAL_UNREADABLE' and 'SENSITIVE_FIXTURE' not in json.dumps(r)
     assert before==path.read_bytes()
+
+# VT_COMPLETION_QUOTE_REGRESSIONS_V1_BEGIN
+
+def test_completion_quote_sequence_when_clock_does_not_advance(monkeypatch):
+    import sys
+    fixed = time.time()
+    # Replace this module's reference, not the process-wide time.time function.
+    monkeypatch.setattr(sys.modules[__name__], 'time', NS(time=lambda: fixed))
+    samples = [quote(100 + i / 100) for i in range(100)]
+    stamps = [q['observed_at'] for q in samples]
+    assert stamps[0] == fixed
+    assert all(a < b for a, b in zip(stamps, stamps[1:]))
+    assert stamps[-1] - fixed < 0.02
+    assert quote(101, stamp=fixed)['observed_at'] == fixed
+    assert quote(99, stamp=fixed - 1)['observed_at'] == fixed - 1
+
+
+def test_completion_stop_loss_with_frozen_clock(tmp_path, monkeypatch):
+    import sys
+    import vtcore.paper as paper_module
+    real_time = time
+    fixed = real_time.time()
+    class FrozenClock:
+        def time(self): return fixed
+        def __getattr__(self, name): return getattr(real_time, name)
+    clock = FrozenClock()
+    monkeypatch.setattr(sys.modules[__name__], 'time', clock)
+    monkeypatch.setattr(paper_module, 'time', clock)
+    # Run the original test and all its assertions with repeating clock reads.
+    test_paper_stops_and_manual_close_remain_simulated(tmp_path)
+
+
+def test_completion_same_stamp_different_price_still_rejected(tmp_path):
+    engine = PaperEngine(tmp_path / 'duplicate-check.sqlite')
+    engine.configure({'enabled': True})
+    tick = quote()
+    order = engine.prepare(setup(), tick, 'crypto', 'SOLUSD')
+    trade = engine.submit(order, votes(), tick)
+    before = engine.state()
+    conflicting = quote(94, stamp=tick['observed_at'])
+    with pytest.raises(PaperError, match='Paper quote changed at an already processed timestamp'):
+        engine.mark('crypto', 'SOLUSD', conflicting)
+    after = engine.state()
+    assert after['positions'] == before['positions']
+    assert after['history'] == before['history']
+    assert after['balance'] == before['balance']
+    assert after['equity_curve'] == before['equity_curve']
+    # A genuinely newer observation may close the same simulated position.
+    assert engine.mark('crypto', 'SOLUSD', quote(94)) == [trade['id']]
+    assert engine.state()['history'][0]['reason'] == 'stop_loss'
+# VT_COMPLETION_QUOTE_REGRESSIONS_V1_END

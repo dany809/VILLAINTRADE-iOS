@@ -167,7 +167,7 @@ async def test_research_candidate_runs_existing_strategy_six_agents_and_paper(tm
     with service.db_connect(path) as db:db.execute('INSERT INTO research19_profiles VALUES(?,?,?,?,?)',(MINT,'TEST_ONLY','Creator meme claim',json.dumps([{'url':'https://example.invalid'}]),START))
     q=evidence(now);study.insert(q,now=now);thesis=service.record_thesis(path,MINT,q,now)
     assert thesis['classification']=='STRONG THESIS'
-    runtime=Runtime(tmp_path/'app');runtime.store.set('research19_path',str(path));runtime.paper.configure({'enabled':True})
+    runtime=Runtime(tmp_path/'app');runtime.store.set('backtest:crypto:'+MINT,{'edge_established':True,'source':'SYNTHETIC_TEST'});runtime.store.set('research19_path',str(path));runtime.paper.configure({'enabled':True})
     runtime.research19._paper_watchlist();watch=runtime.store.get('watchlist')[0]
     assert watch['source']=='research30' and watch['symbol']==MINT
     high,low=runpy.run_path('tests/test_final_strategy.py')['complete_setup']()
@@ -175,19 +175,20 @@ async def test_research_candidate_runs_existing_strategy_six_agents_and_paper(tm
     for i,r in enumerate(high):r['timestamp']=start+i*3600
     for i,r in enumerate(low):r['timestamp']=start+21000+i*300
     class Feed:
-        async def quote(self,*a):return {'symbol':MINT,'price':102.8,'bid':102.79,'ask':102.81,'observed_at':time.time(),'source':'MOCK_ENGINEERING_ONLY'}
+        async def quote(self,*a):return {'timestamp':time.time(),'timestamp_verified':True,'symbol':MINT,'price':102.8,'bid':102.79,'ask':102.81,'observed_at':time.time(),'source':'MOCK_ENGINEERING_ONLY'}
         async def candles(self,market,symbol,timeframe,count):return high if timeframe=='1h' else low
     class Model:
         calls=0
         def __init__(self,config):pass
-        async def infer(self,role,context):
-            assert context['research30']['mint']==MINT and context['execution_mode']=='PAPER_SIMULATION'
+        async def infer(self,role,context,*,budget=None):
+            from council_fixture import reply
+            assert context['asset']['symbol']==MINT and context['execution_mode']=='PAPER_SIMULATION'
             Model.calls+=1
-            return {'decision':'approve','confidence':.7,'reason':'Synthetic engineering setup has measured confluence','evidence_keys':['strategy','research30']}
+            return reply(context)
     monkeypatch.setattr(runtime,'market_service',lambda:Feed());monkeypatch.setattr(runtime_module,'ModelProvider',Model)
     async def no_live(*a,**k):raise AssertionError('Research-to-paper must never call a live gateway')
     monkeypatch.setattr(runtime.gateway,'execute',no_live)
-    result=await runtime.scan(watch);assert result['strategy']['valid'] and Model.calls==6
+    result=await runtime.scan(watch);assert result['strategy']['valid'] and Model.calls==8
     position=runtime.paper.state()['positions'][0];assert position['order']['research30']['mint']==MINT
     runtime.paper.mark('crypto',MINT,{'price':position['target']+1,'observed_at':time.time(),'source':'MOCK_ENGINEERING_ONLY'})
     recovered=Runtime(tmp_path/'app');assert recovered.paper.state()['history'][0]['order']['research30']['classification']=='STRONG THESIS'

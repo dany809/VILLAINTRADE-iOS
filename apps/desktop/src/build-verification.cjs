@@ -1,5 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const releaseInputs=require('../../../packaging/release-input-policy.json');
+function referenceMedia(name){const parts=name.replace(/\\/g,'/').toLowerCase().split('/');return releaseInputs.excluded_media_suffixes.includes(path.posix.extname(parts.at(-1)))||parts.some(part=>releaseInputs.excluded_reference_directories.some(value=>part===value.toLowerCase()));}
 function digest(file){return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');}
 function contained(root,name){
   if(typeof name!=='string'||!name||path.isAbsolute(name))throw new Error('Backend manifest contains an invalid path.');
@@ -26,6 +28,7 @@ function verifyBackendManifest({manifest,backend,sourceRoot,windowsBuild}){
   for(const [mapping,root,label] of [[manifest.files,backend,'payload'],[manifest.source_inputs,sourceRoot,'source']]){
     if(!mapping||typeof mapping!=='object'||Array.isArray(mapping)||!Object.keys(mapping).length)throw new Error('Backend '+label+' manifest is empty. Rebuild it.');
     for(const [name,expected]of Object.entries(mapping)){
+      if(referenceMedia(name))throw new Error('Reference media is forbidden in the release '+label+': '+name);
       const file=contained(root,name);
       if(!/^[a-f0-9]{64}$/.test(expected)||!fs.existsSync(file)||!fs.statSync(file).isFile()||digest(file)!==expected)throw new Error('Backend '+label+' integrity verification failed: '+name+'. Rebuild the backend from the current sources.');
     }

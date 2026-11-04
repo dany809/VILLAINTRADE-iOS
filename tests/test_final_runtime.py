@@ -25,7 +25,13 @@ def strategy(valid=True):
 class BrokerStub:
     instances = []
     def __init__(self, **credentials):
+        from vtcore.mt5_time import MT5MarketClock
         self.credentials = credentials
+        clock = (MT5MarketClock.from_setting(credentials['time_policy']) if 'time_policy' in credentials
+                 else MT5MarketClock(credentials.get('market_timestamp_basis', 'utc')))
+        self.market_timestamp_basis = clock.basis
+        self.time_policy = clock.setting
+        self.history_time_policy = credentials.get('history_time_policy', 'utc')
         self.closed = False
         self.calls = []
         self.failure = False
@@ -43,7 +49,7 @@ class BrokerStub:
         return []
 
     async def quote(self, market, symbol):
-        return {"source": "MOCK_BROKER_TEST_ONLY", "timestamp": time.time(), "symbol": symbol, "bid": 1.0999, "ask": 1.1, "executable": True}
+        return {"source": "MOCK_BROKER_TEST_ONLY", "timestamp": time.time(), "timestamp_verified": True, "symbol": symbol, "bid": 1.0999, "ask": 1.1, "executable": True}
 
     async def history(self):
         return []
@@ -97,9 +103,10 @@ class ModelStub:
     def __init__(self):
         self.contexts = []
         self.decision = "approve"
-    async def infer(self, role, context):
+    async def infer(self, role, context, *, budget=None):
         self.contexts.append(copy.deepcopy(context))
-        return {"decision": self.decision, "confidence": .9, "reason": "Engineering mock only", "evidence_keys": ["strategy"]}
+        from council_fixture import reply
+        return reply(context,self.decision)
 
 
 @pytest.fixture
@@ -118,6 +125,7 @@ def pipeline(tmp_path, monkeypatch):
     runtime.market_service = lambda: market
     model = ModelStub()
     monkeypatch.setattr(module, "ModelProvider", lambda cfg: model)
+    runtime.store.set("backtest:forex:EUR_USD", {"edge_established": True, "source": "SYNTHETIC_TEST"})
     result = strategy()
     monkeypatch.setattr(module, "analyze_strategy", lambda high, low, cfg: copy.deepcopy(result))
     return runtime, market, model, result
@@ -327,8 +335,8 @@ async def test_historical_memory_is_compacted_before_model_context(pipeline):
     runtime.store.set("backtest:forex:EUR_USD", report)
     runtime.store.remember("forex", "EUR_USD", {"historical_backtest": report})
     await runtime.scan(WATCH)
-    assert "trades" not in model.contexts[0]["historical_research"]["out_of_sample"]
-    assert "trades" not in model.contexts[0]["memory"][0]["report"]["historical_backtest"]["out_of_sample"]
+    assert not any(e["path"].endswith(".trades") or ".trades." in e["path"] for e in model.contexts[0]["evidence"])
+    assert not any("trades" in json.dumps(m) for m in model.contexts[0]["prior_memory_not_current_evidence"])
 
 
 @pytest.mark.asyncio

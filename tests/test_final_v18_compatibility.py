@@ -14,7 +14,9 @@ def test_classic_warroom_ui_replaces_plain_audit_cards_without_disturbing_v11():
     html = (ROOT / 'public' / 'final.html').read_text(encoding='utf-8')
     script = (ROOT / 'public' / 'assets' / 'final.js').read_text(encoding='utf-8')
     css = (ROOT / 'public' / 'assets' / 'vt-warroom-v18.css').read_text(encoding='utf-8')
-    assert 'THE <em>WAR ROOM.</em>' in html
+    assert 'AI AGENTS / WAR ROOM' in html
+    assert 'data-page="warroom"' not in html
+    assert 'council-workspace.css' in html
     assert 'SHARED COUNCIL BOARD' in html and 'vt-council-roster' in html
     assert 'data-wr-view="discussion"' in html and 'data-wr-view="audit"' in html
     assert 'wrGroup(' in script and 'cooldown' in script
@@ -64,16 +66,16 @@ async def test_single_agent_research_uses_one_model_call_and_never_approves(tmp_
             CountingProvider.last = self
         def cooldown_info(self):
             return {'active': False, 'remaining_seconds':0}
-        async def infer(self, prompt, context):
+        async def infer(self, prompt, context, *, budget=None):
             self.calls.append((prompt, context))
-            return {'decision':'approve','confidence':.9,'reason':'Provider proposal is only research', 'evidence_keys':['strategy']}
+            return {'answer':'Provider proposal is only research','evidence_refs':[], 'limitations':[]}
     monkeypatch.setattr(module, 'ModelProvider', CountingProvider)
     runtime=Runtime(tmp_path)
     await runtime.discuss('Do we have evidence?', agent='Bravo')
     assert len(CountingProvider.last.calls) == 1
-    events=runtime.store.events(10)
+    events=[e for e in runtime.store.events(20) if e['kind']=='council_result']
     assert len(events)==1
     result=events[0]['payload']
-    assert result['name']=='Strategy Analyst'
-    assert result['approved'] is False and result['decision']=='abstain'
+    assert result['agent']=='Bravo'
+    assert result['execution_authorized'] is False and result['verdict'] is None
     assert runtime.store.verify_journal()

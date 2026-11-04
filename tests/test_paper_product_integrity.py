@@ -9,9 +9,24 @@ import pytest
 from vtcore.paper import PaperEngine, PaperError
 
 
+_fixture_clock = threading.local()
+
+@pytest.fixture(autouse=True)
+def isolated_observation_clock():
+    _fixture_clock.last = 0.
+    yield
+    _fixture_clock.last = 0.
+
 def observed(price=100., stamp=None, **changes):
+    # Windows clock reads can repeat; distinct synthetic observations advance.
+    # An explicit stamp is kept exactly, including deliberate conflict fixtures.
+    if stamp is None:
+        now = time.time()
+        previous = getattr(_fixture_clock, 'last', 0.)
+        stamp = max(now, previous + 0.0001) if abs(now - previous) < 1 else now
+        _fixture_clock.last = stamp
     return dict(price=price,bid=price-.1,ask=price+.1,
-                observed_at=time.time() if stamp is None else stamp,
+                observed_at=stamp,
                 source='SYNTHETIC_TEST_ONLY',symbol='FIXTURE',**changes)
 
 

@@ -55,6 +55,18 @@ jobs:
               assert run['status']=='completed' and run['conclusion']=='success', 'Native workflow has not passed'
               assert run['repository']['full_name']=='dany809/VILLAINTRADE-iOS' and run['repository']['private'] is True
           PY
+          # Pytest 9.1 counts successful unittest subtests in suite totals but
+          # does not emit additional testcase nodes. Corroborate those counts
+          # using the original authenticated job log, never an inferred delta.
+          VT_WINDOWS_JOB=$(python - <<'PY'
+          import json
+          jobs=json.load(open('release/evidence/windows-jobs.json'))['jobs']
+          matches=[j for j in jobs if j['name']=='windows' and j['conclusion']=='success']
+          assert len(matches)==1, 'Expected one successful native Windows job'
+          print(matches[0]['id'])
+          PY
+          )
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$VT_WINDOWS_JOB/logs" > release/evidence/windows-backend-job.log
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
@@ -81,6 +93,7 @@ jobs:
             --windows-run release/evidence/windows-run.json \
             --windows-jobs release/evidence/windows-jobs.json \
             --windows-artifacts release/evidence/windows \
+            --windows-backend-log release/evidence/windows-backend-job.log \
             --ios-run release/evidence/ios-run.json \
             --ios-jobs release/evidence/ios-jobs.json \
             --source-zip release/VILLAINTRADE-FINAL-SOURCE.zip \

@@ -64,8 +64,15 @@ jobs:
         working-directory: apps/mobile
         run: |
           npm ci
+          if ($LASTEXITCODE -ne 0) { throw 'Mobile dependency installation failed.' }
+          npm run test:dependencies
+          if ($LASTEXITCODE -ne 0) { throw 'Mobile dependency compatibility checks failed.' }
           npm test -- --run --reporter=default --reporter=junit --outputFile.junit=../../mobile-unit-tests.xml
+          if ($LASTEXITCODE -ne 0) { throw 'Mobile regression tests failed.' }
           npm run build
+          if ($LASTEXITCODE -ne 0) { throw 'Mobile production build failed.' }
+      - name: Terminal indicator regression tests
+        run: node --test tests/test_terminal_indicators.cjs
       - name: Backend regression suite
         run: python -m pytest -q tests research30/tests warroom/tests research30_resilient/tests --junitxml=windows-backend-tests.xml
       - name: Audit complete mobile dependency graph
@@ -82,6 +89,7 @@ jobs:
         working-directory: apps/desktop
         run: |
           npm ci
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop dependency installation failed.' }
           node --test --test-reporter=spec --test-reporter=junit --test-reporter-destination=stdout --test-reporter-destination=../../desktop-unit-tests.xml test/*.test.cjs
       - name: Audit complete desktop dependency graph
         working-directory: apps/desktop

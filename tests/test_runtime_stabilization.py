@@ -160,6 +160,10 @@ async def test_stopping_ai_keeps_existing_account_monitor_and_is_idempotent(tmp_
 class BrokerFixture:
     instances=[]
     def __init__(self,**credentials):
+        from vtcore.mt5_time import MT5MarketClock
+        self.market_timestamp_basis = credentials.get('market_timestamp_basis', 'utc')
+        self.history_time_policy = credentials.get('history_time_policy', 'utc')
+        self.time_policy = MT5MarketClock(self.market_timestamp_basis).setting
         self.identity='engineering-account-'+str(len(self.instances)+1)
         self.closed=False
         self.read_cancelled=False

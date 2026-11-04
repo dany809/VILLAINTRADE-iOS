@@ -15,6 +15,7 @@ import subprocess
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+RELEASE_INPUT_POLICY = json.loads((ROOT / 'packaging/release-input-policy.json').read_text())
 GENERATED_PREFIXES = ('backups/', 'previews/', 'apps/desktop/dist/',
     'packaging/backend/build/', 'packaging/backend/build-info/', 'packaging/backend/dist/',
     'apps/mobile/dist/', 'apps/mobile/build/', 'apps/mobile/public/icons/',
@@ -44,6 +45,9 @@ def private_path(name: str) -> bool:
 
 def include_path(name: str) -> bool:
     if private_path(name): return False
+    p = PurePosixPath(name)
+    if p.suffix.lower() in RELEASE_INPUT_POLICY['excluded_media_suffixes']: return False
+    if any(part.lower() in {value.lower() for value in RELEASE_INPUT_POLICY['excluded_reference_directories']} for part in p.parts): return False
     if name in REQUIRED_HISTORICAL: return True
     if name.startswith(GENERATED_PREFIXES): return False
     p = PurePosixPath(name)
@@ -93,7 +97,8 @@ def export(root: Path, output: Path, ref: str = 'HEAD'):
     required = {'backend_host.py', 'final_app.py', 'vtcore/runtime.py', 'vtcore/brokers.py',
         'apps/desktop/package.json', 'apps/mobile/ios/App/App.xcodeproj/project.pbxproj',
         'apps/mobile/src/style.css', 'scripts/Build-Windows.ps1', 'tests/test_backend_host.py',
-        'tests/test_ecosystem_packaging.py', 'package_ecosystem.py', 'STAGE23_BACKEND_HASHES.txt'}
+        'tests/test_ecosystem_packaging.py', 'package_ecosystem.py', 'STAGE23_BACKEND_HASHES.txt',
+        'packaging/release-input-policy.json'}
     # Native source checksums are retained; no simulated regeneration.
     present = {name for name, _, _ in records}
     if not required <= present:
@@ -105,7 +110,7 @@ def export(root: Path, output: Path, ref: str = 'HEAD'):
         ('SOURCE-COMMIT.txt', (commit + '\n').encode(), '100644'),
         ('FILES_SHA256.json', json.dumps(manifest, indent=2, sort_keys=True).encode(), '100644'),
         ('SOURCE_EXPORT_NOTES.txt', ('This archive is source at commit ' + commit + '.\n'
-            'No private runtime data, keys, broker accounts or signed installation artifacts are included.\n'
+            'No private runtime data, keys, broker accounts, reference video/frames or signed installation artifacts are included.\n'
             'Existing runtime modules, historical preservation hash fixture and ALL regression test sources remain.\n'
             'Generated mobile output must be rebuilt with npm ci and npm run build; iOS uses npm run ios:sync.\n'
             'Excluded generated/history paths: ' + str(len(excluded)) + '\n').encode(), '100644')]

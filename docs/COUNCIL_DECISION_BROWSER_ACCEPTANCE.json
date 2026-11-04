@@ -1,0 +1,19 @@
+{
+  "platform": "linux",
+  "dom_bridge_fixture": true,
+  "synthetic_model_and_data": true,
+  "checks": [
+    "Original six V11 worlds and one unified Agents navigation preserved",
+    "One compact WAIT card; full evidence and discussion hidden by default",
+    "Why performs authenticated detail retrieval and shows six specialist positions",
+    "Drawer exposes actual persisted targeted question, response, revision and references",
+    "Periodic journal refresh preserves the open explanation instead of collapsing it",
+    "No document horizontal overflow at 1920,1440,1024,390 pixels",
+    "Untrusted model/asset text is rendered as text, not executable HTML",
+    "A verdict expires locally even without another backend refresh",
+    "Opening explanations performs no authorization, proposal or order request",
+    "Decision details reject unauthenticated access",
+    "Lock clears private decisions and cached drawer DOM"
+  ],
+  "browser_errors": []
+}
