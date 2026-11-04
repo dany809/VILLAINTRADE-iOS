@@ -374,7 +374,7 @@ def verify_source_compatibility(checkout, windows_commit, final_commit, ios_comm
     changes=git(checkout,'diff','--name-only',windows_commit,final_commit).decode().splitlines()
     permitted=lambda name: name.startswith(('docs/','.github/scripts/')) or bool(re.fullmatch(r'\.github/workflows/publish-[^/]+\.ya?ml',name))
     require(all(permitted(name) for name in changes), 'Final source contains untested application changes after Windows build')
-    changed_ios=git(checkout,'diff','--name-only',ios_commit,final_commit,'--','apps/mobile','assets/branding','public/assets/plotly-vt.bundle.min.js').decode().splitlines()
+    changed_ios=git(checkout,'diff','--name-only',ios_commit,final_commit,'--','apps/mobile','assets/branding','public/assets/plotly-vt.bundle.min.js','public/assets/cinematic').decode().splitlines()
     require(not changed_ios, 'Final mobile/branding source differs from the successful iOS build')
     return {'windows_runtime_unchanged':True,'ios_source_unchanged':True,'post_build_delivery_only_paths':changes}
 

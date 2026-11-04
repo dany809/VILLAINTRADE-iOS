@@ -394,6 +394,18 @@ def test_ios_older_build_cannot_cover_different_mobile_source(source_repo):
         gate.verify_source_compatibility(repo,changed,changed,first)
 
 
+
+@pytest.mark.parametrize('name', ['public/assets/cinematic/penthouse-dusk.webp',
+                                'public/assets/cinematic/future-scene.webp'])
+def test_ios_older_build_cannot_cover_changed_shared_cinematic_asset(source_repo,name):
+    repo,first=source_repo
+    path=repo/name;path.parent.mkdir(parents=True,exist_ok=True)
+    path.write_bytes(b'changed canonical scene fixture')
+    changed=commit(repo,'Fixture changed shared mobile scene')
+    with pytest.raises(ValueError,match='mobile/branding source differs'):
+        gate.verify_source_compatibility(repo,changed,changed,first)
+
+
 def test_node_official_direct_junit_format_checks_actual_cases(tmp_path):
     path=tmp_path/'node.xml'
     path.write_text('<testsuites><testcase name="actual_node_test"/></testsuites>')

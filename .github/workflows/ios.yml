@@ -6,12 +6,15 @@ on:
       - 'apps/mobile/**'
       - 'assets/branding/**'
       - 'public/assets/plotly-vt.bundle.min.js'
+      - 'public/assets/cinematic/**'
       - '.github/workflows/ios.yml'
   pull_request:
     paths:
       - 'apps/mobile/**'
       - 'assets/branding/**'
       - '.github/workflows/ios.yml'
+      - 'public/assets/plotly-vt.bundle.min.js'
+      - 'public/assets/cinematic/**'
 permissions:
   contents: read
 jobs:

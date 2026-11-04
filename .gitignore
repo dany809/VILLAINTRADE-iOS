@@ -37,3 +37,6 @@ apps/mobile/ios/App/App/public/
 apps/mobile/ios/App/App/capacitor.config.json
 
 previous-installer/
+
+# Synced canonical scene, regenerated during mobile build.
+/apps/mobile/public/cinematic/
