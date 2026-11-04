@@ -73,7 +73,7 @@ This is the reconciled cinematic release from the newest source available to thi
 
 | Verification | Evidence | Result |
 |---|---|---|
-| Windows backend | Actual Windows runner, isolated fixtures | {windows['backend']['tests']} passed; zero failures/errors/skips |
+| Windows backend | Actual Windows runner, isolated fixtures | {windows['backend']['tests']} passed plus {windows['backend'].get('subtests_passed',0)} subtests; zero failures/errors/skips |
 | Desktop unit | Actual Windows runner JUnit | {windows['desktop_tests']['tests']} passed |
 | Mobile web | Actual Windows runner JUnit + production build | {windows['mobile_tests']['tests']} passed |
 | Frozen backend | Actual exe/native SDK import, restart/crash, parent exit, writer lock | Passed |
@@ -87,6 +87,8 @@ Windows run: {windows_url}
 
 iOS run: {ios_url}
 
+The replacement macOS run `41857500225` was canceled before compilation because hosted runners were unavailable. The successful iOS run above is reused only after the strict gate verifies byte-identical mobile/branding/shared-chart source. Its IPA remains unsigned and requires owner signing.
+
 Runtime commit: `{verification['windows_source_commit']}`.
 Source commit: `{verification['source']['source_commit']}`.
 iOS commit: `{verification['ios_source_commit']}`.
@@ -94,6 +96,8 @@ Backend identity: `{windows['build_identity']['build_id']}`.
 Installer signing: **{windows['authenticode_status']}**.
 
 The gate independently compares frozen input hashes with delivered source, validates successful native job steps, rejects failed/skipped backend tests, checks installer/IPA bytes and includes all evidence/checksums. Post-build changes, if present, are restricted to delivery tooling/documentation. `FILES-MODIFIED.txt` lists the exact difference from the verified main baseline c0d00fc. `SHA256SUMS.txt` covers every deliverable. `docs/RELEASE_VALIDATION_HISTORY.md` in the source records the earlier rejected Windows candidates and their failures; they are not substituted for the accepted native runs above.
+
+The installed recovery failure in candidate `0b46311` was repaired and the actual installed checks rerun successfully at `e307418`. Publisher `41861336883` subsequently withheld release because pytest 9.1.1 counts successful subtests in its XML aggregate without separate testcase nodes. The delivery-only parser repair validates that exact difference against the original authenticated Windows job log; minimum actual testcase counts and all failure/skip rejection rules remain enforced. No application binary or test assertion was changed for publication.
 
 ## Cinematic integration and preserved repairs
 
