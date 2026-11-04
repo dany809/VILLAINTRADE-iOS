@@ -44,6 +44,17 @@ def test_successful_run_schema_requires_actual_native_job_and_steps():
     run,jobs=run_fixture();assert check_run(run,jobs)==HEAD
 
 
+@pytest.mark.parametrize('label',['macos-15','macos-15-intel','ubuntu-latest','windows-latest'])
+def test_ios_runner_pool_alternatives_still_require_macos(label):
+    run,jobs=run_fixture();run['path']='.github/workflows/ios.yml'
+    jobs['jobs'][0].update(name='simulator',labels=[label])
+    args=(run,jobs,REPO,'.github/workflows/ios.yml',{'simulator':('macos-15',gate.WINDOWS_STEPS)})
+    if label.startswith('macos-15'):
+        assert gate.verify_run(*args)==HEAD
+    else:
+        with pytest.raises(ValueError,match='Wrong native runner platform'):gate.verify_run(*args)
+
+
 @pytest.mark.parametrize('mutation',[
     lambda r,j:r.update(conclusion='failure'), lambda r,j:r.update(status='in_progress'),
     lambda r,j:r.update(path='.github/workflows/fake.yml'),

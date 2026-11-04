@@ -1,6 +1,14 @@
 name: iOS native build and tests
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Supported macOS runner pool (Intel avoids ARM pool shortages)
+        type: choice
+        default: macos-15-intel
+        options:
+          - macos-15-intel
+          - macos-15
   push:
     paths:
       - 'apps/mobile/**'
@@ -17,9 +25,12 @@ on:
       - 'public/assets/cinematic/**'
 permissions:
   contents: read
+concurrency:
+  group: ios-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
 jobs:
   simulator:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -58,7 +69,7 @@ jobs:
 
   unsigned_device_ipa:
     name: Build unsigned arm64 iPhone IPA for owner signing
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
