@@ -130,9 +130,6 @@ body.cinematic-mobile {
 .cinematic-mobile .hero .button { font-size: 11px; padding: 11px; }
 .cinematic-mobile .orbit { border-color: #d7d6db40; }
 .cinematic-mobile .orbit:after { border-color: #e3d6cb22; }
-.cinematic-mobile .login-art { height: 122px; margin: -6px 0 12px; }
-.cinematic-mobile .login-art .planet { width: 82px; height: 82px; }
-.cinematic-mobile .login-art .orbit { width: 140px; height: 140px; }
 .cinematic-mobile .login-panel { background: #30343bd6; padding: 24px 20px; }
 .cinematic-mobile .login-panel h2 { font-size: 21px; letter-spacing: -.5px; }
 .cinematic-mobile .login-panel .section-head { flex-direction: column; gap: 6px; margin-bottom: 21px; }
@@ -273,8 +270,6 @@ body.cinematic-mobile {
   .cinematic-mobile main { padding: 34px 28px; }
   .cinematic-mobile .topbar { padding-left: max(28px, calc((100vw - 680px)/2)); padding-right: max(28px, calc((100vw - 680px)/2)); }
   .cinematic-mobile .status-banner { max-width: 684px; margin-left: auto; margin-right: auto; }
-  .cinematic-mobile .login-art { height: 150px; }
-  .cinematic-mobile .login-art .planet { width: 103px; height: 103px; }
   .cinematic-mobile .login-panel { max-width: 470px; }
   .cinematic-mobile .hero h2 { font-size: 39px; }
   .cinematic-mobile .metric strong { font-size: 21px; }

@@ -119,6 +119,10 @@ def run(dist: Path, output: Path):
 
             page.goto(origin, wait_until='networkidle')
             expect(page.locator('#login-form')).to_be_visible()
+            expect(page.locator('.planet,.orbit,.orbit-dot')).to_have_count(0)
+            mobile_version = json.loads((ROOT / 'apps/mobile/package.json').read_text())['version']
+            expect(page.locator('.mobile-edition')).to_have_text('Mobile ' + mobile_version + ' · Cinematic')
+            checks.append('Opening login screen has no decorative planet and identifies the current mobile version')
             assert page.locator('body').evaluate('(el) => el.classList.contains("cinematic-mobile")')
             image_path = dist / 'cinematic/penthouse-dusk.webp'
             assert image_path.is_file()
@@ -164,6 +168,8 @@ def run(dist: Path, output: Path):
                     go(section)
                     assert page.evaluate('() => document.documentElement.scrollWidth <= innerWidth'), f'Overflow: {section}/{width}'
                     assert page.locator('#content h1').is_visible()
+                    if section not in ('agents', 'warroom'):
+                        expect(page.locator('.planet,.orbit,.orbit-dot')).to_have_count(0)
                     bad_fonts = page.locator('input:not([type=checkbox]),select,textarea').evaluate_all('(els) => els.filter(e => parseFloat(getComputedStyle(e).fontSize)<16).map(e=>e.id)')
                     assert not bad_fonts, f'iOS focus zoom risk: {section}/{width}/{bad_fonts}'
                     short_controls = page.locator('.bottom-nav button,.segmented button,.chart-tools button').evaluate_all(
@@ -180,6 +186,10 @@ def run(dist: Path, output: Path):
                 page.locator(f'[data-agent="{index}"]').click()
                 expect(page.locator(f'[data-agent="{index}"]')).to_have_attribute('aria-pressed', 'true')
             checks.append('All six distinct agent planets and selected specialist controls work')
+            page.emulate_media(reduced_motion='reduce')
+            assert page.locator('.agent-card .planet').evaluate_all('(els) => els.map(el => getComputedStyle(el).animationName)') == ['none'] * 6
+            checks.append('Reduced-motion setting disables animation on all six specialist planets')
+            page.emulate_media(reduced_motion='no-preference')
             go('warroom')
             expect(page.locator('#content')).to_contain_text('no model response was generated')
             page.locator('#chat-message').fill(private_marker)
@@ -238,10 +248,8 @@ def run(dist: Path, output: Path):
             expect(page.locator('#login-form')).to_be_visible()
             assert private_marker not in page.locator('body').inner_text()
             assert page.locator('.agent-message,.thesis,#market-chart').count() == 0
+            expect(page.locator('.planet,.orbit,.orbit-dot')).to_have_count(0)
             checks.append('Confirmed logout removes private discussions, research, charts and authenticated views')
-            page.emulate_media(reduced_motion='reduce')
-            assert page.locator('.planet').first.evaluate('(el) => getComputedStyle(el).animationName') == 'none'
-            checks.append('Reduced-motion setting disables planetary animation')
             assert not errors, errors
             checks.append('No uncaught JavaScript errors in production bundle')
             browser.close()
