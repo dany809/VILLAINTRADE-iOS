@@ -1,6 +1,7 @@
 /* Compact, informational decisions. No execution endpoint is called by this module. */
 (()=>{'use strict';
  const cards=new Map();
+ let expirations=new WeakMap();
  const el=(tag,cls,text)=>{const e=document.createElement(tag);e.className=cls||'';if(text!=null)e.textContent=String(text);return e;};
  const date=t=>Number.isFinite(Number(t))?new Date(Number(t)*1000).toISOString().replace('T',' ').replace(/\.\d+Z$/,' UTC'):'Unavailable';
  const block=(title,text)=>{const s=el('section','council-why-section');s.append(el('h4','',title),el('p','',text||'Not supplied'));return s;};
@@ -61,9 +62,11 @@
   if(expired)card.append(el('p','council-state-warning','Historical result. Refresh the analysis before relying on it.'));
   else if(result.status!=='complete')card.append(el('p','council-state-warning',result.reason||'The council is incomplete.'));
   card.append(panel);
-  const expire=()=>{if(question||result.verdict==='UNAVAILABLE'||!(Number(result.valid_until)<=Date.now()/1000))return;verdict.textContent='STALE';verdict.dataset.verdict='STALE';let warning=card.querySelector('.council-state-warning');if(!warning){warning=el('p','council-state-warning');card.insertBefore(warning,panel);}warning.textContent='Historical result. Refresh the analysis before relying on it.';};
-  cards.set(result.run_id,{key:cacheKey,card,expire});if(cards.size>40)cards.delete(cards.keys().next().value);return card;
+  const expire=()=>{if(question||result.verdict==='UNAVAILABLE'||verdict.dataset.verdict==='STALE'||!(Number(result.valid_until)<=Date.now()/1000))return;verdict.textContent='STALE';verdict.dataset.verdict='STALE';let warning=card.querySelector('.council-state-warning');if(!warning){warning=el('p','council-state-warning');card.insertBefore(warning,panel);}warning.textContent='Historical result. Refresh the analysis before relying on it.';};
+  expirations.set(card,expire);cards.set(result.run_id,{key:cacheKey,card,expire});if(cards.size>40)cards.delete(cards.keys().next().value);return card;
  }
- setInterval(()=>{for(const entry of cards.values())if(entry.card.isConnected)entry.expire();},1000);
- window.VT_COUNCIL_UI=Object.freeze({render,detailsView,clear:()=>cards.clear()});
+ // Reuse is capped at 40 cards; expiry must cover every connected decision.
+ // Weak tracking retains no detached DOM after the reuse cache releases it.
+ setInterval(()=>{for(const card of document.querySelectorAll('.council-decision-card'))expirations.get(card)?.();},1000);
+ window.VT_COUNCIL_UI=Object.freeze({render,detailsView,clear:()=>{cards.clear();expirations=new WeakMap();}});
 })();

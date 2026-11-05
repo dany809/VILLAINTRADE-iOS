@@ -44,6 +44,17 @@ def test_successful_run_schema_requires_actual_native_job_and_steps():
     run,jobs=run_fixture();assert check_run(run,jobs)==HEAD
 
 
+@pytest.mark.parametrize('label',['macos-15','macos-15-intel','ubuntu-latest','windows-latest'])
+def test_ios_runner_pool_alternatives_still_require_macos(label):
+    run,jobs=run_fixture();run['path']='.github/workflows/ios.yml'
+    jobs['jobs'][0].update(name='simulator',labels=[label])
+    args=(run,jobs,REPO,'.github/workflows/ios.yml',{'simulator':('macos-15',gate.WINDOWS_STEPS)})
+    if label.startswith('macos-15'):
+        assert gate.verify_run(*args)==HEAD
+    else:
+        with pytest.raises(ValueError,match='Wrong native runner platform'):gate.verify_run(*args)
+
+
 @pytest.mark.parametrize('mutation',[
     lambda r,j:r.update(conclusion='failure'), lambda r,j:r.update(status='in_progress'),
     lambda r,j:r.update(path='.github/workflows/fake.yml'),
@@ -92,6 +103,16 @@ def backend_log(path,summary='772 passed, 1 warning, 6 subtests passed in 12.34s
         '2026-11-04T15:01:00.0000000Z '+summary+'\n'
         '2026-11-04T15:01:01.0000000Z ##[group]Run python scripts/build-backend.py\n'
         '2026-11-04T15:01:02.0000000Z 16 passed, 1 warning in 5.35s\n')
+
+
+def test_backend_job_log_accepts_exact_stdout_capture_without_weakening_command_identity(tmp_path):
+    path=tmp_path/'job.log';backend_log(path)
+    original=path.read_text()
+    path.write_text(original.replace(BACKEND_LOG_MARKER, BACKEND_LOG_MARKER+' | Tee-Object -FilePath windows-backend-output.txt'))
+    assert gate.backend_summary_from_log(path)=={'tests':772,'subtests_passed':6}
+    path.write_text(original.replace(BACKEND_LOG_MARKER, BACKEND_LOG_MARKER+' | unknown-wrapper'))
+    with pytest.raises(ValueError,match='Missing or ambiguous backend regression'):
+        gate.backend_summary_from_log(path)
 
 
 def subtest_junit(path,count=772,subtests=6,child=''):
@@ -390,6 +411,18 @@ def test_ios_older_build_cannot_cover_different_mobile_source(source_repo):
     repo,first=source_repo
     (repo/'apps/mobile/src/style.css').write_text('fixture changed mobile source')
     changed=commit(repo,'Fixture changed mobile source')
+    with pytest.raises(ValueError,match='mobile/branding source differs'):
+        gate.verify_source_compatibility(repo,changed,changed,first)
+
+
+
+@pytest.mark.parametrize('name', ['public/assets/cinematic/penthouse-dusk.webp',
+                                'public/assets/cinematic/future-scene.webp'])
+def test_ios_older_build_cannot_cover_changed_shared_cinematic_asset(source_repo,name):
+    repo,first=source_repo
+    path=repo/name;path.parent.mkdir(parents=True,exist_ok=True)
+    path.write_bytes(b'changed canonical scene fixture')
+    changed=commit(repo,'Fixture changed shared mobile scene')
     with pytest.raises(ValueError,match='mobile/branding source differs'):
         gate.verify_source_compatibility(repo,changed,changed,first)
 

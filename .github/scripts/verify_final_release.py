@@ -122,7 +122,8 @@ def verify_run(run, jobs, repository, workflow, required_jobs):
         job=found[0]
         require(job.get('run_id')==run['id'] and job.get('status')=='completed'
                 and job.get('conclusion')=='success', 'Required native job was not successful: '+name)
-        require(runner in job.get('labels',[]), 'Wrong native runner platform: '+name)
+        allowed_runners=('macos-15','macos-15-intel') if runner=='macos-15' else (runner,)
+        require(any(label in job.get('labels',[]) for label in allowed_runners), 'Wrong native runner platform: '+name)
         for step_name in required_steps:
             steps=[s for s in job.get('steps',[]) if s.get('name')==step_name]
             require(len(steps)==1 and steps[0].get('status')=='completed'
@@ -145,7 +146,11 @@ def backend_summary_from_log(path):
         lines.append(re.sub(r'^\d{4}-\d{2}-\d{2}T\S+\s+', '', line).strip())
     marker=('##[group]Run python -m pytest -q tests research30/tests warroom/tests '
             'research30_resilient/tests --junitxml=windows-backend-tests.xml')
-    starts=[i for i,line in enumerate(lines) if line==marker]
+    # Direct same-runner publication retains pytest stdout with Tee-Object.
+    # Both exact commands run the identical full regression suite; arbitrary
+    # wrappers or other commands are still rejected by this job-log parser.
+    markers={marker, marker+' | Tee-Object -FilePath windows-backend-output.txt'}
+    starts=[i for i,line in enumerate(lines) if line in markers]
     require(len(starts)==1, 'Missing or ambiguous backend regression job-log step')
     start=starts[0]+1
     end=next((i for i in range(start,len(lines)) if lines[i].startswith('##[group]Run ')),len(lines))
@@ -374,7 +379,7 @@ def verify_source_compatibility(checkout, windows_commit, final_commit, ios_comm
     changes=git(checkout,'diff','--name-only',windows_commit,final_commit).decode().splitlines()
     permitted=lambda name: name.startswith(('docs/','.github/scripts/')) or bool(re.fullmatch(r'\.github/workflows/publish-[^/]+\.ya?ml',name))
     require(all(permitted(name) for name in changes), 'Final source contains untested application changes after Windows build')
-    changed_ios=git(checkout,'diff','--name-only',ios_commit,final_commit,'--','apps/mobile','assets/branding','public/assets/plotly-vt.bundle.min.js').decode().splitlines()
+    changed_ios=git(checkout,'diff','--name-only',ios_commit,final_commit,'--','apps/mobile','assets/branding','public/assets/plotly-vt.bundle.min.js','public/assets/cinematic').decode().splitlines()
     require(not changed_ios, 'Final mobile/branding source differs from the successful iOS build')
     return {'windows_runtime_unchanged':True,'ios_source_unchanged':True,'post_build_delivery_only_paths':changes}
 
