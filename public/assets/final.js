@@ -7,6 +7,7 @@ const descriptions=['Analyzes verified pricing, liquidity, volatility, volume, s
 let token=sessionStorage.getItem('vt_session')||'', state={}, setupNeeded=false, selectedAgent=0, selectedMarket='crypto', currentPage='command', approvalId=null, lastCandles=[], toastTimer, refreshing=false, chartQuote=null, sessionTwoFactor=false, marketLoading=false;
 const desktop=window.villaintradeDesktop;
 let rememberedAvailable=false, marketGeneration=0, sessionGeneration=0, researchChart=null, brokerClockDirty=false;
+let marketController=null, warroomGeneration=0, warroomPending=false, brokerClockGeneration=0, accountGeneration=0;
 const apiRequests=new Set();
 const walletControl=window.VT_WALLET?.create({api,refresh,toast,getState:()=>state});
 const symbols={crypto:'SOLUSD',forex:'EUR_USD',gold:'XAU_USD',stocks:''};
@@ -18,10 +19,12 @@ function price(v){if(v===null||v===undefined||v===''||!Number.isFinite(Number(v)
 function utc(v){if(!v)return '—';let n=v;if(typeof n==='number')n=n<1e12?n*1000:n;const d=new Date(n);return Number.isFinite(d.getTime())?d.toISOString().replace('T',' ').replace('.000Z',' UTC'):String(v);}
 function message(value){if(typeof value==='string')return value;if(!value)return '';return JSON.stringify(value,null,2);}
 function toast(msg,error=false){clearTimeout(toastTimer);const el=$('toast');el.textContent=String(msg);el.classList.toggle('error',error);el.hidden=false;toastTimer=setTimeout(()=>el.hidden=true,error?9500:5000);}
-async function api(path,{method='GET',body,auth=true}={}){
+async function api(path,{method='GET',body,auth=true,signal}={}){
  const requestToken=token,requestGeneration=sessionGeneration,headers={Accept:'application/json'},controller=new AbortController();apiRequests.add(controller);
  if(body!==undefined)headers['Content-Type']='application/json';
  if(auth&&requestToken)headers.Authorization='Bearer '+requestToken;
+ const forwardAbort=()=>controller.abort();
+ signal?.addEventListener('abort',forwardAbort,{once:true});if(signal?.aborted)controller.abort();
  const timeout=setTimeout(()=>controller.abort(),method==='GET'?45000:180000);
  let response,data;
  try{
@@ -30,15 +33,20 @@ async function api(path,{method='GET',body,auth=true}={}){
   if(data===null||typeof data!=='object')throw new Error('Backend returned an invalid response.');
  }catch(e){
   if(requestGeneration!==sessionGeneration){const stale=new Error('Session changed; the earlier response was discarded.');stale.stale=true;throw stale;}
+  if(e.name==='AbortError'&&signal?.aborted){const stale=new Error('Superseded market request discarded.');stale.stale=true;throw stale;}
   if(e.name==='AbortError')throw new Error(method==='GET'?'Request timed out. Check connection diagnostics.':'Request timed out; its outcome is unconfirmed. Refresh the current state before retrying.');
   if(e instanceof TypeError)throw new Error('Local backend unreachable. Open Desktop settings and check the managed backend.');
   throw e;
- }finally{clearTimeout(timeout);apiRequests.delete(controller);}
+ }finally{clearTimeout(timeout);signal?.removeEventListener('abort',forwardAbort);apiRequests.delete(controller);}
  if(requestGeneration!==sessionGeneration||(auth&&requestToken!==token)){const error=new Error('Session changed; the earlier response was discarded.');error.stale=true;throw error;}
  if(!response.ok){
   if(response.status===401&&auth){invalidateSession();showLogin();}
   const detail=data.detail||data.error||data.message||response.statusText;
   const err=new Error((typeof detail==='string'?detail:JSON.stringify(detail))+(data.hint?' '+data.hint:''));err.data=data;err.status=response.status;throw err;
+ }
+ if(method==='POST'&&(path==='/accounts/connect'||path==='/accounts/disconnect')){
+  accountGeneration++;brokerClockGeneration++;cancelMarketRequest();clearMarket();
+  state.account={};state.positions=[];state.connection={provider:body?.provider||null,health:path.endsWith('/disconnect')?'disconnected':'refreshing'};renderState();
  }
  return data;
 }
@@ -48,7 +56,7 @@ document.querySelectorAll('[data-page],[data-goto]').forEach(b=>b.addEventListen
 function hideEnrollment(){$('totp-enrollment').hidden=true;text('totp-secret','');$('totp-uri').removeAttribute('href');}
 function invalidateSession(){
  // One boundary for expiry, logout, authenticator changes and explicit revocation.
- sessionGeneration++;marketGeneration++;for(const controller of apiRequests)controller.abort();apiRequests.clear();
+ sessionGeneration++;cancelMarketRequest();warroomGeneration++;warroomPending=false;for(const controller of apiRequests)controller.abort();apiRequests.clear();
  void walletControl?.cancel?.();token='';state={};sessionTwoFactor=false;refreshing=false;marketLoading=false;approvalId=null;brokerClockDirty=false;
  sessionStorage.removeItem('vt_session');window.VT_COUNCIL_UI?.clear();hideEnrollment();warroomEvents=[];researchState={};researchSelection.clear();researchLoading=false;
  for(const id of ['research-health','research-gaps-summary','research-ai-summary','research-gaps','research-comparison','research-theses','research-evidence','research-ai','research-outcome-result','research30-result','backtest-result','token-results','mint-risk-result','services-diagnostic','feed-diagnostics','sessions-list','warroom-feed','approval-summary','ai-diagnostic'])$(id)?.replaceChildren();
@@ -94,10 +102,16 @@ function renderFeed(id,events){const root=$(id);root.replaceChildren();if(!event
 function renderState(){const health=state.health||{},account=state.account||{},proposals=asArray(state.proposals),performance=state.performance||{};text('metric-agents',token?(health.monitoring?asArray(state.agents).filter(a=>['ready','analyzing','monitoring'].includes(a.status)).length+' / 6':'0 / 6'):'—');text('metric-equity',account.stale?'—':fmt(account.equity??account.NAV));text('metric-account-source',account.stale?'Snapshot is stale · reconnect for live equity':account.source||'No verified account connected');text('metric-proposals',token?proposals.filter(p=>['pending','pending_approval','ready','proposed','awaiting_user'].includes(p.state||p.status||'pending')).length:'—');text('metric-pnl',fmt(performance.realized_net_pnl));text('footer-status',health.last_cycle?'Last analysis '+utc(health.last_cycle):'No verified cycle recorded');const notice=$('global-notice');notice.hidden=false;const incident=health.emergency_engaged===true;notice.classList.toggle('error',incident||Boolean(health.system_fault));notice.textContent=incident?'EMERGENCY STOP ACTIVE · '+(health.emergency_reason||'Explicit intervention blocks new entries.'):health.system_fault?'SYSTEM FAULT · '+(state.connection?.error||'Audit or unreconciled execution requires attention.'):health.error||('LIVE EXECUTION LOCKED · '+(health.monitoring?'Agent monitoring operational':'Read-only monitoring available')+' · '+(health.paper_enabled?'Paper trading enabled':'Paper trading disabled'));const marketRoot=$('market-overview');marketRoot.replaceChildren();for(const [market,label,sym]of [['crypto','Crypto / Solana','◎'],['forex','Forex','↔'],['gold','Gold / XAU','◇'],['stocks','Stocks / CFDs','▥']]){const data=state.markets?.[market]||{},row=node('div','market-row'),copy=node('div');copy.append(node('strong','',label),node('small','',data.symbol||data.source||'Provider connection required'));row.append(node('span','market-icon',sym),copy,node('span','market-state',data.status||(data.quote?.source?(data.quote.executable?'EXECUTABLE QUOTE':'SOURCE OBSERVATION'):'NO VERIFIED FEED')));const openMarket=()=>{setMarket(market);goto('markets');};row.setAttribute('role','button');row.tabIndex=0;row.setAttribute('aria-label','Open '+label);row.addEventListener('click',openMarket);row.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();openMarket();}});marketRoot.append(row);}renderAgents();renderAccount();walletControl?.render();renderProposals();renderFeed('system-feed',asArray(state.audit||state.events||state.warroom));renderFeed('audit-history',asArray(state.audit||state.events||state.warroom));table('execution-history',[['Time',r=>utc(r.created||r.created_at||r.timestamp)],['Proposal',r=>r.proposal_id||r.id],['Broker order',r=>r.broker_order_id||r.order_id||r.result?.broker_order_id||r.result?.order_id],['Status',r=>r.state||r.status],['Result',r=>r.message||r.error||r.result?.status||'—']],asArray(state.executions));const metrics=$('performance-metrics');metrics.replaceChildren();for(const [label,value]of [['REALIZED NET PNL',fmt(performance.realized_net_pnl)],['UNREALIZED PNL',fmt(performance.unrealized_pnl)],['DRAWDOWN',performance.drawdown_pct==null?'—':fmt(performance.drawdown_pct)+'%'],['CONFIRMED EXECUTIONS',performance.confirmed_executions??'—']]){const m=node('article','metric');m.append(node('span','',label),node('strong','',value));metrics.append(m);}text('research-status',performance.message?performance.message+'\n'+JSON.stringify(performance.coverage||{},null,2):'No verified evidence of a trading edge has been established.');const sec=$('security-state');sec.replaceChildren(node('p','field-help','Session: '+(token?'authenticated':'locked')+' · Two-factor: '+((state.auth?.two_factor??state.security?.two_factor??sessionTwoFactor)?'verified for this session':'not verified for this session')+' · Emergency intervention: '+(health.emergency_engaged?'ENGAGED':'none')+' · Live execution: locked'));if(currentPage==='agents')renderWarroom(state.warroom||[]);renderPaper();window.VT_CINEMATIC?.render(state);}
 async function refresh(){
  if(refreshing===token||!token)return;
- const session=token;refreshing=session;
- try{const incoming=await api('/state');if(session!==token)return;state=incoming;syncBrokerClock();renderState();const h=$('connection-health');h.className='pill healthy';h.replaceChildren(node('i'),document.createTextNode('LOCAL BACKEND ONLINE'));}
+ const session=token,roomGeneration=warroomGeneration,roomWasPending=warroomPending,clockGeneration=brokerClockGeneration,accountVersion=accountGeneration;refreshing=session;
+ try{const incoming=await api('/state');if(session!==token||accountVersion!==accountGeneration)return;
+ // State polls must not replace a newer explicit council result or clock save.
+ if(roomGeneration!==warroomGeneration||roomWasPending||warroomPending)incoming.warroom=warroomEvents;
+ if(clockGeneration!==brokerClockGeneration&&state.connection)incoming.connection={...incoming.connection,market_timestamp_basis:state.connection.market_timestamp_basis};
+ state=incoming;syncBrokerClock();renderState();const h=$('connection-health');h.className='pill healthy';h.replaceChildren(node('i'),document.createTextNode('LOCAL BACKEND ONLINE'));}
  catch(e){if(e.stale||session!==token)return;const h=$('connection-health');h.className='pill failed';h.replaceChildren(node('i'),document.createTextNode(e.status===401?'SESSION EXPIRED':'BACKEND UNAVAILABLE'));text('footer-status',e.message);throw e;}
- finally{if(refreshing===session)refreshing=false;}
+ finally{if(refreshing===session)refreshing=false;
+  if(session===token&&accountVersion!==accountGeneration)void refresh().catch(()=>{});
+ }
 }
 $('refresh').addEventListener('click',()=>action($('refresh'),refresh));
 $('start-agents').addEventListener('click',()=>action($('start-agents'),async()=>{const symbol=$('market-symbol').value.trim()||symbols[selectedMarket];if(!symbol){goto('markets');toast('Enter a verified Solana pool address or select Forex / Gold before starting the council.',true);return;}await api('/agents/start',{method:'POST',body:{market:selectedMarket,symbol,timeframe:['1m','5m','15m'].includes($('market-timeframe').value)?$('market-timeframe').value:'5m'}});toast('Monitoring activated (lower-timeframe scan). Account data is shared with all six agents.');await refresh();}));
@@ -183,7 +197,18 @@ function renderWarroom(entries){
  if(wasNearBottom)root.scrollTop=root.scrollHeight;
  updateWarroomHealth();
 }
-async function loadWarroom(){if(!token)return;try{const [data,config]=await Promise.all([api('/warroom'),api('/settings/ai')]);text('wr-provider-name',(config.provider||'unknown').toUpperCase()+' / '+(config.model||'—'));if(config.cooldown){state.health=state.health||{};state.health.ai_cooldown=config.cooldown;}renderWarroom(data.messages||data.warroom||data);}catch(e){toast(e.message,true);}}
+async function loadWarroom(){
+ if(!token)return;
+ const generation=++warroomGeneration;warroomPending=true;
+ try{
+  const [data,config]=await Promise.all([api('/warroom'),api('/settings/ai')]);
+  if(generation!==warroomGeneration)return;
+  text('wr-provider-name',(config.provider||'unknown').toUpperCase()+' / '+(config.model||'—'));
+  if(config.cooldown){state.health=state.health||{};state.health.ai_cooldown=config.cooldown;}
+  state.warroom=data.messages||data.warroom||data;renderWarroom(state.warroom);
+ }catch(e){if(!e.stale&&generation===warroomGeneration)toast(e.message,true);}
+ finally{if(generation===warroomGeneration)warroomPending=false;}
+}
 $('council-start-monitoring').addEventListener('click',()=>$('start-agents').click());
 $('council-ask-selected').addEventListener('click',()=>{$('warroom-agent').value=names[selectedAgent];$('warroom-agent').dispatchEvent(new Event('change'));$('warroom-message').focus();});
 $('warroom-message').addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();$('warroom-message-form').requestSubmit($('warroom-message-form').querySelector('button[type=submit]'));}});
@@ -230,28 +255,30 @@ async function loadSessions(){if(!token)return;try{const result=await api('/auth
 $('sessions-refresh').addEventListener('click',()=>action($('sessions-refresh'),loadSessions));
 $('sessions-revoke-all').addEventListener('click',()=>action($('sessions-revoke-all'),async()=>{await api('/auth/sessions/revoke',{method:'POST',body:{}});invalidateSession();showLogin();toast('All sessions revoked.');}));
 $('connect-phantom').addEventListener('click',()=>action($('connect-phantom'),()=>walletControl.open()));
-function setMarket(market){marketGeneration++;marketLoading=false;if($('market-symbol').value.trim())symbols[selectedMarket]=$('market-symbol').value.trim();selectedMarket=market;$('market-symbol').value=symbols[market];$('market-symbol').placeholder=market==='crypto'?'Solana GeckoTerminal pool address':market==='gold'?'XAU_USD':market==='stocks'?'Exact broker stock symbol, e.g. select Intel in Market Watch':'EUR_USD';document.querySelectorAll('[data-market]').forEach(b=>{b.classList.toggle('selected',b.dataset.market===market);b.setAttribute('aria-selected',String(b.dataset.market===market));});clearMarket();}
+function cancelMarketRequest(){marketGeneration++;marketLoading=false;marketController?.abort();marketController=null;}
+function setMarket(market){cancelMarketRequest();if($('market-symbol').value.trim())symbols[selectedMarket]=$('market-symbol').value.trim();selectedMarket=market;$('market-symbol').value=symbols[market];$('market-symbol').placeholder=market==='crypto'?'Solana GeckoTerminal pool address':market==='gold'?'XAU_USD':market==='stocks'?'Exact broker stock symbol, e.g. select Intel in Market Watch':'EUR_USD';document.querySelectorAll('[data-market]').forEach(b=>{b.classList.toggle('selected',b.dataset.market===market);b.setAttribute('aria-selected',String(b.dataset.market===market));});clearMarket();}
 document.querySelectorAll('[data-market]').forEach(b=>b.addEventListener('click',()=>setMarket(b.dataset.market)));
 function marketClockNote(record){if(!['hfm_server','hfm_server_eu'].includes(record?.timestamp_basis))return '';const offset=record.timestamp_offset_seconds;return ' · UTC interpreted from HFM server time'+(typeof offset==='number'&&Number.isFinite(offset)?' (raw server offset '+(offset>=0?'+':'')+(offset/3600)+'h; user configured)':' (user configured)');}
-function clearMarket(resetAlert=true){if(resetAlert)window.VT_PRO_CHART?.resetAlert?.();researchChart=null;lastCandles=[];chartQuote=null;for(const id of ['quote-price','quote-bid','quote-ask','quote-spread','quote-time'])text(id,'—');text('quote-symbol','NO FEED LOADED');text('market-source','Source: not connected');text('chart-status','Load timestamped provider candles for this environment.');$('chart-status').hidden=false;drawChart();}
+function clearMarket(resetAlert=true){showClockReview([]);if(resetAlert)window.VT_PRO_CHART?.resetAlert?.();researchChart=null;lastCandles=[];chartQuote=null;for(const id of ['quote-price','quote-bid','quote-ask','quote-spread','quote-time'])text(id,'—');text('quote-symbol','NO FEED LOADED');text('market-source','Source: not connected');text('chart-status','Load timestamped provider candles for this environment.');$('chart-status').hidden=false;drawChart();}
 $('market-form').addEventListener('submit',e=>{e.preventDefault();action(e.submitter,loadMarket);});
 async function loadMarket(){
- if(marketLoading)return;marketLoading=true;const generation=++marketGeneration,market=selectedMarket;
+ if(marketLoading)return;marketLoading=true;const generation=++marketGeneration,market=selectedMarket,controller=new AbortController();marketController=controller;
  try{
   const symbol=$('market-symbol').value.trim(),timeframe=$('market-timeframe').value;
   if(!symbol)throw new Error('Enter the exact provider instrument, or load the broker catalog.');
   symbols[selectedMarket]=symbol;researchChart=null;
   const query='?symbol='+encodeURIComponent(symbol)+'&timeframe='+encodeURIComponent(timeframe);
-  text('feed-diagnostics','Requesting quote and historical/chart candles independently…');
-  const [quoteResult,candleResult]=await Promise.allSettled([api('/markets/'+market+'/quote'+query),api('/markets/'+market+'/chart-candles'+query)]);
+  showClockReview([]);text('feed-diagnostics','Requesting quote and historical/chart candles independently…');
+  const [quoteResult,candleResult]=await Promise.allSettled([api('/markets/'+market+'/quote'+query,{signal:controller.signal}),api('/markets/'+market+'/chart-candles'+query,{signal:controller.signal})]);
   if(generation!==marketGeneration||market!==selectedMarket||symbol!==$('market-symbol').value.trim()||timeframe!==$('market-timeframe').value)return;
-  const errors=[];let historicalNotice='';chartQuote=null;
-  if(quoteResult.status==='fulfilled')chartQuote=quoteResult.value.quote||quoteResult.value;
+  const errors=[];let historicalNotice='',candidateQuote=null;
+  if(quoteResult.status==='fulfilled')candidateQuote=quoteResult.value.quote||quoteResult.value;
   else if(['PRICE_STALE','MARKET_CLOSED'].includes(quoteResult.reason.data?.code)){
-   try{chartQuote=await api('/markets/'+market+'/last-observation?symbol='+encodeURIComponent(symbol));historicalNotice='Last known broker quote — not live or executable. Session closure is not confirmed; check the broker session and terminal connection.';}
+   try{candidateQuote=await api('/markets/'+market+'/last-observation?symbol='+encodeURIComponent(symbol),{signal:controller.signal});historicalNotice='Last known broker quote — not live or executable. Session closure is not confirmed; check the broker session and terminal connection.';}
    catch{historicalNotice='Live quote unavailable or stale. Historical candles are displayed independently. Check the instrument session, terminal connection and timestamp policy.';}
   }else errors.push('Quote: '+quoteResult.reason.message);
-  if(generation!==marketGeneration)return;
+  if(generation!==marketGeneration||market!==selectedMarket||symbol!==$('market-symbol').value.trim()||timeframe!==$('market-timeframe').value)return;
+  chartQuote=candidateQuote;
   if(chartQuote){
    const q=chartQuote,old=q.observation_state==='last_known'||q.display_only;
    text('quote-symbol',(q.provider_symbol||q.symbol||symbol)+(old?' · LAST OBSERVATION — NOT EXECUTABLE':q.executable?' · BROKER QUOTE':' · SOURCE OBSERVATION'));
@@ -267,12 +294,13 @@ async function loadMarket(){
   $('chart-status').hidden=lastCandles.length>0;
   text('chart-status',lastCandles.length?'':errors.join(' · ')||historicalNotice||'No provider candles available.');
   drawChart();text('feed-diagnostics',[historicalNotice,...errors].filter(Boolean).join('\n')||'Provider observations loaded. Forming bars are chart-only; strategy inputs remain completed candles.');
+  showClockReview([quoteResult.status==='rejected'?quoteResult.reason.data:null,candleResult.status==='rejected'?candleResult.reason.data:null]);
   if(errors.length)toast(errors.join(' · '),true);
- }finally{if(generation===marketGeneration)marketLoading=false;}
+ }finally{if(generation===marketGeneration)marketLoading=false;if(marketController===controller)marketController=null;}
 }
-for(const id of ['market-symbol','market-timeframe'])$(id).addEventListener('change',()=>{marketGeneration++;marketLoading=false;clearMarket();});
+for(const id of ['market-symbol','market-timeframe'])$(id).addEventListener('change',()=>{cancelMarketRequest();clearMarket();});
 function drawChart(){if(researchChart&&window.VT_PRO_CHART){window.VT_PRO_CHART.renderResearch(researchChart.points,researchChart.mint);return;}if(window.VT_PRO_CHART){window.VT_PRO_CHART.render(lastCandles,chartQuote,{market:selectedMarket,timeframe:$('market-timeframe').value,positions:[...asArray(state.positions),...asArray(state.paper?.positions)],strategy:state.markets?.[selectedMarket]?.strategy});return;}const canvas=$('market-chart'),rect=canvas.parentElement.getBoundingClientRect(),dpr=Math.min(2,window.devicePixelRatio||1);if(rect.width<2)return;canvas.width=Math.round(rect.width*dpr);canvas.height=Math.round(rect.height*dpr);const g=canvas.getContext('2d');if(!g)return;g.scale(dpr,dpr);const W=rect.width,H=rect.height;g.clearRect(0,0,W,H);if(!lastCandles.length)return;const candles=lastCandles.slice(-120),values=candles.flatMap(c=>[Number(c.low),Number(c.high)]),min=Math.min(...values),max=Math.max(...values),pad=(max-min)*.12||max*.001||1,lo=min-pad,hi=max+pad,left=16,right=78,top=22,bottom=35,w=W-left-right,h=H-top-bottom,y=v=>top+(hi-v)/(hi-lo)*h;g.font='9px Consolas,monospace';g.lineWidth=1;for(let i=0;i<5;i++){const py=top+h*i/4,v=hi-(hi-lo)*i/4;g.strokeStyle='#2d2531';g.beginPath();g.moveTo(left,py);g.lineTo(W-right+8,py);g.stroke();g.fillStyle='#927e99';g.fillText(price(v),W-right+14,py+3);}const step=w/candles.length,bw=Math.max(1,Math.min(9,step*.6));candles.forEach((c,i)=>{const x=left+step*(i+.5),o=Number(c.open),cl=Number(c.close);g.strokeStyle=g.fillStyle=cl>=o?'#9bcbb0':'#dc8b9e';g.beginPath();g.moveTo(x,y(Number(c.high)));g.lineTo(x,y(Number(c.low)));g.stroke();g.fillRect(x-bw/2,Math.min(y(o),y(cl)),bw,Math.max(1,Math.abs(y(o)-y(cl))));});g.fillStyle='#9f879f';const stamps=[0,Math.floor(candles.length/2),candles.length-1];for(const [j,i]of stamps.entries()){const raw=candles[i].timestamp||candles[i].time,ts=utc(raw).replace(' UTC',''),label=ts.slice(5,16),width=g.measureText(label).width;g.fillText(label,j===0?left:j===2?W-right-width:left+w/2-width/2,H-10);}}
-new ResizeObserver(()=>{if(currentPage==='markets')drawChart();}).observe($('market-chart').parentElement);
+new ResizeObserver(()=>{if(currentPage==='markets'){if(window.VT_PRO_CHART)window.VT_PRO_CHART.resize();else drawChart();}}).observe($('market-chart').parentElement);
 $('discover-tokens').addEventListener('click',()=>action($('discover-tokens'),async()=>{const d=await api('/markets/crypto/discover'),pools=d.tokens||d.pools||d.data||d.results||d;const rows=asArray(pools);table('token-results',[['Pool / token',r=>r.name||r.attributes?.name||r.symbol],['Address',r=>r.pool||r.address||r.attributes?.address||r.id],['Liquidity USD',r=>fmt(r.liquidity_usd??r.attributes?.reserve_in_usd)],['Source',r=>r.source||d.source||'GeckoTerminal']],rows);for(const r of rows){const b=node('button','button','Load '+(r.symbol||r.pool));b.onclick=()=>{setMarket('crypto');$('market-symbol').value='pool:'+r.pool;action(b,loadMarket);};$('token-results').append(b);}toast(rows.length+' provider records loaded.');}));
 $('inspect-mint').addEventListener('click',()=>action($('inspect-mint'),async()=>{const mint=$('market-symbol').value.trim();if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint))throw new Error('Enter a Solana token mint address in the instrument field. A Kraken symbol or pool:address cannot be inspected as a mint.');$('mint-risk-result').hidden=false;text('mint-risk-result','Reading official Solana RPC mint metadata…');try{const result=await api('/markets/crypto/token-risk?mint='+encodeURIComponent(mint));text('mint-risk-result',JSON.stringify(result,null,2));}catch(e){text('mint-risk-result','Mint inspection unavailable: '+e.message);throw e;}}));
 async function loadStrategy(){if(!token)return;try{const s=await api('/strategy');if(document.activeElement!==$('strategy-config'))$('strategy-config').value=JSON.stringify(s.config||s.strategy||s,null,2);}catch(e){toast(e.message,true);}}
@@ -280,12 +308,18 @@ $('strategy-form').addEventListener('submit',e=>{e.preventDefault();action(e.sub
 $('backtest-form').addEventListener('submit',e=>{e.preventDefault();action(e.submitter,async()=>{const symbol=$('market-symbol').value.trim()||symbols[selectedMarket];if(!symbol)throw new Error('Select a provider instrument in Markets before researching historical data.');let config;try{config=JSON.parse($('strategy-config').value);}catch(e){throw new Error('Strategy configuration must be valid JSON.');}text('backtest-result','Loading historical provider candles and evaluating chronological research…');try{const result=await api('/research/backtest',{method:'POST',body:{market:selectedMarket,symbol,timeframe:['1m','5m','15m'].includes($('market-timeframe').value)?$('market-timeframe').value:'5m',count:Number($('backtest-count').value),config}});text('backtest-result',JSON.stringify(result,null,2));}catch(e){text('backtest-result','Historical research unavailable: '+e.message);throw e;}});});
 $('ai-form').addEventListener('submit',e=>{e.preventDefault();action(e.submitter,async()=>{const body={provider:$('ai-provider').value,model:$('ai-model').value.trim(),api_key:$('ai-key').value,requests_per_minute:Number($('ai-rpm').value),max_tokens:Number($('ai-tokens').value),scan_interval_seconds:Number($('ai-interval').value)};await api('/settings/ai',{method:'POST',body});$('ai-key').value='';toast('AI provider saved to the encrypted local vault.');await refresh();});});
 function tick(){text('utc-clock',new Date().toISOString().slice(11,19)+' UTC');}tick();setInterval(tick,1000);setInterval(()=>{if(token&&!document.hidden)refresh().catch(()=>{});},10000);
-setInterval(()=>{if(token&&!document.hidden&&currentPage==='markets'&&lastCandles.length&&!marketLoading)loadMarket().catch(e=>toast(e.message,true));},30000);
+setInterval(()=>{if(token&&!document.hidden&&currentPage==='markets'&&lastCandles.length&&!marketLoading&&!researchChart&&!window.VT_PRO_CHART?.autoRefreshEnabled?.())loadMarket().catch(e=>toast(e.message,true));},30000);
 async function boot(){renderState();setMarket('crypto');try{const health=await api('/health',{auth:false});const authStatus=await api('/auth/status',{auth:false});setupNeeded=!authStatus.initialized;const h=$('connection-health');h.className='pill healthy';h.replaceChildren(node('i'),document.createTextNode('LOCAL BACKEND ONLINE'));if(desktop?.get){const native=await desktop.get();rememberedAvailable=Boolean(native.rememberedLogin?.available);$('remember-label').hidden=!rememberedAvailable;text('remember-status',native.rememberedLogin?.reason||'Opt in while signing in to save a protected device credential.');}if(!token&&!setupNeeded&&desktop?.restoreDevice){try{const restored=await desktop.restoreDevice();if(restored.restored&&restored.token){token=restored.token;sessionTwoFactor=false;sessionStorage.setItem('vt_session',token);}}catch(e){text('auth-error','Saved login unavailable. Sign in with your password.');}}if(!token)showLogin();else await refresh();}catch(e){text('connection-health','BACKEND UNAVAILABLE');$('connection-health').className='pill failed';text('auth-error',e.message);setupNeeded=false;showLogin();}}
 // Integrated feed diagnostics, isolated paper controls, and provider connection checks.
 function renderPaper(){const p=state.paper;if(!p){text('paper-summary','Authenticate to inspect the simulated ledger.');$('paper-config').value='';$('paper-open').replaceChildren();$('paper-history').replaceChildren();return;}text('paper-summary','PAPER SIMULATION · '+p.config.currency+' balance '+fmt(p.balance)+' · equity '+fmt(p.equity)+' · realized net '+fmt(p.statistics.realized_net_pnl)+' · '+p.statistics.trades+' closed simulations · '+(p.valuation_state==='current'?'current observed valuation':'STALE / UNVERIFIED VALUATION — new risk blocked'));if(document.activeElement!==$('paper-config'))$('paper-config').value=JSON.stringify(p.config,null,2);table('paper-history',[['Time',r=>utc(r.closed)],['Instrument',r=>r.order.symbol],['Side',r=>r.order.side],['Entry',r=>price(r.entry)],['Exit',r=>price(r.exit)],['Net simulated PnL',r=>fmt(r.net_pnl)],['Reason',r=>r.reason]],p.history||[]);const open=$('paper-open');open.replaceChildren();for(const pos of p.positions||[]){const row=node('div','market-row'),b=node('button','button','Close simulated position');row.append(node('span','',pos.order.symbol+' · '+pos.order.side+' · '+pos.units+' @ '+price(pos.entry)+' · unrealized net '+fmt(pos.unrealized_net_pnl)+' '+p.config.currency+' · '+(pos.valuation_state==='current'?'observed':'stale valuation')),b);b.onclick=()=>action(b,async()=>{await api('/paper/positions/'+pos.id+'/close',{method:'POST'});await refresh();});open.append(row);}}
 $('paper-form').addEventListener('submit',e=>{e.preventDefault();action(e.submitter,async()=>{let config;try{config=JSON.parse($('paper-config').value);}catch{throw new Error('Paper configuration must be valid JSON.');}await api('/paper/config',{method:'PUT',body:config});await refresh();toast(config.enabled?'Paper simulation enabled. No broker orders will be sent.':'New paper orders stopped. Existing simulated positions remain monitored.');});});
-$('feed-check').addEventListener('click',()=>action($('feed-check'),async()=>{text('feed-diagnostics','Checking quote and history separately…');const r=await api('/markets/'+selectedMarket+'/diagnostics?symbol='+encodeURIComponent($('market-symbol').value.trim())+'&timeframe='+encodeURIComponent($('market-timeframe').value));text('feed-diagnostics',JSON.stringify(r,null,2));}));
+$('feed-check').addEventListener('click',()=>action($('feed-check'),async()=>{
+ const generation=marketGeneration,market=selectedMarket,symbol=$('market-symbol').value.trim(),timeframe=$('market-timeframe').value;
+ text('feed-diagnostics','Checking quote and history separately…');
+ const r=await api('/markets/'+market+'/diagnostics?symbol='+encodeURIComponent(symbol)+'&timeframe='+encodeURIComponent(timeframe));
+ if(generation!==marketGeneration||market!==selectedMarket||symbol!==$('market-symbol').value.trim()||timeframe!==$('market-timeframe').value)return;
+ text('feed-diagnostics',JSON.stringify(r,null,2));showClockReview(Object.values(r.checks||{}).map(check=>check.error));
+}));
 $('broker-instruments').addEventListener('click',()=>action($('broker-instruments'),async()=>{const r=await api('/markets/'+selectedMarket+'/instruments');const list=$('broker-symbols');list.replaceChildren();for(const x of r.instruments||[]){const o=node('option');o.value=x.symbol;o.label=x.description||x.symbol;list.append(o);}text('feed-diagnostics','Loaded '+(r.instruments||[]).length+' '+selectedMarket+' instrument suggestions from '+(r.provider||'provider')+'. Select the exact name from the instrument field suggestions, then check quotes and candles separately.');}));
 $('ai-test').addEventListener('click',()=>action($('ai-test'),async()=>{text('ai-diagnostic','Validating saved provider and structured JSON response…');try{const r=await api('/settings/ai/test',{method:'POST'});text('ai-diagnostic',JSON.stringify(r,null,2));}catch(e){text('ai-diagnostic',JSON.stringify(e.data||{detail:e.message},null,2));throw e;}}));
 $('warroom-search').addEventListener('input',()=>renderWarroom(warroomEvents));
@@ -321,10 +355,37 @@ $('research-compare').onclick=()=>table('research-comparison',[['Mint',r=>r.mint
 $('research-outcomes').onclick=()=>action($('research-outcomes'),async()=>text('research-outcome-result',JSON.stringify(await api('/research30/outcomes'),null,2)));
 setInterval(()=>{if(token&&!document.hidden&&currentPage==='research')loadResearch();},10000);
 
-window.VT_PRO_CHART?.bind?.({api,toast,goto,
+function showClockReview(errors){
+ const relevant=errors.find(error=>error?.validation_reason==='timestamp_in_future'&&['utc','hfm_server','hfm_server_eu'].includes(error.timestamp_basis));
+ let panel=$('market-clock-review');
+ if(!relevant){if(panel)panel.hidden=true;return;}
+ if(!panel){
+  panel=node('div','market-clock-review');panel.id='market-clock-review';panel.setAttribute('role','status');
+  const copy=node('p','');copy.id='market-clock-summary';panel.append(copy);
+  const review=node('button','button','Review MT5 timestamp settings');review.type='button';review.id='review-market-clock';
+  review.addEventListener('click',()=>action(review,async()=>{if(!window.VT_PRO_CHART?.openClockSettings)throw new Error('Open Wallet & Brokers to review the connected MT5 timestamp interpretation.');await window.VT_PRO_CHART.openClockSettings();}));
+  panel.append(review);$('feed-diagnostics').insertAdjacentElement('beforebegin',panel);
+ }
+ const labels={utc:'UTC (SDK default)',hfm_server:'HFM calendar',hfm_server_eu:'HFM legacy EU clock'};
+ const skew=typeof relevant.clock_skew_seconds==='number'&&Number.isFinite(relevant.clock_skew_seconds)?' Observed discrepancy: '+fmt(relevant.clock_skew_seconds,2)+' seconds.':'';
+ text('market-clock-summary','MT5 is using '+labels[relevant.timestamp_basis]+'.'+skew+' Review this account’s provider clock interpretation. A synchronized PC and a broker server-time encoding are separate settings; no automatic timestamp shift is applied.');
+ panel.hidden=false;
+}
+async function terminalApi(path,options){
+ const result=await api(path,options);
+ if(path==='/settings/mt5-time'&&options?.method==='PUT'){
+  // A successful explicit clock change supersedes every old-policy request,
+  // including requests for the same instrument and timeframe.
+  brokerClockGeneration++;cancelMarketRequest();clearMarket();
+  const basis={utc:'utc','hfm-server-calendar':'hfm_server','hfm-server-eu':'hfm_server_eu'}[result.market];
+  if(basis){state.connection={...state.connection,market_timestamp_basis:basis};brokerClockDirty=false;syncBrokerClock();}
+ }
+ return result;
+}
+window.VT_PRO_CHART?.bind?.({api:terminalApi,toast,goto,
  getContext:()=>({market:selectedMarket,symbol:$('market-symbol').value.trim(),timeframe:$('market-timeframe').value}),
  isActive:()=>Boolean(token)&&currentPage==='markets',
- load:async(market,symbol,timeframe)=>{if(market!==selectedMarket)setMarket(market);const changed=symbol!==$('market-symbol').value.trim()||timeframe!==$('market-timeframe').value;$('market-symbol').value=symbol;$('market-timeframe').value=timeframe;if(changed){marketGeneration++;marketLoading=false;clearMarket();}await loadMarket();}
+ load:async(market,symbol,timeframe)=>{if(market!==selectedMarket)setMarket(market);const changed=symbol!==$('market-symbol').value.trim()||timeframe!==$('market-timeframe').value;$('market-symbol').value=symbol;$('market-timeframe').value=timeframe;if(changed){cancelMarketRequest();clearMarket();}await loadMarket();}
 });
 boot();
 })();

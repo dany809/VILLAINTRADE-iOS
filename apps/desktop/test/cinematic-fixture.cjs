@@ -16,7 +16,7 @@ async function cinematicFixture(page,{responsive=true,logout=false}={}){
  });
  const names=['Alpha','Bravo','Charlie','Delta','Echo','Foxtrot'],now=Date.now()/1000;
  const start=Math.floor(now/86400)*86400-6*86400;
- let state=structuredClone(snapshot),messages=[],detailsRequests=0;
+ let state=structuredClone(snapshot),messages=[],detailsRequests=0,heldWarroom=null,heldState=null;
  const runId='CINEMATIC_ENGINEERING_FIXTURE',marker='ENGINEERING FIXTURE — NOT LIVE ANALYSIS';
  const result={run_id:runId,mode:'analysis',status:'complete',verdict:'WAIT',asset:{market:'forex',symbol:'FIXTURE_ONLY'},created_at:now,valid_until:now+600,scope:'paper',freshness:'unverified',reason:marker,agents:names.map(name=>({name,stance:'WAIT',summary:marker}))};
  const record={result:{...result,reason:marker+' / Missing measured entry confirmation',counterargument:marker+' / Spread evidence must be refreshed',blockers:['Engineering fixture; not a provider response'],agents:result.agents},snapshot:{evidence:[{path:'fixture.quote',value:'No real price supplied',evidence_ref:'ENGINEERING_ONLY',source:marker,availability:'fixture',event_time:now}]},messages:[{message_ref:'FIXTURE_OBJECTION',sender:'Delta',recipient:'Bravo',kind:'objection',round:1,created_at:now,content:marker+' / Entry evidence is insufficient',evidence_refs:['ENGINEERING_ONLY']},{message_ref:'FIXTURE_REVISION',sender:'Bravo',recipient:'Council',kind:'revision',round:2,created_at:now,content:marker+' / Hold pending verified observation',reply_to:'FIXTURE_OBJECTION',payload:{prior_stance:'BUY',stance:'WAIT'}}]};
@@ -58,6 +58,7 @@ async function cinematicFixture(page,{responsive=true,logout=false}={}){
   const priorMotion=await page.locator('#motion').getAttribute('aria-pressed');await page.locator('#motion').click();
   assert.equal(await page.locator('#motion').getAttribute('aria-pressed'),String(priorMotion!=='true'));await page.locator('#motion').click();
   checks.push('Animation pause toggles and restores the existing accessible motion control');
+  checks.push(...await require('./agent-motion-fixture.cjs').agentMotionFixture(page));
 
   state.warroom=[];await go('command');await refresh();
   assert.equal(await page.locator('#activity-total').innerText(),'0 recorded events');
@@ -71,13 +72,21 @@ async function cinematicFixture(page,{responsive=true,logout=false}={}){
   assert.equal(await page.locator('#cinematic-council-presence button').count(),6);
   assert.equal(await page.locator('#cinematic-council-presence small').first().textContent(),'ready');
   assert.equal(await page.locator('#market-overview .market-row').count(),4);
-  await page.getByRole('button',{name:'Open Delta in the council',exact:true}).click();
+  // Hold the navigation's older response to exercise the installed-build race.
+  await page.route('**/api/final/warroom',route=>{heldWarroom=route;},{times:1});
+  const oldRoomRequested=page.waitForRequest(request=>request.url().endsWith('/api/final/warroom'));
+  await page.getByRole('button',{name:'Open Delta in the council',exact:true}).click();await oldRoomRequested;
   assert.equal(await page.locator('#world-name').innerText(),'Delta');
   checks.push('Dashboard counts actual fixture journal timestamps only, excludes old/future/malformed rows, and navigates six real agent statuses');
 
   messages=[{kind:'council_result',timestamp:now,payload:result}];state.warroom=messages;
   await page.locator('#warroom-refresh').click();
   await page.locator('.council-decision-card').waitFor({state:'visible'});
+  const olderRoomResponse=page.waitForResponse(response=>response.url().endsWith('/api/final/warroom'));
+  await heldWarroom.fulfill({json:{messages:[]}});heldWarroom=null;await (await olderRoomResponse).finished();
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  assert.equal(await page.locator('.council-decision-card').count(),1,'An older navigation response must not erase the newer council result');
+  checks.push('A delayed navigation response cannot overwrite the newer explicitly refreshed council decision');
   for(const verdict of ['WAIT','NO BUY','BUY']){
    result.verdict=verdict;await page.locator('#warroom-refresh').click();
    await page.waitForFunction(expected=>document.querySelector('.council-verdict')?.textContent===expected,verdict);
@@ -95,6 +104,19 @@ async function cinematicFixture(page,{responsive=true,logout=false}={}){
   await why.focus();await page.keyboard.press('Enter');assert.equal(await page.locator('.council-why').isVisible(),false);
   await page.keyboard.press('Enter');assert.equal(detailsRequests,1,'Reopening the same evidence uses the authenticated in-memory record');
   checks.push('Isolated WAIT / NO BUY / BUY records remain one compact result; keyboard Why loads actual endpoint evidence and recorded objections/revisions once');
+
+  // A state poll captured before a newer council request must not clear its result.
+  await page.route('**/api/final/state',route=>{heldState=route;},{times:1});
+  const oldStateRequested=page.waitForRequest(request=>request.url().endsWith('/api/final/state'));
+  await page.locator('#refresh').click();await oldStateRequested;
+  result.verdict='WAIT';messages=[{kind:'council_result',timestamp:now,payload:result}];state.warroom=messages;
+  await page.locator('#warroom-refresh').click();
+  await page.waitForFunction(()=>document.querySelector('.council-verdict')?.textContent==='WAIT');
+  const olderStateResponse=page.waitForResponse(response=>response.url().endsWith('/api/final/state'));
+  await heldState.fulfill({json:{...state,warroom:[]}});heldState=null;await (await olderStateResponse).finished();
+  await page.waitForFunction(()=>!document.getElementById('refresh').disabled);
+  assert.equal(await page.locator('.council-verdict').innerText(),'WAIT','An older state snapshot must not erase the newer council result');
+  checks.push('A delayed state poll cannot overwrite the newer council response');
 
   await go('command');await refresh();
   const icons=await page.evaluate(()=>({navigation:[...document.querySelectorAll('.sidebar .nav')].every(button=>button.querySelector('svg path,svg circle')),inline:document.querySelectorAll('svg.inline-glyph').length,broken:[...document.querySelectorAll('img')].filter(img=>img.complete&&!img.naturalWidth).map(img=>img.getAttribute('src'))}));
@@ -131,6 +153,7 @@ async function cinematicFixture(page,{responsive=true,logout=false}={}){
    checks.push('Actual logout removes activity bars, agent presence, private verdict/evidence and session credential');
   }
  }finally{
+  for(const route of [heldWarroom,heldState])if(route)await route.abort().catch(()=>{});
   await page.unroute('**/api/final/state',stateRoute);await page.unroute('**/api/final/warroom',warroomRoute);await page.unroute('**/api/final/council/decisions/'+runId,detailRoute);
   if(originalViewport&&responsive)await page.setViewportSize(originalViewport);
   if(!logout){await page.evaluate(({agent,search})=>{document.querySelector('#const-stage .node[data-agent="'+agent+'"]')?.click();document.getElementById('warroom-search').value=search;},{agent:originalSelection,search:originalSearch});await go(originalPage||'command');await refresh();}

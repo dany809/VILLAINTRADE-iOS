@@ -165,6 +165,28 @@ class BrokerError(RuntimeError):
             raw = clock.get('provider_timestamp_raw')
             if isinstance(raw, (int, float)) and not isinstance(raw, bool) and math.isfinite(raw) and 0 < raw < 253402300800:
                 value['provider_timestamp_raw'] = float(raw)
+            # A verified MT5 interpretation needs an actionable account-policy
+            # diagnostic, not an assertion that the user's Windows clock is
+            # wrong. Preserve the generic provider error for absent, malformed
+            # or inconsistent provenance; never estimate an offset from age.
+            if (self.code == 'PROVIDER_DATA_INVALID' and self.validation_reason == 'timestamp_in_future'
+                    and self.diagnostic_stage in ('quote_validation', 'candle_validation')
+                    and self.provider_timestamp is not None and self.observed_at is not None
+                    and self.provider_timestamp > self.observed_at + 5
+                    and value.get('timestamp_policy') == expected_policy):
+                try:
+                    metadata = MT5MarketClock(clock['timestamp_basis']).metadata(raw, self.provider_timestamp)
+                except MT5TimeError:
+                    metadata = None
+                if metadata is not None and value.get('timestamp_offset_seconds') == metadata['timestamp_offset_seconds']:
+                    label = {'utc':'UTC', 'hfm_server':'HFM calendar', 'hfm_server_eu':'legacy HFM EU'}[clock['timestamp_basis']]
+                    value['detail'] = 'The MT5 market timestamp is ahead of its UTC observation time under the selected ' + label + ' interpretation.'
+                    next_step = ('Choose HFM compatibility only after confirming this feed uses server time.'
+                                 if clock['timestamp_basis'] == 'utc' else
+                                 'Recheck this feed and the selected profile; do not apply another offset.')
+                    value['hint'] = ('Open chart Tools > Broker timestamp settings, or Brokers > MT5 market timestamp interpretation. '
+                                     'Compare provider_timestamp_raw, provider_timestamp and observed_at in Check feed. '
+                                     + next_step + ' Future-time and stale-price validation remain enforced.')
         return status, value
 class ExecutionUnknown(BrokerError):
     """Submission may have reached provider. Reconcile, never automatically retry."""

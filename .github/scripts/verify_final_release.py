@@ -146,7 +146,11 @@ def backend_summary_from_log(path):
         lines.append(re.sub(r'^\d{4}-\d{2}-\d{2}T\S+\s+', '', line).strip())
     marker=('##[group]Run python -m pytest -q tests research30/tests warroom/tests '
             'research30_resilient/tests --junitxml=windows-backend-tests.xml')
-    starts=[i for i,line in enumerate(lines) if line==marker]
+    # Direct same-runner publication retains pytest stdout with Tee-Object.
+    # Both exact commands run the identical full regression suite; arbitrary
+    # wrappers or other commands are still rejected by this job-log parser.
+    markers={marker, marker+' | Tee-Object -FilePath windows-backend-output.txt'}
+    starts=[i for i,line in enumerate(lines) if line in markers]
     require(len(starts)==1, 'Missing or ambiguous backend regression job-log step')
     start=starts[0]+1
     end=next((i for i in range(start,len(lines)) if lines[i].startswith('##[group]Run ')),len(lines))

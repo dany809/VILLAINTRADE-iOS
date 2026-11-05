@@ -1,6 +1,11 @@
 name: Windows desktop installer
 on:
   workflow_dispatch:
+    inputs:
+      publish_verified_release:
+        description: Publish a private Windows release only after all native and installer checks pass
+        type: boolean
+        default: false
   pull_request:
     branches: ['main']
   push:
@@ -25,6 +30,11 @@ jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 40
+    # The tested installer stays on this runner: direct Release publication does
+    # not require exhausted Actions artifact storage. GH_TOKEN is supplied only
+    # to the guarded publication step and the existing read-only download step.
+    permissions:
+      contents: write
     env:
       PYTHONUTF8: '1'
       VT_ENABLE_LIVE_EXECUTION: 'false'
@@ -74,7 +84,13 @@ jobs:
       - name: Terminal indicator regression tests
         run: node --test tests/test_terminal_indicators.cjs
       - name: Backend regression suite
-        run: python -m pytest -q tests research30/tests warroom/tests research30_resilient/tests --junitxml=windows-backend-tests.xml
+        shell: pwsh
+        run: |
+          python -m pytest -q tests research30/tests warroom/tests research30_resilient/tests --junitxml=windows-backend-tests.xml | Tee-Object -FilePath windows-backend-output.txt
+          $vtPytestExit = $LASTEXITCODE
+          if ($vtPytestExit -ne 0) { exit $vtPytestExit }
+      - name: Release evidence rejection tests
+        run: python -m pytest -q .github/scripts --junitxml=windows-release-gates.xml
       - name: Audit complete mobile dependency graph
         working-directory: apps/mobile
         shell: pwsh
@@ -131,8 +147,38 @@ jobs:
       - name: Install, launch, reinstall and uninstall actual NSIS artifact with isolated data
         shell: pwsh
         run: ./packaging/backend/smoke_windows_installer.ps1 -InstallerPath apps/desktop/dist/VILLAINTRADE-FINAL-Setup.exe -ReportPath docs/WINDOWS_INSTALLER_ACCEPTANCE.json -PreviousInstallerPath previous-installer/VILLAINTRADE-FINAL-Setup.exe
+      - name: Verify and publish the exact private Windows release
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_verified_release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REPOSITORY -ne 'dany809/VILLAINTRADE-iOS') { throw 'Unexpected release repository.' }
+          $vtPrivate = gh api "repos/$env:GITHUB_REPOSITORY" --jq '.private'
+          if ($LASTEXITCODE -ne 0 -or $vtPrivate -ne 'true') { throw 'The release destination must be the existing private repository.' }
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'The release checkout differs from the dispatched source.' }
+          python .github/scripts/assemble_windows_release.py --output release/windows-verified
+          if ($LASTEXITCODE -ne 0) { throw 'Strict Windows release verification failed.' }
+          $vtReport = Get-Content release/windows-verified/WINDOWS-VERIFICATION.json -Raw | ConvertFrom-Json
+          $vtTag = $vtReport.release_tag
+          $vtTags = gh api "repos/$env:GITHUB_REPOSITORY/git/matching-refs/tags/$vtTag" --jq 'length'
+          if ($LASTEXITCODE -ne 0) { throw 'Could not verify the immutable release tag is unused.' }
+          if ($vtTags -ne '0') { throw 'This immutable Windows release tag already exists; its files were not replaced.' }
+          gh release create $vtTag --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --draft --prerelease `
+            --title "VILLAINTRADE Windows — verified build $($env:GITHUB_SHA.Substring(0,7))" `
+            --notes-file release/windows-verified/WINDOWS-RELEASE.md `
+            release/windows-verified/VILLAINTRADE-FINAL-Setup.exe `
+            release/windows-verified/VILLAINTRADE-FINAL-SOURCE.zip `
+            release/windows-verified/VILLAINTRADE-WINDOWS-VERIFICATION.zip `
+            release/windows-verified/WINDOWS-VERIFICATION.json `
+            release/windows-verified/WINDOWS-RELEASE.md `
+            release/windows-verified/SHA256SUMS.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Private Windows release publication failed; no successful download is claimed.' }
+          gh release edit $vtTag --repo $env:GITHUB_REPOSITORY --draft=false
+          if ($LASTEXITCODE -ne 0) { throw 'All verified assets were uploaded, but the release remains a draft.' }
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && (github.event_name != 'workflow_dispatch' || !inputs.publish_verified_release)
         with:
           name: VILLAINTRADE-Windows-build-evidence
           if-no-files-found: error
@@ -142,6 +188,8 @@ jobs:
             apps/desktop/dist/*.yml
             apps/desktop/dist/SHA256SUMS.txt
             windows-backend-tests.xml
+            windows-backend-output.txt
+            windows-release-gates.xml
             desktop-unit-tests.xml
             mobile-unit-tests.xml
             packaging/backend/dist/villaintrade-backend/BUILD-MANIFEST.json
@@ -158,6 +206,7 @@ jobs:
 
   source_export:
     name: Complete tracked source ZIP for Codex
+    if: github.event_name != 'workflow_dispatch' || !inputs.publish_verified_release
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

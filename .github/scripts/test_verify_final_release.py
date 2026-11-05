@@ -105,6 +105,16 @@ def backend_log(path,summary='772 passed, 1 warning, 6 subtests passed in 12.34s
         '2026-11-04T15:01:02.0000000Z 16 passed, 1 warning in 5.35s\n')
 
 
+def test_backend_job_log_accepts_exact_stdout_capture_without_weakening_command_identity(tmp_path):
+    path=tmp_path/'job.log';backend_log(path)
+    original=path.read_text()
+    path.write_text(original.replace(BACKEND_LOG_MARKER, BACKEND_LOG_MARKER+' | Tee-Object -FilePath windows-backend-output.txt'))
+    assert gate.backend_summary_from_log(path)=={'tests':772,'subtests_passed':6}
+    path.write_text(original.replace(BACKEND_LOG_MARKER, BACKEND_LOG_MARKER+' | unknown-wrapper'))
+    with pytest.raises(ValueError,match='Missing or ambiguous backend regression'):
+        gate.backend_summary_from_log(path)
+
+
 def subtest_junit(path,count=772,subtests=6,child=''):
     # Matches pytest9.1's compacted unittest.subTest reporting: no successful
     # subtest nodes, only aggregate count plus the individual parent cases.
