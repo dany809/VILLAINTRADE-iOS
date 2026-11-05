@@ -6,7 +6,7 @@ The Windows chart uses authenticated provider observations. Candles, indicators,
 
 1. Open Markets, choose the market, then select the exact provider instrument. Load broker instruments when you need its exact spelling or suffix.
 2. Load verified market. Quotes and history appear independently as their requests finish. Pending, missing, cached and last-known observations retain their labels; a missing quote does not prevent available history from rendering.
-3. Use the timeframe row to request another provider timeframe. Timeframe availability and history depth depend on the provider. Forming candles are display-only; strategy inputs continue to use completed candles.
+3. Use the seven common timeframes in the toolbar, or More timeframes for the other fourteen. All 21 periods remain available; the selected uncommon period appears in the More label. Provider support and history depth vary. Forming candles are display-only; strategy inputs continue to use completed candles.
 4. Use wheel zoom or drag to pan. Reset view fits the supplied history; Go to latest restores following the newest observations. Focus mode hides the side and bottom panels without deleting studies or drawings; fullscreen is also available.
 5. Choose indicators from the studies control. Study values are calculated locally from the supplied candles, not independent market evidence or native MQL5 indicator buffers. Tick volume remains identified as tick volume.
 6. Draw levels, trend lines, Fibonacci tools or measurement objects. Use Objects to edit/remove drawings, Undo/Redo to recover edits, and Save layout & drawings to retain the layout for that instrument and timeframe.
@@ -20,6 +20,14 @@ The default dark chart background is black. An explicitly selected light theme r
 Use the Help menu for the complete shortcuts. F10 toggles Focus, F11 toggles fullscreen, Home fits history, End follows latest, +/− zoom, Ctrl+I opens indicators, Ctrl+B opens objects, and Ctrl+Z/Ctrl+Y undo/redo drawings. Shortcuts do not intercept typing inside inputs or dialogs.
 
 File provides PNG and provider-candle CSV exports. CSV retains raw timestamp provenance where supplied. Research30 sampled observations stay a separately labeled line; they are not turned into invented OHLC candles. Foreground price alerts require fresh observations and the open application.
+
+Tools contains the single Open full native MT5 command. Duplicate launch buttons have been removed. Help retains the explanation of terminal requirements.
+
+## Workspace responsiveness
+
+Background refresh retains unchanged controls, table rows, selected text and reading position. New account information, stale-state warnings, council messages and research evidence still update. Council decisions expire on their independent clock even when no new response arrives.
+
+The simulated journal and Research30 theses show 50 records per page. Use Previous, Next or the page selector to reach every record returned by the backend. Research comparison selections carry across pages. The displayed count describes loaded records; pagination does not delete history or change the backend's retrieval limits.
 
 ## Troubleshooting and boundaries
 

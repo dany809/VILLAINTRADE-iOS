@@ -61,6 +61,7 @@ async function run(){
   checks.push(...await require('./chart-fixture.cjs').chartFixture(window));
   checks.push(...await require('./chart-workstation-fixture.cjs').chartWorkstationFixture(window));
   checks.push(...await require('./market-loading-fixture.cjs').marketLoadingFixture(window));
+  checks.push(...await require('./workspace-performance-fixture.cjs').workspacePerformanceFixture(window));
   checks.push(...await require('./cinematic-fixture.cjs').cinematicFixture(window,{responsive:false}));
   await window.locator('.nav[data-page=research]').click();await window.locator('#research-health').filter({hasText:'JOURNAL_UNAVAILABLE'}).waitFor({state:'visible'});if(fs.existsSync(path.join(tmp,'unavailable-original-study.sqlite')))throw new Error('Original journal replaced');checks.push('Research30 missing-journal state is honest and creates no replacement study');
   await window.locator('.nav[data-page=agents]').click();await window.locator('#warroom-message').fill(fixtureMessage);await window.locator('#warroom-message-form button[type=submit]').click();

@@ -46,7 +46,23 @@ UI_CHECKS = {
         'Selecting a specialist repaints the paused worlds correctly and then returns to idle',
         'OS reduced motion takes effect while the actual canvas is running, retaining specialist selection',
     ),
+    'presentation_reuse': (
+        'Unchanged icon labels avoid repeated text-tree walks; replaced and changed labels still receive one real SVG icon',
+    ),
+    'workspace_refresh': (
+        'Identical workspace refresh preserves focused controls, six-agent cards and unchanged visible paper-history rows',
+        'Changed account equity and timestamps update immediately without rebuilding unrelated history or proposals',
+        'Unchanged table refresh preserves reading position and selected text',
+        'Paper journal pagination keeps all 1000 records reachable, retains the selected page across polls and clamps shortened results',
+        'Changed records and stale-account status render correctly; externally cleared sections rebuild despite identical payloads',
+        'A pending proposal action stays disabled across polling; one explicit fixture request updates the changed proposal',
+        'Unchanged council messages retain their DOM while new journal messages still appear',
+        'Retained council decisions still expire to STALE on the independent clock without losing focused explanations',
+        'Research refresh preserves comparison selection and focus while heartbeat and changed thesis evidence stay current',
+        'Research pagination bounds 1000 theses to 50 visible cards while preserving cross-page comparison and current-page focus',
+    ),
     'chart_workstation': (
+        'Compact chart navigation retains all 21 timeframes, keyboard selection and the single native MT5 launcher',
         'Black chart canvas and focus shortcut preserve provider candles and the selected viewport',
         'Crosshair OHLC and source-price markers preserve tiny token values and high-price fractional changes',
         'Quote-only updates preserve studies, RSI reference levels and candles; mismatched or stale observations cannot appear live',
@@ -74,10 +90,14 @@ UI_SOURCE_FILES = {
     'apps/desktop/test/cinematic-fixture.cjs',
     'apps/desktop/test/market-loading-fixture.cjs',
     'apps/desktop/test/chart-workstation-fixture.cjs',
+    'apps/desktop/test/icon-reuse-fixture.cjs',
+    'apps/desktop/test/workspace-performance-fixture.cjs',
     'public/assets/vt-pro-chart.js',
     'public/assets/final.js',
     'public/assets/vt-terminal.css',
     'public/assets/cinematic.css',
+    'public/assets/cinematic.js',
+    'public/assets/council-decisions.js',
     'public/assets/v11-worlds.js',
     'docs/CHART_WORKSTATION.md',
     'docs/WINDOWS_CHART_RELEASE.md',
@@ -229,7 +249,9 @@ The desktop now uses a coherent dark blue background and clearer market controls
 
 Stock timestamp errors expose the selected broker clock interpretation and a contextual review control. Saving a confirmed interpretation immediately reloads the market; responses from the previous interpretation cannot replace the newer result. Quotes and historical candles now appear independently as their requests finish. An unavailable quote cannot hide valid history; missing history cannot erase a valid quote. A cached last observation is explicitly historical and non-executable. Changing the instrument or disconnecting the account invalidates pending responses.
 
-The chart workstation has a black plotting surface, a Focus control and F10 shortcut, crosshair OHLC values, adaptive price precision, editable study chips and chart-only long/short risk-reward plans. Plans validate price geometry and retain edit/undo/save support; they are not sized orders or net-profit estimates. Quote-only updates preserve candle traces and study calculations. [Chart controls and limits](https://github.com/{REPOSITORY}/blob/{commit}/docs/CHART_WORKSTATION.md).
+The chart workstation has a black plotting surface, a Focus control and F10 shortcut, crosshair OHLC values, adaptive price precision, editable study chips and chart-only long/short risk-reward plans. Plans validate price geometry and retain edit/undo/save support; they are not sized orders or net-profit estimates. Quote-only updates preserve candle traces and study calculations. Seven common timeframe buttons and the More menu retain all 21 timeframes, with keyboard selection. The native MT5 launcher has one location in Tools. [Chart controls and limits](https://github.com/{REPOSITORY}/blob/{commit}/docs/CHART_WORKSTATION.md).
+
+Dashboard polling now preserves unchanged controls, rows, agent cards and council messages, retaining keyboard focus, reading position and selection. Changed account values and research evidence still update; council verdicts still expire to STALE. Paper history and research theses use 50-record pages, retaining access to every loaded record and comparisons across thesis pages. Repeated icon decoration reuses unchanged labels. These changes reduce unnecessary rendering; provider and network delays remain visible.
 
 | Check | Verified result |
 |---|---|
@@ -240,6 +262,7 @@ The chart workstation has a black plotting surface, a Focus control and F10 shor
 | Frozen backend and official MT5 SDK | Native Windows executable; SDK 5.0.6231 imported |
 | Native development / installed UI checks | {native['passed']} / {installed['passed']} passed |
 | Stock clock review, chart workstation, independent market delivery and agent motion | Required feature assertions passed in both native windows; controlled fixtures |
+| Workspace refresh, pagination, focus and icon reuse | Required feature assertions passed in both native windows; controlled fixtures |
 | Install, shortcut launch, reinstall, uninstall and upgrade | Passed with isolated database/key/Research30/session preservation |
 | Full desktop and mobile dependency audits | Zero vulnerabilities |
 | Publisher signature | {windows['authenticode_status']} |

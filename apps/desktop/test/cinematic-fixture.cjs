@@ -34,6 +34,7 @@ async function cinematicFixture(page,{responsive=true,logout=false}={}){
    assert.equal(await page.locator('.nav.active').getAttribute('data-page'),name);
   }
   checks.push('Eight real navigation controls open exactly one workspace; Agents and War Room remain unified');
+  checks.push(...await require('./icon-reuse-fixture.cjs').iconReuseFixture(page,snapshot));
   await go('agents');await page.waitForFunction(()=>window.VT_V11_AGENTS?.ready());
   assert.equal(await page.locator('#page-agents #page-warroom').isVisible(),true);
   assert.equal(await page.locator('#const-stage .node').count(),6);
@@ -177,6 +178,7 @@ async function main(){
    ...await require('./chart-fixture.cjs').chartFixture(page),
    ...await require('./chart-workstation-fixture.cjs').chartWorkstationFixture(page),
    ...await require('./market-loading-fixture.cjs').marketLoadingFixture(page),
+   ...await require('./workspace-performance-fixture.cjs').workspacePerformanceFixture(page),
   ];
   // These six responses deliberately exercise rejection/recovery paths. Check
   // their exact URLs and statuses; never suppress arbitrary browser errors.

@@ -1,10 +1,10 @@
-# Windows chart and presentation release
+# Windows chart and workspace responsiveness release
 
 ## Source and preservation
 
 The canonical branch is `repair/windows-stocks-smoothness-20261105`, based on `d349b2af94b511e1e81e30ba66047b91b40634df`. That baseline includes the separately verified mobile 21.0.3 opening-screen fixes. Main's older mobile workflow registration was reconciled without downgrading that workflow. The final exact source revision is embedded in the Windows build manifest and the release's `WINDOWS-VERIFICATION.json`; the installer and source archive must identify the same revision.
 
-Checkpoint `08cd212` preserves the completed motion, request-ordering, clock-diagnostic and release-delivery repairs before the expanded chart work. A complete baseline source backup was also retained outside the source archive. No owner database, encryption key, account password or Research30 journal was opened or migrated for this work. Native tests use disposable isolated data. The mobile application source is unchanged from the baseline.
+Checkpoint `08cd212` preserves the completed motion, request-ordering, clock-diagnostic and release-delivery repairs before the expanded chart work. `3f550cd44bb5d15a89922912ff70b31b12a89b0b` is the independently verified Windows chart release preceding the app-wide performance changes; its immutable release is `windows-21.0.0-3f550cd`. A complete baseline source backup was also retained outside the source archive. No owner database, encryption key, account password or Research30 journal was opened or migrated for this work. Native tests use disposable isolated data. The mobile application source is unchanged from the baseline.
 
 ## Repairs
 
@@ -16,12 +16,17 @@ Checkpoint `08cd212` preserves the completed motion, request-ordering, clock-dia
 - Preserved tiny positive prices in the display and scoped delayed instrument catalogs to the requested market/account.
 - Made MT5 future-time diagnostics point to the existing explicit account-specific clock settings when validated provenance supports that explanation. Timestamp math and freshness thresholds are unchanged. The owner reported the stock feed working after selecting the appropriate existing HFM policy; this is not an independently observed broker integration result.
 - Updated the chart's default dark appearance to a black plotting surface with clear candle colors, focused controls, planning tools and visible study management. See `CHART_WORKSTATION.md`.
+- Removed duplicate native-MT5 launch buttons and grouped less-common timeframes under More. All 21 periods and the native launcher in Tools remain functional and keyboard accessible.
+- Stopped rebuilding unchanged workspace sections every poll. Focused buttons, text selection, scroll position and research comparison choices survive unchanged refreshes; changed values and stale-state warnings still render. Pending proposal actions remain disabled across polling.
+- Repaired council expiry tracking for discussions longer than the 40-card reuse cache. Every connected decision still ages to STALE, including evicted cache entries, without retaining detached cards or repeatedly rewriting the same warning.
+- Paged the simulated journal and Research30 theses at 50 visible records, retaining all fetched records and cross-page comparison. Authentication and account boundaries clear rendering caches and page controls.
+- Reused unchanged icon labels and date formatting instead of repeatedly walking text nodes and replacing identical text. Same-text DOM replacement and genuinely changed labels still receive their correct icons.
 
 ## Verification procedure
 
 The release workflow runs the full backend suite, indicator tests, desktop and mobile tests/builds and complete dependency audits. It then freezes the Python backend, imports the official MT5 SDK inside that Windows executable, launches the actual native Electron window, builds the NSIS installer, installs and opens it, and exercises reinstall, uninstall and upgrade with isolated data-preservation checks.
 
-Both native UI runs execute the same chart, clock, progressive-loading, council and motion fixtures. The publisher requires the added behavior checks in both native reports, rejects failures/skips/inconsistent evidence, verifies frozen source hashes and produces an immutable private release only after installer acceptance. The release ZIP contains only an explicit evidence allowlist. Source export uses tracked files and rejects private runtime/signing material; it excludes reference video and generated development clutter.
+Both native UI runs execute the same chart, clock, progressive-loading, workspace-performance, council and motion fixtures. The publisher requires all 35 added behavior checks in both native reports, rejects failures/skips/inconsistent evidence, verifies frozen source hashes and produces an immutable private release only after installer acceptance. The release ZIP contains only an explicit evidence allowlist. Source export uses tracked files and rejects private runtime/signing material; it excludes reference video and generated development clutter.
 
 Local browser checks use the actual shipped renderer and FastAPI with explicitly labeled intercepted engineering observations. They are software integration evidence, not actual HFM, AI-provider or wallet tests. Native CI uses the same distinction. The accompanying release verification file contains exact counts, checksums, source ID and workflow URL.
 
@@ -33,6 +38,7 @@ python -m pytest -q .github/scripts
 node --test tests/test_terminal_indicators.cjs
 VT_CHROMIUM=/usr/bin/chromium node apps/desktop/test/chart-workstation-fixture.cjs
 VT_CHROMIUM=/usr/bin/chromium VT_PYTHON=python node apps/desktop/test/market-loading-fixture.cjs
+VT_CHROMIUM=/usr/bin/chromium VT_PYTHON=python node apps/desktop/test/workspace-performance-fixture.cjs
 python tests/e2e_cinematic.py
 python tests/e2e_terminal_upgrade.py
 ```
@@ -53,10 +59,14 @@ This update does not eliminate provider/network latency, replace MT5's required 
 
 ## Local engineering results before native packaging
 
-The combined Chromium/FastAPI suite passed 53 behavior groups with zero page errors and zero unexpected console errors. It exercises the same chart/market sequence as the installed Windows test, plus responsive layouts and actual session lock. The first combined run correctly surfaced six browser HTTP-error messages from deliberately rejected fixture requests; the harness was corrected to verify those exact same-origin URLs and statuses, then retain the original zero-unexpected-error assertion. No error path or existing test was disabled.
+The combined Chromium/FastAPI suite passed 65 behavior groups with zero page errors and zero unexpected console errors. It exercises the same chart/market/workspace sequence as the installed Windows test, plus responsive layouts and actual session lock. An earlier combined run correctly surfaced six browser HTTP-error messages from deliberately rejected fixture requests; the harness was corrected to verify those exact same-origin URLs and statuses, then retain the original zero-unexpected-error assertion. No error path or existing test was disabled.
 
-The dedicated progressive-delivery runner passed 11 groups, including a real disposable-session logout. Six workstation groups, 13 existing chart groups, five resize/polling groups, nine existing terminal workflow groups, 50 formula tests, 50 desktop unit tests and 211 release rejection tests also passed. Before/after rendering checks used synthetic observations clearly labeled as engineering fixtures; screenshots are not market evidence. The prior-controller negative control reproduced the blocked-quote behavior before the repair.
+The dedicated progressive-delivery runner passed 11 groups, including a real disposable-session logout. The workspace runner passed its 10 shared checks and then all 11 checks including logout in the same session, proving cleanup and reuse. Seven workstation groups, 13 existing chart groups, five resize/polling groups, nine existing terminal workflow groups, 50 formula tests, 50 desktop unit tests and 239 release rejection tests also passed. Before/after rendering checks used synthetic observations clearly labeled as engineering fixtures; screenshots are not market evidence. The prior-controller negative control reproduced the blocked-quote behavior before the repair.
+
+Independent review reproduced a still-visible council card failing to expire after eviction from the 40-card reuse cache. The corrected shared regression renders 41 cards and advances the clock before any rerender, verifying that the oldest card becomes STALE while its focused explanation control remains intact.
 
 The final Windows workflow repeats the backend, unit/security and native tests against the committed release. Use its accompanying verification report for platform-specific outcomes and exact final counts rather than treating these local browser results as an installer result.
 
 The full local backend run passed 1,316 parent tests and six successful subtests. Two platform checks were skipped on Linux because they require actual Windows DACL/process-handle behavior; those must run without skips in the Windows publication gate. One existing Starlette/httpx deprecation warning remains; no backend test failed.
+
+Controlled Chromium profiling used the actual renderer, isolated authentication, all eight pages and bounded synthetic lists of 1,000 paper-history records and research theses. Across three unchanged-refresh repetitions per page, observed long tasks fell to zero on every page. Performance-page navigation fell from 121.3 to 29.2 ms to two animation frames; unchanged research refresh fell from 342.3 to 45.4 ms. These are sampled engineering measurements, not a physical-PC frame-rate guarantee or provider-latency measurement. First and last pages were checked at 1440 and 820 pixels: 50 records visible, all 1,000 reachable, no horizontal overflow or JavaScript errors.
