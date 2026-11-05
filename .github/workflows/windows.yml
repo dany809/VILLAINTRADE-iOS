@@ -21,8 +21,10 @@ on:
       - research30_resilient/**
       - requirements*.txt
       - apps/**
+      - public/**
       - scripts/**
       - packaging/**
+      - .github/scripts/**
       - .github/workflows/windows.yml
 permissions:
   contents: read

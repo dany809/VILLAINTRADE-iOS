@@ -169,8 +169,35 @@ async function main(){
  try{
   const url=process.env.VT_CINEMATIC_URL;if(!url)throw new Error('Run tests/e2e_cinematic.py to create a disposable isolated backend');
   await page.goto(url);await page.locator('#auth-password').fill('Cinematic-fixture-'+crypto.randomUUID());await page.locator('#auth-submit').click();await page.locator('#auth-dialog').waitFor({state:'hidden'});
-  const checks=await cinematicFixture(page,{responsive:true,logout:true});assert.deepEqual(errors,[]);assert.deepEqual(consoleErrors,[]);
-  console.log(JSON.stringify({passed:checks.length,checks,page_errors:errors,console_errors:consoleErrors,evidence:'Actual Chromium and isolated FastAPI; intercepted engineering journal and council records, no external provider or transaction evidence'},null,2));
+  // Exercise the same chart/market fixture sequence as the installed Electron
+  // window, then verify responsive presentation and actual session lock.
+  await page.locator('.nav[data-page=markets]').click();
+  const checks=[
+   ...await require('./market-clock-fixture.cjs').marketClockFixture(page),
+   ...await require('./chart-fixture.cjs').chartFixture(page),
+   ...await require('./chart-workstation-fixture.cjs').chartWorkstationFixture(page),
+   ...await require('./market-loading-fixture.cjs').marketLoadingFixture(page),
+  ];
+  // These six responses deliberately exercise rejection/recovery paths. Check
+  // their exact URLs and statuses; never suppress arbitrary browser errors.
+  const expectedRejections=[
+   '/api/final/accounts/connect 400',
+   '/api/final/markets/stocks/quote?symbol=%23Intel&timeframe=5m 503',
+   '/api/final/markets/stocks/chart-candles?symbol=%23Intel&timeframe=5m 503',
+   '/api/final/settings/mt5-time 422',
+   '/api/final/markets/stocks/quote?symbol=VT_DELIVERY_FALLBACK&timeframe=5m 503',
+   '/api/final/markets/stocks/chart-candles?symbol=VT_DELIVERY_HISTORY_ERROR&timeframe=5m 503',
+  ].sort();
+  const actualRejections=consoleErrors.map(error=>{
+   const status=/^Failed to load resource: the server responded with a status of (\d{3}) \([^)]+\)$/.exec(error.message);
+   assert.ok(status,'Unexpected browser error: '+error.message);
+   const resource=new URL(error.location.url);assert.equal(resource.origin,new URL(url).origin);
+   return resource.pathname+resource.search+' '+status[1];
+  }).sort();
+  assert.deepEqual(actualRejections,expectedRejections);consoleErrors.length=0;
+  checks.push(...await cinematicFixture(page,{responsive:true,logout:true}));
+  assert.deepEqual(errors,[]);assert.deepEqual(consoleErrors,[]);
+  console.log(JSON.stringify({passed:checks.length,checks,page_errors:errors,console_errors:consoleErrors,expected_fixture_http_rejections:actualRejections,evidence:'Actual Chromium and isolated FastAPI; intercepted engineering journal and council records, no external provider or transaction evidence'},null,2));
  }finally{await browser.close();}
 }
 module.exports={cinematicFixture};if(require.main===module)main().catch(error=>{console.error(error.stack);process.exitCode=1;});

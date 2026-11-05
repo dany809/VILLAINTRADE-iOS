@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
 import subprocess
+import zipfile
 
 import pytest
 
@@ -109,3 +111,72 @@ def test_non_manual_non_windows_foreign_or_invalid_ci_is_rejected(tmp_path, fiel
     environment = fixture_ci(tmp_path); environment[field] = value
     with pytest.raises(ValueError):
         release.ci_identity(environment, tmp_path)
+
+
+def ui_evidence():
+    checks = [check for group in release.UI_CHECKS.values() for check in group]
+    return {'checks': checks, 'passed': len(checks), 'page_errors': []}
+
+
+def test_release_ui_scope_requires_both_native_modes_and_records_each_feature_group():
+    report = release.verify_ui_scope(ui_evidence(), ui_evidence())
+    expected = {name: len(checks) for name, checks in release.UI_CHECKS.items()}
+    assert report == {'development': expected, 'installed': expected}
+
+
+@pytest.mark.parametrize('installed', [False, True])
+@pytest.mark.parametrize('missing', [check for group in release.UI_CHECKS.values() for check in group])
+def test_an_older_or_partially_tested_ui_cannot_be_published(installed, missing):
+    native, package = ui_evidence(), ui_evidence()
+    report = package if installed else native
+    report['checks'].remove(missing)
+    report['passed'] = len(report['checks'])
+    with pytest.raises(ValueError, match='Missing .* release UI acceptance'):
+        release.verify_ui_scope(native, package)
+
+
+@pytest.mark.parametrize('field,value', [
+    ('failed', True), ('failure', 'Native renderer error'), ('page_errors', ['Uncaught exception']),
+    ('passed', 0), ('passed', True),
+])
+def test_failed_or_inconsistent_new_native_evidence_cannot_pass_ui_gate(field, value):
+    failed = ui_evidence(); failed[field] = value
+    with pytest.raises(ValueError, match='Failed or inconsistent'):
+        release.verify_ui_scope(ui_evidence(), failed)
+
+
+def test_repeated_native_check_does_not_count_as_new_feature_acceptance():
+    repeated = ui_evidence(); repeated['checks'].append(repeated['checks'][0]); repeated['passed'] += 1
+    with pytest.raises(ValueError, match='Invalid or repeated'):
+        release.verify_ui_scope(repeated, ui_evidence())
+
+
+def ui_source_archive(path, omitted=None):
+    files = {name: 'a' * 64 for name in release.UI_SOURCE_FILES if name != omitted}
+    # Only the additive scope gate is isolated here. The assembler first calls
+    # the existing full source verifier, which checks every hash against Git.
+    with zipfile.ZipFile(path, 'w') as archive:
+        archive.writestr('VILLAINTRADE/FILES_SHA256.json', json.dumps({'files': files}))
+
+
+def test_clean_export_retains_the_new_chart_and_market_fixture_sources(tmp_path):
+    source = tmp_path / 'source.zip'; ui_source_archive(source)
+    release.verify_ui_source(source)
+    assert all(release.exporter.include_path(name) for name in release.UI_SOURCE_FILES)
+
+
+@pytest.mark.parametrize('omitted', sorted(release.UI_SOURCE_FILES))
+def test_release_source_cannot_omit_ui_or_installed_regression_input(tmp_path, omitted):
+    source = tmp_path / 'source.zip'; ui_source_archive(source, omitted)
+    with pytest.raises(ValueError, match='source or regression fixtures were omitted'):
+        release.verify_ui_source(source)
+
+
+@pytest.mark.parametrize('name', [
+    'data-final/master.key', 'data-final/villaintrade.sqlite', 'data-final/research30.db',
+    'private/master.key', 'private/.env', 'private/remembered-session.json',
+    'private/credentials.json', 'private/profile.mobileprovision', 'private/apple.p12',
+    'apps/desktop/dist/old-installer.exe', 'reference-video.mp4',
+])
+def test_release_export_policy_rejects_private_runtime_signing_and_generated_files(name):
+    assert not release.exporter.include_path(name)

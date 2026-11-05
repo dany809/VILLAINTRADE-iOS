@@ -15,7 +15,7 @@ function node(tag,cls,txt){const el=document.createElement(tag);if(cls)el.classN
 function text(id,value){if($(id))$(id).textContent=value===null||value===undefined||value===''?'—':String(value);}
 function asArray(x){if(Array.isArray(x))return x;if(x&&typeof x==='object')return Object.values(x);return [];}
 function fmt(v,d=2){if(v===null||v===undefined||v===''||!Number.isFinite(Number(v)))return '—';return Number(v).toLocaleString(undefined,{maximumFractionDigits:d,minimumFractionDigits:Math.min(d,2)});}
-function price(v){if(v===null||v===undefined||v===''||!Number.isFinite(Number(v)))return '—';return Number(v).toLocaleString(undefined,{maximumFractionDigits:8});}
+function price(v){if(v===null||v===undefined||v===''||!Number.isFinite(Number(v)))return '—';const n=Number(v),absolute=Math.abs(n);return n.toLocaleString(undefined,absolute>0&&absolute<1e-8?{maximumSignificantDigits:8,...(absolute<1e-12?{notation:'scientific'}:{})}:{maximumFractionDigits:8});}
 function utc(v){if(!v)return '—';let n=v;if(typeof n==='number')n=n<1e12?n*1000:n;const d=new Date(n);return Number.isFinite(d.getTime())?d.toISOString().replace('T',' ').replace('.000Z',' UTC'):String(v);}
 function message(value){if(typeof value==='string')return value;if(!value)return '';return JSON.stringify(value,null,2);}
 function toast(msg,error=false){clearTimeout(toastTimer);const el=$('toast');el.textContent=String(msg);el.classList.toggle('error',error);el.hidden=false;toastTimer=setTimeout(()=>el.hidden=true,error?9500:5000);}
@@ -45,7 +45,7 @@ async function api(path,{method='GET',body,auth=true,signal}={}){
   const err=new Error((typeof detail==='string'?detail:JSON.stringify(detail))+(data.hint?' '+data.hint:''));err.data=data;err.status=response.status;throw err;
  }
  if(method==='POST'&&(path==='/accounts/connect'||path==='/accounts/disconnect')){
-  accountGeneration++;brokerClockGeneration++;cancelMarketRequest();clearMarket();
+  accountGeneration++;brokerClockGeneration++;cancelMarketRequest();window.VT_PRO_CHART?.clearPrivate?.();clearMarket();$('broker-symbols').replaceChildren();
   state.account={};state.positions=[];state.connection={provider:body?.provider||null,health:path.endsWith('/disconnect')?'disconnected':'refreshing'};renderState();
  }
  return data;
@@ -256,7 +256,7 @@ $('sessions-refresh').addEventListener('click',()=>action($('sessions-refresh'),
 $('sessions-revoke-all').addEventListener('click',()=>action($('sessions-revoke-all'),async()=>{await api('/auth/sessions/revoke',{method:'POST',body:{}});invalidateSession();showLogin();toast('All sessions revoked.');}));
 $('connect-phantom').addEventListener('click',()=>action($('connect-phantom'),()=>walletControl.open()));
 function cancelMarketRequest(){marketGeneration++;marketLoading=false;marketController?.abort();marketController=null;}
-function setMarket(market){cancelMarketRequest();if($('market-symbol').value.trim())symbols[selectedMarket]=$('market-symbol').value.trim();selectedMarket=market;$('market-symbol').value=symbols[market];$('market-symbol').placeholder=market==='crypto'?'Solana GeckoTerminal pool address':market==='gold'?'XAU_USD':market==='stocks'?'Exact broker stock symbol, e.g. select Intel in Market Watch':'EUR_USD';document.querySelectorAll('[data-market]').forEach(b=>{b.classList.toggle('selected',b.dataset.market===market);b.setAttribute('aria-selected',String(b.dataset.market===market));});clearMarket();}
+function setMarket(market){cancelMarketRequest();$('broker-symbols').replaceChildren();if($('market-symbol').value.trim())symbols[selectedMarket]=$('market-symbol').value.trim();selectedMarket=market;$('market-symbol').value=symbols[market];$('market-symbol').placeholder=market==='crypto'?'Solana GeckoTerminal pool address':market==='gold'?'XAU_USD':market==='stocks'?'Exact broker stock symbol, e.g. select Intel in Market Watch':'EUR_USD';document.querySelectorAll('[data-market]').forEach(b=>{b.classList.toggle('selected',b.dataset.market===market);b.setAttribute('aria-selected',String(b.dataset.market===market));});clearMarket();}
 document.querySelectorAll('[data-market]').forEach(b=>b.addEventListener('click',()=>setMarket(b.dataset.market)));
 function marketClockNote(record){if(!['hfm_server','hfm_server_eu'].includes(record?.timestamp_basis))return '';const offset=record.timestamp_offset_seconds;return ' · UTC interpreted from HFM server time'+(typeof offset==='number'&&Number.isFinite(offset)?' (raw server offset '+(offset>=0?'+':'')+(offset/3600)+'h; user configured)':' (user configured)');}
 function clearMarket(resetAlert=true){showClockReview([]);if(resetAlert)window.VT_PRO_CHART?.resetAlert?.();researchChart=null;lastCandles=[];chartQuote=null;for(const id of ['quote-price','quote-bid','quote-ask','quote-spread','quote-time'])text(id,'—');text('quote-symbol','NO FEED LOADED');text('market-source','Source: not connected');text('chart-status','Load timestamped provider candles for this environment.');$('chart-status').hidden=false;drawChart();}
@@ -268,34 +268,58 @@ async function loadMarket(){
   if(!symbol)throw new Error('Enter the exact provider instrument, or load the broker catalog.');
   symbols[selectedMarket]=symbol;researchChart=null;
   const query='?symbol='+encodeURIComponent(symbol)+'&timeframe='+encodeURIComponent(timeframe);
+  const current=()=>generation===marketGeneration&&market===selectedMarket&&symbol===$('market-symbol').value.trim()&&timeframe===$('market-timeframe').value;
+  const errors={quote:'',candles:''},diagnosticErrors={quote:null,candles:null};
+  let historicalNotice='',quoteDone=false,candlesDone=false,candleSource='',candleClockNote='';
+  const source=()=>{
+   const q=chartQuote;
+   text('market-source',q?(q.observation_state==='cached'?'CACHED observation · ':'')+'Quote: '+(q.source||'unspecified')+' · '+utc(q.timestamp)+(q.timestamp_policy?' · clock policy '+q.timestamp_policy:'')+marketClockNote(q):(quoteDone?'No live quote.':'Quote request pending.'));
+   if(candlesDone&&lastCandles.length)text('market-source',$('market-source').textContent+' · '+lastCandles.length+' provider candles · '+timeframe+' · '+candleSource+(marketClockNote(q)?'':candleClockNote));
+  };
+  const progress=()=>{
+   if(!current())return;
+   source();const messages=[historicalNotice,errors.quote,errors.candles].filter(Boolean);
+   if(!quoteDone)messages.push('Quote request pending; available candles remain usable.');
+   if(!candlesDone)messages.push('Candle request pending; available quote is shown independently.');
+   text('feed-diagnostics',messages.join('\n')||'Provider observations loaded. Forming bars are chart-only; strategy inputs remain completed candles.');
+   $('chart-status').hidden=lastCandles.length>0;
+   if(!lastCandles.length)text('chart-status',errors.candles||(!candlesDone?'Loading provider candles…':historicalNotice||'No provider candles available.'));
+   showClockReview(Object.values(diagnosticErrors));
+  };
   showClockReview([]);text('feed-diagnostics','Requesting quote and historical/chart candles independently…');
-  const [quoteResult,candleResult]=await Promise.allSettled([api('/markets/'+market+'/quote'+query,{signal:controller.signal}),api('/markets/'+market+'/chart-candles'+query,{signal:controller.signal})]);
-  if(generation!==marketGeneration||market!==selectedMarket||symbol!==$('market-symbol').value.trim()||timeframe!==$('market-timeframe').value)return;
-  const errors=[];let historicalNotice='',candidateQuote=null;
-  if(quoteResult.status==='fulfilled')candidateQuote=quoteResult.value.quote||quoteResult.value;
-  else if(['PRICE_STALE','MARKET_CLOSED'].includes(quoteResult.reason.data?.code)){
-   try{candidateQuote=await api('/markets/'+market+'/last-observation?symbol='+encodeURIComponent(symbol),{signal:controller.signal});historicalNotice='Last known broker quote — not live or executable. Session closure is not confirmed; check the broker session and terminal connection.';}
-   catch{historicalNotice='Live quote unavailable or stale. Historical candles are displayed independently. Check the instrument session, terminal connection and timestamp policy.';}
-  }else errors.push('Quote: '+quoteResult.reason.message);
-  if(generation!==marketGeneration||market!==selectedMarket||symbol!==$('market-symbol').value.trim()||timeframe!==$('market-timeframe').value)return;
-  chartQuote=candidateQuote;
-  if(chartQuote){
-   const q=chartQuote,old=q.observation_state==='last_known'||q.display_only;
-   text('quote-symbol',(q.provider_symbol||q.symbol||symbol)+(old?' · LAST OBSERVATION — NOT EXECUTABLE':q.executable?' · BROKER QUOTE':' · SOURCE OBSERVATION'));
-   text('quote-time-label',q.timestamp_verified===false?'Provider time unavailable':'Source time UTC');
-   text('quote-price',price(q.price??q.mid??q.last));text('quote-bid',price(q.bid));text('quote-ask',price(q.ask));text('quote-spread',price(q.ask!=null&&q.bid!=null?q.ask-q.bid:null));text('quote-time',utc(q.timestamp));
-   text('market-source',(q.observation_state==='cached'?'CACHED observation · ':'')+'Quote: '+(q.source||'unspecified')+' · '+utc(q.timestamp)+(q.timestamp_policy?' · clock policy '+q.timestamp_policy:'')+marketClockNote(q));
-  }else{for(const id of ['quote-price','quote-bid','quote-ask','quote-spread','quote-time'])text(id,'—');text('quote-symbol',symbol+' · NO LIVE QUOTE');text('market-source','No live quote.');}
-  if(candleResult.status==='fulfilled'){
-   const result=candleResult.value;lastCandles=asArray(result.candles||result.data||result).filter(c=>['open','high','low','close'].every(k=>Number.isFinite(Number(c[k])))&&c.timestamp);
-   if(!lastCandles.length)errors.push('Provider returned no valid timestamped candles.');
-   else text('market-source',$('market-source').textContent+' · '+lastCandles.length+' provider candles · '+timeframe+' · '+(result.source||lastCandles[0]?.source||'provider')+(marketClockNote(chartQuote)?'':marketClockNote(result)||marketClockNote(lastCandles[0])));
-  }else{lastCandles=[];errors.push('Candles: '+candleResult.reason.message);}
-  $('chart-status').hidden=lastCandles.length>0;
-  text('chart-status',lastCandles.length?'':errors.join(' · ')||historicalNotice||'No provider candles available.');
-  drawChart();text('feed-diagnostics',[historicalNotice,...errors].filter(Boolean).join('\n')||'Provider observations loaded. Forming bars are chart-only; strategy inputs remain completed candles.');
-  showClockReview([quoteResult.status==='rejected'?quoteResult.reason.data:null,candleResult.status==='rejected'?candleResult.reason.data:null]);
-  if(errors.length)toast(errors.join(' · '),true);
+  // Publish each independently validated result as soon as it arrives. A slow
+  // history request must not hide a fresh quote (or an available candle chart).
+  const quoteTask=async()=>{
+   let candidateQuote=null;
+   try{const value=await api('/markets/'+market+'/quote'+query,{signal:controller.signal});candidateQuote=value.quote||value;}
+   catch(error){
+    if(!current())return;diagnosticErrors.quote=error.data;
+    if(['PRICE_STALE','MARKET_CLOSED'].includes(error.data?.code)){
+     try{candidateQuote=await api('/markets/'+market+'/last-observation?symbol='+encodeURIComponent(symbol),{signal:controller.signal});historicalNotice='Last known broker quote — not live or executable. Session closure is not confirmed; check the broker session and terminal connection.';}
+     catch{historicalNotice='Live quote unavailable or stale. Historical candles are displayed independently. Check the instrument session, terminal connection and timestamp policy.';}
+    }else errors.quote='Quote: '+error.message;
+   }
+   if(!current())return;quoteDone=true;chartQuote=candidateQuote;
+   if(chartQuote){
+    const q=chartQuote,old=q.observation_state==='last_known'||q.display_only;
+    text('quote-symbol',(q.provider_symbol||q.symbol||symbol)+(old?' · LAST OBSERVATION — NOT EXECUTABLE':q.executable?' · BROKER QUOTE':' · SOURCE OBSERVATION'));
+    text('quote-time-label',q.timestamp_verified===false?'Provider time unavailable':'Source time UTC');
+    text('quote-price',price(q.price??q.mid??q.last));text('quote-bid',price(q.bid));text('quote-ask',price(q.ask));text('quote-spread',price(q.ask!=null&&q.bid!=null?q.ask-q.bid:null));text('quote-time',utc(q.timestamp));
+   }else{for(const id of ['quote-price','quote-bid','quote-ask','quote-spread','quote-time'])text(id,'—');text('quote-symbol',symbol+' · NO LIVE QUOTE');}
+   if(window.VT_PRO_CHART?.updateQuote)window.VT_PRO_CHART.updateQuote(chartQuote,{market,symbol,timeframe});else drawChart();
+   progress();
+  };
+  const candleTask=async()=>{
+   try{
+    const result=await api('/markets/'+market+'/chart-candles'+query,{signal:controller.signal});if(!current())return;
+    lastCandles=asArray(result.candles||result.data||result).filter(c=>['open','high','low','close'].every(k=>Number.isFinite(Number(c[k])))&&c.timestamp);
+    candleSource=result.source||lastCandles[0]?.source||'provider';candleClockNote=marketClockNote(result)||marketClockNote(lastCandles[0]);
+    if(!lastCandles.length)errors.candles='Provider returned no valid timestamped candles.';
+   }catch(error){if(!current())return;lastCandles=[];errors.candles='Candles: '+error.message;diagnosticErrors.candles=error.data;}
+   if(!current())return;candlesDone=true;drawChart();progress();
+  };
+  await Promise.all([quoteTask(),candleTask()]);
+  if(current()){progress();const failed=Object.values(errors).filter(Boolean);if(failed.length)toast(failed.join(' · '),true);}
  }finally{if(generation===marketGeneration)marketLoading=false;if(marketController===controller)marketController=null;}
 }
 for(const id of ['market-symbol','market-timeframe'])$(id).addEventListener('change',()=>{cancelMarketRequest();clearMarket();});
@@ -320,7 +344,7 @@ $('feed-check').addEventListener('click',()=>action($('feed-check'),async()=>{
  if(generation!==marketGeneration||market!==selectedMarket||symbol!==$('market-symbol').value.trim()||timeframe!==$('market-timeframe').value)return;
  text('feed-diagnostics',JSON.stringify(r,null,2));showClockReview(Object.values(r.checks||{}).map(check=>check.error));
 }));
-$('broker-instruments').addEventListener('click',()=>action($('broker-instruments'),async()=>{const r=await api('/markets/'+selectedMarket+'/instruments');const list=$('broker-symbols');list.replaceChildren();for(const x of r.instruments||[]){const o=node('option');o.value=x.symbol;o.label=x.description||x.symbol;list.append(o);}text('feed-diagnostics','Loaded '+(r.instruments||[]).length+' '+selectedMarket+' instrument suggestions from '+(r.provider||'provider')+'. Select the exact name from the instrument field suggestions, then check quotes and candles separately.');}));
+$('broker-instruments').addEventListener('click',()=>action($('broker-instruments'),async()=>{const market=selectedMarket,account=accountGeneration,r=await api('/markets/'+market+'/instruments');if(market!==selectedMarket||account!==accountGeneration)return;const list=$('broker-symbols');list.replaceChildren();for(const x of r.instruments||[]){const o=node('option');o.value=x.symbol;o.label=x.description||x.symbol;list.append(o);}text('feed-diagnostics','Loaded '+(r.instruments||[]).length+' '+market+' instrument suggestions from '+(r.provider||'provider')+'. Select the exact name from the instrument field suggestions, then check quotes and candles separately.');}));
 $('ai-test').addEventListener('click',()=>action($('ai-test'),async()=>{text('ai-diagnostic','Validating saved provider and structured JSON response…');try{const r=await api('/settings/ai/test',{method:'POST'});text('ai-diagnostic',JSON.stringify(r,null,2));}catch(e){text('ai-diagnostic',JSON.stringify(e.data||{detail:e.message},null,2));throw e;}}));
 $('warroom-search').addEventListener('input',()=>renderWarroom(warroomEvents));
 window.addEventListener('vt-price-alert',e=>toast('Price alert: '+e.detail.symbol+' observed '+e.detail.price+' crossed '+e.detail.target));

@@ -31,6 +31,57 @@ EVIDENCE_FILES = (
     'docs/WINDOWS_UPGRADE_OLD.json', 'docs/WINDOWS_UPGRADE_NEW.json',
     'docs/windows-installed-preview.png',
 )
+# This release's added behavior must be exercised in BOTH the source window and
+# the installed executable. Keep the historical release verifier reusable; an
+# older successful native report cannot satisfy this newer delivery contract.
+UI_CHECKS = {
+    'stock_clock_review': (
+        'Stock future-time diagnostics show the active UTC basis and skew; contextual review opens the real clock dialog without an automatic policy write',
+        'An unconfirmed clock change is rejected without changing the policy or issuing replacement market requests',
+        'Confirmed stock clock changes reload quote and candles while the old requests are pending; late old-policy responses cannot overwrite the fresh chart or price',
+        'Reopening clock settings reads the explicitly saved market profile and preserves the separate UTC history interpretation',
+    ),
+    'agent_motion': (
+        'Real V11 canvas stops steady repaint work when the user pauses animation',
+        'Selecting a specialist repaints the paused worlds correctly and then returns to idle',
+        'OS reduced motion takes effect while the actual canvas is running, retaining specialist selection',
+    ),
+    'chart_workstation': (
+        'Black chart canvas and focus shortcut preserve provider candles and the selected viewport',
+        'Crosshair OHLC and source-price markers preserve tiny token values and high-price fractional changes',
+        'Quote-only updates preserve studies, RSI reference levels and candles; mismatched or stale observations cannot appear live',
+        'Study chips edit and remove real studies; shared cache avoids hover work and invalidates on provider corrections',
+        'Chart-only long and short plans validate geometry, support edit/undo/save and never imply orders or net profit',
+        'Private reset cancels pending price overlays and rejects late quote updates',
+    ),
+    'independent_market_delivery': (
+        'Fresh quote appears before delayed history; no candles are invented while the history request is held',
+        'Provider candles render before a delayed quote, with an explicit pending quote state',
+        'A slow last-observation fallback does not block the chart and remains explicitly historical and non-executable',
+        'History failure preserves a separately successful quote and shows no stale candle trace',
+        'A genuine tiny positive quote retains significant digits instead of being displayed as zero',
+        'Late independent quote and candle replies cannot overwrite a newer instrument selection',
+        'Account disconnect invalidates both pending delivery paths before an old response can restore private prices',
+        'A delayed stock catalog cannot populate or be mislabeled as the newly selected Forex instrument list',
+        'Selecting a Market Watch instrument retains the same-account catalog for the next selection',
+        'Account changes clear Market Watch and a delayed previous-account catalog cannot restore it',
+    ),
+}
+UI_SOURCE_FILES = {
+    'apps/desktop/test/electron-smoke.cjs',
+    'apps/desktop/test/market-clock-fixture.cjs',
+    'apps/desktop/test/agent-motion-fixture.cjs',
+    'apps/desktop/test/cinematic-fixture.cjs',
+    'apps/desktop/test/market-loading-fixture.cjs',
+    'apps/desktop/test/chart-workstation-fixture.cjs',
+    'public/assets/vt-pro-chart.js',
+    'public/assets/final.js',
+    'public/assets/vt-terminal.css',
+    'public/assets/cinematic.css',
+    'public/assets/v11-worlds.js',
+    'docs/CHART_WORKSTATION.md',
+    'docs/WINDOWS_CHART_RELEASE.md',
+}
 
 
 def module(name, path):
@@ -95,6 +146,31 @@ def stage_evidence(checkout: Path, destination: Path) -> None:
         shutil.copy2(source, target)
 
 
+def verify_ui_scope(native: dict, installed: dict) -> dict:
+    """Additional release-specific acceptance after the full native gate."""
+    required = tuple(check for group in UI_CHECKS.values() for check in group)
+    gate.require(len(required) == len(set(required)), 'Repeated UI acceptance requirement')
+    result = {}
+    for name, report in (('development', native), ('installed', installed)):
+        checks = report.get('checks')
+        gate.require(isinstance(checks, list) and all(isinstance(check, str) for check in checks)
+                     and len(checks) == len(set(checks)), 'Invalid or repeated ' + name + ' UI acceptance checks')
+        gate.require(type(report.get('passed')) is int and report['passed'] == len(checks)
+                     and report.get('page_errors') == [] and report.get('failed', False) is False
+                     and not report.get('failure'), 'Failed or inconsistent ' + name + ' UI acceptance')
+        missing = [check for check in required if check not in checks]
+        gate.require(not missing, 'Missing ' + name + ' release UI acceptance: ' + '; '.join(missing))
+        result[name] = {group: len(values) for group, values in UI_CHECKS.items()}
+    return result
+
+
+def verify_ui_source(archive: Path) -> None:
+    """Ensure the clean source includes the same UI and fixture inputs."""
+    with zipfile.ZipFile(archive) as source:
+        files = json.loads(source.read('VILLAINTRADE/FILES_SHA256.json'))['files']
+        gate.require(UI_SOURCE_FILES <= files.keys(), 'Release UI source or regression fixtures were omitted')
+
+
 def assemble(checkout: Path, output: Path, commit: str, run_id: int) -> dict:
     checkout = checkout.resolve()
     output = output.resolve()
@@ -111,15 +187,17 @@ def assemble(checkout: Path, output: Path, commit: str, run_id: int) -> dict:
     windows = gate.verify_windows_payload(evidence, commit, checkout, minimum=935,
                                          final_commit=commit, backend_summary=summary)
     release_tests = gate.verify_junit(evidence / 'windows-release-gates.xml', minimum=113)
+    installed = gate.read_json(gate.unique(evidence, 'WINDOWS_INSTALLED_E2E.json'))
+    native = gate.read_json(gate.unique(evidence, 'DESKTOP_NATIVE_E2E.json'))
+    ui_scope = verify_ui_scope(native, installed)
     source_path = output / 'VILLAINTRADE-FINAL-SOURCE.zip'
     exporter.export(checkout, source_path, ref=commit)
     source = gate.verify_source(source_path, checkout)
     gate.require(source['source_commit'] == commit, 'Source export differs from native build')
+    verify_ui_source(source_path)
     installer = output / gate.INSTALLER
     shutil.copy2(gate.unique(evidence, gate.INSTALLER), installer)
     gate.require(gate.file_sha(installer) == windows['installer_sha256'], 'Installer changed after verification')
-    installed = gate.read_json(gate.unique(evidence, 'WINDOWS_INSTALLED_E2E.json'))
-    native = gate.read_json(gate.unique(evidence, 'DESKTOP_NATIVE_E2E.json'))
     run_url = f'https://github.com/{REPOSITORY}/actions/runs/{run_id}'
     report = {
         'verified': True, 'scope': 'Windows CI evaluation candidate',
@@ -128,6 +206,8 @@ def assemble(checkout: Path, output: Path, commit: str, run_id: int) -> dict:
         'workflow_run_id': run_id, 'workflow_run': run_url,
         'windows': windows, 'source': source, 'release_gate_tests': release_tests,
         'native_development_checks': native['passed'], 'native_installed_checks': installed['passed'],
+        'release_ui_acceptance': ui_scope,
+        'market_and_provider_fixture_evidence_only': True,
         'backend_summary_origin': 'Actual pytest stdout captured in this same Windows job; cross-checked against JUnit',
         'external_provider_authentication_verified': False, 'physical_windows_hfm_verified': False,
         'ios_native_rebuilt': False, 'financial_transactions': 0,
@@ -145,6 +225,12 @@ Source: `{commit}`. [Actual Windows build and acceptance]({run_url}).
 
 This installer contains the tested frozen backend, desktop interface and current bundled mobile web assets. Its application version is 21.0.0; the exact source/build identifier distinguishes this build. Review the source changes and the included verification report for its implemented scope. It is an evaluation candidate, not a claim of real-provider or physical-device acceptance.
 
+The desktop now uses a coherent dark blue background and clearer market controls. The original six-agent identities remain. Pausing agent motion or enabling the operating system's reduced-motion preference stops continuous canvas repainting while preserving specialist selection.
+
+Stock timestamp errors expose the selected broker clock interpretation and a contextual review control. Saving a confirmed interpretation immediately reloads the market; responses from the previous interpretation cannot replace the newer result. Quotes and historical candles now appear independently as their requests finish. An unavailable quote cannot hide valid history; missing history cannot erase a valid quote. A cached last observation is explicitly historical and non-executable. Changing the instrument or disconnecting the account invalidates pending responses.
+
+The chart workstation has a black plotting surface, a Focus control and F10 shortcut, crosshair OHLC values, adaptive price precision, editable study chips and chart-only long/short risk-reward plans. Plans validate price geometry and retain edit/undo/save support; they are not sized orders or net-profit estimates. Quote-only updates preserve candle traces and study calculations. [Chart controls and limits](https://github.com/{REPOSITORY}/blob/{commit}/docs/CHART_WORKSTATION.md).
+
 | Check | Verified result |
 |---|---|
 | Backend parent tests | {windows['backend']['tests']} passed; zero failures/errors/skips |
@@ -153,6 +239,7 @@ This installer contains the tested frozen backend, desktop interface and current
 | Release rejection checks | {release_tests['tests']} passed |
 | Frozen backend and official MT5 SDK | Native Windows executable; SDK 5.0.6231 imported |
 | Native development / installed UI checks | {native['passed']} / {installed['passed']} passed |
+| Stock clock review, chart workstation, independent market delivery and agent motion | Required feature assertions passed in both native windows; controlled fixtures |
 | Install, shortcut launch, reinstall, uninstall and upgrade | Passed with isolated database/key/Research30/session preservation |
 | Full desktop and mobile dependency audits | Zero vulnerabilities |
 | Publisher signature | {windows['authenticode_status']} |
