@@ -1,4 +1,4 @@
-# VILLAINTRADE 21.0.0
+# VILLAINTRADE 21.1.0
 
 One Windows desktop application and native iPhone client share the authoritative Python backend. Real-money submission is disabled in this release. Paper orders and results are explicitly simulated; strategy profitability has not been established.
 
@@ -12,9 +12,13 @@ For HFM, open the intended official MT5 terminal under the same Windows user, th
 
 Configure the AI provider privately in Security and run Test AI Provider. The six roles share evidence and infrastructure; they are not six independent sources of market truth. Missing model access produces abstention. Phantom monitoring uses an in-app dialog with explicit official-extension authorization when required; wallet secrets are never requested.
 
+Open **Signals** on desktop or **More → Signals** on iPhone. Signal Scout discovers measurable setups across the available connected markets. Publication requires the Scout and all six existing council members to approve the same evidence, followed by a fresh risk check. **View on chart** opens the exact instrument and timeframe with protected entry, stop and target levels. Signals are informational paper-evaluation records; they do not submit orders. Start Scout explicitly to run continuous scanning on the backend.
+
 ## Current documentation
 
-- [Cinematic release, current verification and interactive preview](docs/CINEMATIC_RELEASE_VERIFICATION.md)
+- [Signal Scout: operation, evidence and limitations](docs/SIGNALS.md)
+- [Current native builds, artifacts and rollback](docs/SIGNALS_BUILD_DELIVERY.md)
+- [Previous cinematic release verification and interactive preview](docs/CINEMATIC_RELEASE_VERIFICATION.md)
 - [Reconciled source identity and preserved improvements](docs/CINEMATIC_BASELINE_VERIFICATION.md)
 - [Cinematic upgrade and rollback](docs/CINEMATIC_ROLLBACK.md)
 

@@ -27,13 +27,13 @@ async function cinematicFixture(page,{responsive=true,logout=false}={}){
  async function refresh(){await page.locator('#refresh').click();await page.locator('#refresh').waitFor({state:'visible'});await page.waitForFunction(()=>!document.getElementById('refresh').disabled);}
  async function go(name){await page.locator('.nav[data-page="'+name+'"]').click();await page.locator('#page-'+name).waitFor({state:'visible'});}
  try{
-  assert.equal(await page.locator('.sidebar .nav').count(),8);
+  assert.equal(await page.locator('.sidebar .nav').count(),9);
   assert.equal(await page.locator('.nav[data-page=warroom]').count(),0);
-  for(const name of ['command','agents','markets','accounts','strategy','performance','research','security']){
+  for(const name of ['command','agents','markets','accounts','strategy','performance','research','security','signals']){
    await go(name);assert.equal(await page.locator('.page.active').count(),1);
    assert.equal(await page.locator('.nav.active').getAttribute('data-page'),name);
   }
-  checks.push('Eight real navigation controls open exactly one workspace; Agents and War Room remain unified');
+  checks.push('Nine real navigation controls open exactly one workspace; Agents and War Room remain unified');
   checks.push(...await require('./icon-reuse-fixture.cjs').iconReuseFixture(page,snapshot));
   await go('agents');await page.waitForFunction(()=>window.VT_V11_AGENTS?.ready());
   assert.equal(await page.locator('#page-agents #page-warroom').isVisible(),true);
@@ -129,7 +129,7 @@ async function cinematicFixture(page,{responsive=true,logout=false}={}){
   if(responsive){
    for(const width of [320,390,768,1440]){
     await page.setViewportSize({width,height:900});
-    for(const name of ['command','agents','markets','accounts','strategy','performance','research','security']){
+    for(const name of ['command','agents','markets','accounts','strategy','performance','research','security','signals']){
      await go(name);await page.waitForTimeout(70);
      const layout=await page.evaluate(()=>({viewport:innerWidth,document:document.documentElement.scrollWidth,body:document.body.scrollWidth,main:document.getElementById('main').getBoundingClientRect().right}));
      assert.ok(layout.document<=width+1&&layout.body<=width+1&&layout.main<=width+1,`${name} overflows at ${width}: ${JSON.stringify(layout)}`);
@@ -140,7 +140,7 @@ async function cinematicFixture(page,{responsive=true,logout=false}={}){
    await page.setViewportSize({width:390,height:844});await go('agents');await page.locator('#warroom-message').focus();
    assert.equal(await page.locator('#warroom-message').evaluate(e=>e===document.activeElement),true);
    assert.equal(await page.evaluate(()=>Math.round(visualViewport.scale*100)/100),1);
-   checks.push('All eight pages fit 320 / 390 / 768 / 1440px without document overflow; visible phone inputs use at least 16px and the composer remains focusable; compact phone navigation keeps Lock accessible');
+   checks.push('All nine pages fit 320 / 390 / 768 / 1440px without document overflow; visible phone inputs use at least 16px and the composer remains focusable; compact phone navigation keeps Lock accessible');
   }
   if(logout){
    await go('command');await refresh();assert.equal(await page.locator('#activity-total').innerText(),'1 recorded events');
@@ -177,10 +177,12 @@ async function main(){
    ...await require('./market-clock-fixture.cjs').marketClockFixture(page),
    ...await require('./chart-fixture.cjs').chartFixture(page),
    ...await require('./chart-workstation-fixture.cjs').chartWorkstationFixture(page),
+   ...await require('./signal-chart-fixture.cjs').signalChartFixture(page),
    ...await require('./market-loading-fixture.cjs').marketLoadingFixture(page),
    ...await require('./workspace-performance-fixture.cjs').workspacePerformanceFixture(page),
+   ...await require('./signals-fixture.cjs').signalsFixture(page),
   ];
-  // These six responses deliberately exercise rejection/recovery paths. Check
+  // These seven responses deliberately exercise rejection/recovery paths. Check
   // their exact URLs and statuses; never suppress arbitrary browser errors.
   const expectedRejections=[
    '/api/final/accounts/connect 400',
@@ -189,6 +191,7 @@ async function main(){
    '/api/final/settings/mt5-time 422',
    '/api/final/markets/stocks/quote?symbol=VT_DELIVERY_FALLBACK&timeframe=5m 503',
    '/api/final/markets/stocks/chart-candles?symbol=VT_DELIVERY_HISTORY_ERROR&timeframe=5m 503',
+   '/api/final/signals/state?limit=25&offset=0 503',
   ].sort();
   const actualRejections=consoleErrors.map(error=>{
    const status=/^Failed to load resource: the server responded with a status of (\d{3}) \([^)]+\)$/.exec(error.message);

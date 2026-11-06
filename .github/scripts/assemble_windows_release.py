@@ -82,6 +82,27 @@ UI_CHECKS = {
         'Selecting a Market Watch instrument retains the same-account catalog for the next selection',
         'Account changes clear Market Watch and a delayed previous-account catalog cannot restore it',
     ),
+    'signals_workspace': (
+        'Signals opens a real ninth workspace with Scout status and measured coverage while preserving six original council worlds',
+        'Scout start, pause and scan controls call authenticated backend operations and suppress duplicate pending scans',
+        'Scanner settings preserve unsaved input during polls and submit bounded market, timeframe and coverage configuration',
+        'Only complete seven-agent model-approved records render as signals; missing and duplicate votes are visibly withheld',
+        'Expandable signal evidence shows all seven recorded rationales safely and unchanged polling preserves focus and expanded cards',
+        'Published signals expire on the independent UI clock without requiring a new provider response',
+        'Signal history pagination and authenticated filters search stored records without inventing or discarding history',
+        'Signal feed outages retain explicitly cached records with expiry warnings and recover on a successful refresh',
+        'View on chart loads the exact signal instrument and timeframe and shows read-only levels before a delayed quote completes',
+        'A delayed earlier signal selection cannot replace a newer chart inspection or its exact timeframe',
+        'Signals polling pauses when its workspace is hidden without stopping the authoritative backend scanner',
+        'Account boundaries clear cached signal records and chart overlays before a new account can be inspected',
+    ),
+    'signals_chart': (
+        'Spectating an approved seven-agent signal adds read-only levels while preserving provider candles, studies and zoom',
+        'Signal overlay rejects mismatched instruments, malformed geometry and incomplete or fabricated approval sets',
+        'Approved levels cannot become editable saved drawings; real user drawing drag and layout save remain functional',
+        'Signal expiry changes the independent historical warning and line styling without recomputing candles or studies',
+        'Removing a signal preserves user objects; context changes and private reset reject late signal overlays',
+    ),
 }
 UI_SOURCE_FILES = {
     'apps/desktop/test/electron-smoke.cjs',
@@ -92,6 +113,15 @@ UI_SOURCE_FILES = {
     'apps/desktop/test/chart-workstation-fixture.cjs',
     'apps/desktop/test/icon-reuse-fixture.cjs',
     'apps/desktop/test/workspace-performance-fixture.cjs',
+    'apps/desktop/test/signals-fixture.cjs',
+    'apps/desktop/test/signal-chart-fixture.cjs',
+    'vtcore/signals.py',
+    'vtcore/signal_risk.py',
+    'public/assets/signals.js',
+    'public/assets/signals.css',
+    'apps/mobile/src/signals.ts',
+    'apps/mobile/src/signals.css',
+    'apps/mobile/tests/signals.test.ts',
     'public/assets/vt-pro-chart.js',
     'public/assets/final.js',
     'public/assets/vt-terminal.css',
@@ -206,7 +236,7 @@ def assemble(checkout: Path, output: Path, commit: str, run_id: int) -> dict:
     # DPAPI, real install/reinstall/uninstall/upgrade and zero skipped tests.
     windows = gate.verify_windows_payload(evidence, commit, checkout, minimum=935,
                                          final_commit=commit, backend_summary=summary)
-    release_tests = gate.verify_junit(evidence / 'windows-release-gates.xml', minimum=113)
+    release_tests = gate.verify_junit(evidence / 'windows-release-gates.xml', minimum=324)
     installed = gate.read_json(gate.unique(evidence, 'WINDOWS_INSTALLED_E2E.json'))
     native = gate.read_json(gate.unique(evidence, 'DESKTOP_NATIVE_E2E.json'))
     ui_scope = verify_ui_scope(native, installed)
@@ -221,7 +251,7 @@ def assemble(checkout: Path, output: Path, commit: str, run_id: int) -> dict:
     run_url = f'https://github.com/{REPOSITORY}/actions/runs/{run_id}'
     report = {
         'verified': True, 'scope': 'Windows CI evaluation candidate',
-        'release_tag': 'windows-21.0.0-' + commit[:7],
+        'release_tag': 'windows-21.1.0-' + commit[:7],
         'repository': REPOSITORY, 'source_commit': commit,
         'workflow_run_id': run_id, 'workflow_run': run_url,
         'windows': windows, 'source': source, 'release_gate_tests': release_tests,
@@ -235,7 +265,7 @@ def assemble(checkout: Path, output: Path, commit: str, run_id: int) -> dict:
             'Native acceptance uses isolated fixtures, not the owner\'s Windows installation or HFM terminal.',
             'Official MT5 SDK import was verified inside the frozen executable; real terminal/account/feed acceptance remains pending.',
             'No live provider credentials or real-money transactions were used.',
-            'This Windows release does not rebuild or re-sign the separately released iPhone app.',
+            'The matching iPhone build requires its separate macOS workflow and owner signing; this Windows job does not compile or sign iOS.',
         ],
     }
     (output / 'WINDOWS-VERIFICATION.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
@@ -243,9 +273,13 @@ def assemble(checkout: Path, output: Path, commit: str, run_id: int) -> dict:
 
 Source: `{commit}`. [Actual Windows build and acceptance]({run_url}).
 
-This installer contains the tested frozen backend, desktop interface and current bundled mobile web assets. Its application version is 21.0.0; the exact source/build identifier distinguishes this build. Review the source changes and the included verification report for its implemented scope. It is an evaluation candidate, not a claim of real-provider or physical-device acceptance.
+This installer contains the tested frozen backend, desktop interface and current bundled mobile web assets. Its application version is 21.1.0; the exact source/build identifier distinguishes this build. Review the source changes and the included verification report for its implemented scope. It is an evaluation candidate, not a claim of real-provider or physical-device acceptance.
 
-The desktop now uses a coherent dark blue background and clearer market controls. The original six-agent identities remain. Pausing agent motion or enabling the operating system's reduced-motion preference stops continuous canvas repainting while preserving specialist selection.
+Signals is a new ninth workspace. The seventh Signal Scout surveys configured, provider-supported instruments and routes eligible setups through the existing six specialists. A published signal requires seven recorded model approvals plus deterministic evidence and risk validation. Missing, stale or rejected evidence remains unavailable; provider outages cannot approve a signal. The scanner controls show measured coverage, a bounded scan schedule and actual reasons for withheld candidates. Approval is a research/paper-evaluation result, not an order or a profitability claim.
+
+Each signal includes its source, timestamp, expiry, entry/stop/target, cost assumptions and recorded reasoning. View on chart loads the exact instrument and timeframe, then adds read-only levels without altering provider candles, studies, saved drawings or the chart viewport. Historical signals remain marked expired. Outages retain explicitly cached history; pending replies cannot cross account or instrument boundaries. The same backend exposes Signals to the current mobile interface.
+
+The desktop retains the coherent dark blue background, black chart and original six-agent identities. Pausing agent motion or enabling the operating system's reduced-motion preference stops continuous canvas repainting while preserving specialist selection.
 
 Stock timestamp errors expose the selected broker clock interpretation and a contextual review control. Saving a confirmed interpretation immediately reloads the market; responses from the previous interpretation cannot replace the newer result. Quotes and historical candles now appear independently as their requests finish. An unavailable quote cannot hide valid history; missing history cannot erase a valid quote. A cached last observation is explicitly historical and non-executable. Changing the instrument or disconnecting the account invalidates pending responses.
 
@@ -263,6 +297,7 @@ Dashboard polling now preserves unchanged controls, rows, agent cards and counci
 | Native development / installed UI checks | {native['passed']} / {installed['passed']} passed |
 | Stock clock review, chart workstation, independent market delivery and agent motion | Required feature assertions passed in both native windows; controlled fixtures |
 | Workspace refresh, pagination, focus and icon reuse | Required feature assertions passed in both native windows; controlled fixtures |
+| Signals workspace, all-seven display validation, expiry and chart inspection | Required feature assertions passed in both native windows; controlled fixtures, not real AI approvals |
 | Install, shortcut launch, reinstall, uninstall and upgrade | Passed with isolated database/key/Research30/session preservation |
 | Full desktop and mobile dependency audits | Zero vulnerabilities |
 | Publisher signature | {windows['authenticode_status']} |
@@ -275,7 +310,7 @@ Close VILLAINTRADE before updating. Keep a protected backup of the existing Wind
 
 The timestamp interpretation must match the actual broker feed. A supported, explicitly selected HFM clock profile is not automatic clock correction; it does not relax future/stale-data checks. The exact stock feed and owner PC still require validation.
 
-For rollback, close the app and retain the current private workspace before installing a prior verified application. Do not mix a database with another encryption key or overwrite newer research history. Preserve both copies when recovering data. The separately released iPhone app remains available from its own release; this Windows build does not claim a new native iPhone compilation.
+For rollback, close the app and retain the current private workspace before installing a prior verified application. Do not mix a database with another encryption key or overwrite newer research history. Preserve both copies when recovering data. Use an iPhone release with this same source commit and version; its independent macOS verification report establishes simulator/device compilation. This Windows report alone does not establish iPhone compilation, signing or physical-device acceptance.
 '''
     (output / 'WINDOWS-RELEASE.md').write_text(notes, encoding='utf-8')
     with zipfile.ZipFile(output / 'VILLAINTRADE-WINDOWS-VERIFICATION.zip', 'x', zipfile.ZIP_DEFLATED) as archive:

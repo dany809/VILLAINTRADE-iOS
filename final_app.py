@@ -6,7 +6,7 @@ import os
 import time
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -19,6 +19,7 @@ from vtcore.execution import GatewayError
 from vtcore.brokers import BrokerError
 from vtcore.research19 import ResearchError
 from vtcore.strategy import configuration, StrategyDataError
+from vtcore.signals import SignalError
 
 ROOT = Path(__file__).resolve().parent
 load_dotenv(ROOT / ".env")
@@ -108,7 +109,7 @@ def create_app(data_dir=None):
         yield
         await runtime.shutdown()
 
-    app = FastAPI(title="VILLAINTRADE Integrated Desktop", version="21.0.0", lifespan=lifespan)
+    app = FastAPI(title="VILLAINTRADE Integrated Desktop", version="21.1.0", lifespan=lifespan)
     app.state.runtime = runtime
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver", "[::1]"])
 
@@ -164,6 +165,10 @@ def create_app(data_dir=None):
     async def gate_error(request, exc):
         return JSONResponse({"detail": str(exc)}, 409)
 
+    @app.exception_handler(SignalError)
+    async def signal_error(request, exc):
+        return JSONResponse({"detail": str(exc), "code": exc.code}, 409)
+
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, exc):
         # Never echo submitted passwords, API tokens or rejected request bodies.
@@ -193,7 +198,7 @@ def create_app(data_dir=None):
     @app.get(api + "/health")
     async def health():
         status = runtime.security.status()
-        return {"status": "running", "app": "VILLAINTRADE", "version": "21.0.0", "research30_integrated":True, "timestamp": time.time(), "setup_required": not status["configured"], "auth_configured": status["configured"], "live_execution_enabled": False, "production_certified": False}
+        return {"status": "running", "app": "VILLAINTRADE", "version": "21.1.0", "research30_integrated":True, "timestamp": time.time(), "setup_required": not status["configured"], "auth_configured": status["configured"], "live_execution_enabled": False, "production_certified": False}
 
     @app.get(api + "/auth/status")
     async def auth_status():
@@ -254,6 +259,48 @@ def create_app(data_dir=None):
     @app.get(api + "/state")
     async def state(token=Depends(session)):
         return {**await asyncio.to_thread(runtime.state), "auth": runtime.security.verify(token)}
+
+    @app.get(api + "/signals/state")
+    async def signals_state(limit: int = Query(default=25, ge=1, le=100),
+                            offset: int = Query(default=0, ge=0, le=1000000),
+                            market: str | None = Query(default=None, pattern=r"^(crypto|forex|gold|stocks)$"),
+                            status: str | None = Query(default=None, pattern=r"^(active|expired|invalidated)$"),
+                            search: str = Query(default="", max_length=80), token=Depends(session)):
+        result = await asyncio.to_thread(runtime.signals.state, limit=limit, offset=offset, market=market, status=status, search=search)
+        runtime.security.verify(token)
+        return result
+
+    @app.put(api + "/signals/config")
+    async def signals_config(body: dict, token=Depends(session)):
+        try:
+            return runtime.signals.configure(body)
+        except ValueError:
+            raise HTTPException(422, "Invalid Signal Scout configuration. Use the supported markets and bounded scan settings.") from None
+
+    @app.post(api + "/signals/start")
+    async def signals_start(token=Depends(session)):
+        return await runtime.signals.start()
+
+    @app.post(api + "/signals/pause")
+    async def signals_pause(token=Depends(session)):
+        return await runtime.signals.pause()
+
+    @app.post(api + "/signals/scan")
+    async def signals_scan(token=Depends(session)):
+        return runtime.signals.request_scan()
+
+    @app.get(api + "/signals/{signal_id}")
+    async def signal_detail(signal_id: str, token=Depends(session)):
+        try:
+            record = await asyncio.to_thread(runtime.signals.detail, signal_id)
+        except SignalError:
+            raise
+        except ValueError:
+            record = None
+        runtime.security.verify(token)
+        if record is None:
+            raise HTTPException(404, "Signal was not found in this workspace.")
+        return record
 
     @app.get(api + "/warroom")
     async def warroom(token=Depends(session)):

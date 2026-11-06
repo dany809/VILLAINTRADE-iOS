@@ -222,7 +222,7 @@ def verify_native(report, *, installed):
     require(report.get('provider_credentials_used') is False, 'Native acceptance used real provider credentials')
     for name in ('villaintrade.sqlite','master.key'):
         require(SHA.fullmatch(report.get('backend_files_sha256',{}).get(name,'')), 'Missing preserved native fixture hash')
-    require(report.get('version')=='21.0.0' and report.get('metrics',{}).get('crash_recovery_instance_changed') is True, 'Native version or proven crash identity missing')
+    require(report.get('version')=='21.1.0' and report.get('metrics',{}).get('crash_recovery_instance_changed') is True, 'Native version or proven crash identity missing')
     required=('Actual native port setting rejects an occupied port', 'Actual Windows safeStorage/DPAPI encrypts', 'A real Windows application restart restores',
               'Explicit native logout revokes/removes', 'An actual backend process crash recovers')
     require(all(any(check.startswith(prefix) for check in report['checks']) for prefix in required),
@@ -247,7 +247,7 @@ def verify_windows_payload(root, windows_commit, checkout, minimum=772, final_co
         'BUILD-MANIFEST.json','WINDOWS_SIDECAR_SMOKE.json','DESKTOP_NATIVE_E2E.json',
         'WINDOWS_INSTALLED_E2E.json','WINDOWS_INSTALLER_ACCEPTANCE.json')}
     build=manifests['BUILD-MANIFEST.json'];identity=build.get('build_identity',{})
-    require(identity.get('application_version')=='21.0.0', 'Unexpected application version')
+    require(identity.get('application_version')=='21.1.0', 'Unexpected application version')
     require(build.get('platform')=='Windows' and build.get('windows_compiled') is True
             and build.get('source_unchanged_during_build') is True, 'Actual stable Windows freeze was not verified')
     require(identity.get('source_commit')==windows_commit, 'Frozen backend commit differs from successful Windows run')
@@ -313,10 +313,10 @@ def verify_windows_payload(root, windows_commit, checkout, minimum=772, final_co
     for prefix in ('Actual installer shortcut starts its window', 'Closing the shortcut-launched window leaves no orphaned'):
         require(any(check.startswith(prefix) for check in acceptance.get('checks',[])), 'Installed shortcut/orphan acceptance missing')
     upgrade=acceptance.get('version_upgrade',{})
-    require(upgrade.get('performed') is True and upgrade.get('from_version')=='20.0.0' and upgrade.get('to_version')=='21.0.0'
+    require(upgrade.get('performed') is True and upgrade.get('from_version')=='20.0.0' and upgrade.get('to_version')=='21.1.0'
             and upgrade.get('previous_installer_sha256')=='42c6761c22a525b5f1f8834fa495fca55e40b2d175989fa1839c317c69037092'
             and upgrade.get('private_fixture_data_uploaded') is False, 'Actual previous-version upgrade is not verified')
-    for key,version,commit in (('old_application','20.0.0','3bb38979b3213430f6accdc2f721f0bcdf250974'),('new_application','21.0.0',windows_commit)):
+    for key,version,commit in (('old_application','20.0.0','3bb38979b3213430f6accdc2f721f0bcdf250974'),('new_application','21.1.0',windows_commit)):
         report=upgrade.get(key,{})
         require(all(report.get(k) is True for k in ('passed','packaged','real_windows','original_journal_verified','remembered_credential_saved','private_workspace','graceful_shutdown_verified','backend_process_exited','live_execution_disabled'))
                 and report.get('remembered_session_preserved') is (key=='new_application')

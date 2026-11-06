@@ -45,6 +45,24 @@ def run(dist: Path, output: Path):
         'warroom': [], 'paper': {'config': {'enabled': False}, 'positions': [], 'history': [], 'statistics': {}},
     }
 
+    signal = {
+        'mode': 'PAPER_EVALUATION', 'execution_authorized': False,
+        'id': 'a' * 32, 'market': 'stocks', 'symbol': '#Intel.FIXTURE', 'provider': 'ISOLATED ENGINEERING FIXTURE',
+        'timeframe': '5m', 'side': 'buy', 'entry': 105, 'stop': 98, 'target': 115,
+        'created_at': now - 30, 'expires_at': now + 3600, 'status': 'active',
+        'approval_count': 7, 'required_approvals': 7, 'net_rr': 1.3, 'expected_cost': 0.5,
+        'reason': 'Synthetic UI fixture. This is not a market signal or investment recommendation.',
+        'votes': [{'agent_id': i + 1, 'name': 'Fixture specialist ' + str(i + 1), 'approved': True,
+                   'decision': 'approve', 'model_generated': True, 'reason': 'Synthetic approval fixture only.',
+                   'evidence_keys': ['fixture.strategy']} for i in range(7)],
+        'evidence': {'fixture.strategy': 'Synthetic measured-state fixture'},
+        'cost_assumptions': {'source': 'Isolated fixture assumptions'},
+    }
+    signal_state = {'scout': {'enabled': False, 'status': 'paused'},
+                    'coverage': {'eligible': 12, 'scanned': 4, 'blocked': 3},
+                    'signals': [signal, {**signal, 'id': 'b' * 32, 'votes': signal['votes'][:6]}],
+                    'total': 2, 'limit': 25, 'offset': 0}
+
     def snapshot():
         return {'state': state, 'version': version, 'cursor': version, 'server_time': time.time()}
 
@@ -78,6 +96,10 @@ def run(dist: Path, output: Path):
                     status, result = 401, {'detail': 'Fixture authentication required'}
                 elif path == '/sync/snapshot':
                     result = snapshot()
+                elif path == '/signals/state':
+                    result = signal_state
+                elif path == '/signals/' + signal['id']:
+                    result = signal
                 elif path == '/research30/state':
                     result = research
                 elif path == '/notifications':
@@ -97,6 +119,10 @@ def run(dist: Path, output: Path):
                     commands.append(body)
                     assert request.headers.get('idempotency-key'), 'State changes must preserve idempotency'
                     version += 1
+                    if body.get('operation') in ('signals.start', 'signals.pause', 'signals.scan'):
+                        assert body['payload'] == {}, 'Scout controls cannot carry order instructions'
+                        signal_state['scout'].update({'enabled': body['operation'] == 'signals.start',
+                                                      'status': 'waiting' if body['operation'] == 'signals.start' else 'paused'})
                     if body.get('operation') == 'warroom.message':
                         state['warroom'].append({'kind': 'user_message', 'timestamp': time.time(),
                                                  'payload': {'message': body['payload']['message']}})
@@ -161,7 +187,7 @@ def run(dist: Path, output: Path):
                     page.locator(f'#content [data-page={section}]').click()
                 page.wait_for_timeout(80)
 
-            sections = ('home', 'agents', 'warroom', 'markets', 'research', 'paper', 'account', 'performance', 'notifications', 'settings', 'more')
+            sections = ('home', 'agents', 'warroom', 'markets', 'research', 'paper', 'account', 'performance', 'notifications', 'settings', 'signals', 'more')
             for width, height in ((320, 844), (390, 844), (430, 932), (844, 390)):
                 page.set_viewport_size({'width': width, 'height': height})
                 for section in sections:
@@ -178,7 +204,7 @@ def run(dist: Path, output: Path):
                     if width == 390:
                         page.screenshot(path=str(output / f'{section}.png'))
                         page.screenshot(path=str(output / f'{section}-full.png'), full_page=True)
-            checks.append('All 11 workspaces fit 320/390/430 portrait and 844 landscape; every form field retains 16px text')
+            checks.append('All 12 workspaces fit 320/390/430 portrait and 844 landscape; every form field retains 16px text')
             page.set_viewport_size({'width': 390, 'height': 844})
             go('agents')
             assert page.locator('.agent-card .planet').count() == 6
@@ -218,6 +244,31 @@ def run(dist: Path, output: Path):
             page.wait_for_timeout(100)
             assert page.evaluate("() => JSON.stringify(document.querySelector('#market-chart').layout.xaxis.range)") == zoom
             checks.append('Real Plotly SVG candles, RSI and chart styles render fixture history; zoom survives refresh')
+            go('signals')
+            expect(page.locator('.signal-card')).to_have_count(1)
+            expect(page.locator('#content')).to_contain_text('invalid signal record')
+            page.locator('.signal-card > details > summary').click()
+            expect(page.locator('.signal-votes section')).to_have_count(7)
+            page.locator('[data-action=signals-start]').click()
+            expect(page.locator('.signal-scout .pill')).to_have_text('waiting')
+            page.locator('[data-action=signals-pause]').click()
+            expect(page.locator('.signal-scout .pill')).to_have_text('paused')
+            assert [x['operation'] for x in commands if x['operation'].startswith('signals.')] == ['signals.start', 'signals.pause']
+            page.locator('[data-signal-chart]').click()
+            expect(page.locator('#market-symbol')).to_have_value('#Intel.FIXTURE')
+            expect(page.locator('#timeframe')).to_have_value('5m')
+            page.wait_for_function("() => document.querySelector('#market-chart')?.layout?.shapes?.length===3")
+            shapes = page.locator('#market-chart').evaluate('(e) => e.layout.shapes')
+            assert [shape['y0'] for shape in shapes] == [105, 98, 115]
+            assert all(shape['editable'] is False for shape in shapes)
+            visible_range = page.locator('#market-chart').evaluate('(e) => e.layout.yaxis.range')
+            assert visible_range[0] < signal['stop'] < signal['target'] < visible_range[1]
+            assert page.locator('#market-chart').evaluate('(e) => e.layout.plot_bgcolor') == '#000000'
+            expect(page.locator('.signal-chart-notice')).to_contain_text('no order placed')
+            page.screenshot(path=str(output / 'signal-chart.png'), full_page=True)
+            page.locator('[data-action=signal-clear]').click()
+            page.wait_for_function("() => document.querySelector('#market-chart')?.layout?.shapes?.length===0")
+            checks.append('Signals renders only seven approved fixtures, preserves Why votes, controls Scout through authenticated idempotent commands and opens exact stock context with readonly levels on a black Plotly chart')
             market_unavailable = True
             page.locator('#market-form button[type=submit]').click()
             expect(page.locator('#content')).to_contain_text('provider temporarily unavailable')
