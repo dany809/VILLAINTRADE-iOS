@@ -37,6 +37,7 @@ async def test_mobile_requires_enrolled_totp_and_never_exports_sensitive_routes(
         assert (await client.get('/api/v1/sync/snapshot')).status_code==401
         h=await auth(client,False)
         assert (await client.get('/api/v1/sync/snapshot',headers=h)).status_code==401
+        assert (await command(client,h,'live.stop',version=0)).status_code==401
         assert (await client.post('/api/v1/auth/login',json={'password':PASSWORD,'totp':'000000'})).status_code==403
         for path in ('auth/setup','settings/ai','accounts/connect','proposals/test/approve','emergency'):
             assert (await client.post('/api/v1/'+path,headers=h,json={})).status_code in (404,405)
@@ -48,11 +49,18 @@ async def test_snapshot_reuses_authoritative_state_and_contract(client):
         snap=(await client.get('/api/v1/sync/snapshot',headers=h)).json()
         legacy=(await client.get('/api/final/state',headers=h)).json()
         assert len(snap['state']['agents'])==6 and snap['state']['account']==legacy['account']==None
-        assert snap['state']['paper']['balance']==legacy['paper']['balance']
+        assert 'paper' not in snap['state'] and 'paper' not in legacy
+        assert snap['state']['live']==legacy['live']
+        assert snap['state']['live']['mode']=='LIVE' and snap['state']['live']['active'] is False
+        assert snap['state']['live']['restart_resumes_trading'] is False
         assert snap['state']['research30']['expected_start_utc']=='2026-10-20T16:54:23Z'
         assert snap['capabilities']['mobile_live_order_submission'] is False
-        assert (await client.get('/api/v1/contract')).json()['prefix']=='/api/v1'
-        assert (await client.get('/api/v1/paper',headers=h)).status_code==200
+        contract=(await client.get('/api/v1/contract')).json()
+        assert contract['prefix']=='/api/v1' and 'live.stop' in contract['capabilities']['commands']
+        assert not {'paper.configure','paper.close','live.start','live.submit'} & set(contract['capabilities']['commands'])
+        assert 'paper' not in contract['notifications']['categories']
+        retired=await client.get('/api/v1/paper',headers=h)
+        assert retired.status_code==410 and 'preserved' in retired.json()['detail']
 
 @pytest.mark.asyncio
 async def test_duplicate_message_and_key_payload_conflict(client,app):
@@ -71,7 +79,10 @@ async def test_duplicate_message_and_key_payload_conflict(client,app):
 async def test_stale_revision_and_desktop_write_conflict(client):
     async with client:
         h=await auth(client);version=(await client.get('/api/v1/sync/snapshot',headers=h)).json()['version']
-        assert (await client.put('/api/final/paper/config',headers=h,json={'enabled':False})).status_code==200
+        config=(await client.get('/api/final/strategy',headers=h)).json()
+        config['rr']=3.1
+        saved=await client.put('/api/final/strategy',headers=h,json=config)
+        assert saved.status_code==200 and saved.json()['rr']==3.1
         response=await command(client,h,'agents.stop',version=version)
         assert response.status_code==409 and response.json()['detail']['code']=='STATE_CONFLICT'
         assert (await command(client,h,'agents.stop')).status_code==200
@@ -80,7 +91,7 @@ async def test_stale_revision_and_desktop_write_conflict(client):
 async def test_mobile_cannot_reset_emergency_or_bypass_live_execution(client):
     async with client:
         h=await auth(client)
-        for op,payload in [('emergency.reset',{}),('live.submit',{}),('emergency.enable',{'enabled':False})]:
+        for op,payload in [('emergency.reset',{}),('live.submit',{}),('live.start',{'acknowledge_live':True}),('emergency.enable',{'enabled':False})]:
             assert (await command(client,h,op,payload)).status_code in (409,422)
         response=await command(client,h,'emergency.enable')
         assert response.status_code==200 and response.json()['result']['emergency_stop'] is True
@@ -147,14 +158,77 @@ async def test_notifications_actual_journals_filters_and_no_push_claim(client,ap
         h=await auth(client)
         app.state.runtime.store.event('proposal_blocked',{'reason':'fixture boundary'})
         with app.state.runtime.paper.db() as db:db.execute('INSERT INTO final_paper_journal(timestamp,event,payload) VALUES(?,?,?)',(time.time(),'closed',json.dumps({'net_pnl':2,'simulated':True})))
+        app.state.runtime.store.event('paper_order_recorded',{'simulated':True,'reason':'Preserved historical engineering fixture'})
+        app.state.runtime.store.event('live_session_stopped',{'reason':'Recorded engineering stop; no financial transaction'})
         result=(await client.get('/api/v1/notifications',headers=h)).json()
         assert any(i['category']=='risk' for i in result['items'])
-        assert any(i['id'].startswith('paper:') and i['simulated'] for i in result['items'])
+        assert any(i['kind']=='live_session_stopped' and i['category']=='system' for i in result['items'])
+        assert all(i['id'].startswith('journal:') and i['source']=='backend-operational-journal' for i in result['items'])
+        assert not any(i['kind']=='paper_order_recorded' or i.get('simulated') for i in result['items'])
+        assert 'paper' not in result['preferences']
         assert result['push_delivery']=='not_configured'
+        assert (await command(client,h,'notifications.configure',{'preferences':{'paper':False}})).status_code==422
         assert (await command(client,h,'notifications.configure',{'preferences':{'risk':False}})).status_code==200
         assert not any(i['category']=='risk' for i in (await client.get('/api/v1/notifications',headers=h)).json()['items'])
         after=(await client.get(f"/api/v1/notifications?cursor={result['cursor']}&paper_cursor={result['paper_cursor']}",headers=h)).json()
         assert after['items']==[]
+        with app.state.runtime.paper.db() as db:
+            rows=db.execute('SELECT event,payload FROM final_paper_journal').fetchall()
+        assert len(rows)==1 and rows[0]['event']=='closed' and json.loads(rows[0]['payload'])=={'net_pnl':2,'simulated':True}
+
+
+@pytest.mark.asyncio
+async def test_retired_mobile_simulation_commands_preserve_archived_configuration(client,app):
+    async with client:
+        h=await auth(client)
+        with app.state.runtime.paper.db() as db:
+            before=[tuple(row) for row in db.execute('SELECT * FROM final_paper_config')]
+        for operation,payload in [('paper.configure',{'enabled':True}),('paper.close',{'id':'archived-position'})]:
+            response=await command(client,h,operation,payload)
+            assert response.status_code==422
+        with app.state.runtime.paper.db() as db:
+            assert [tuple(row) for row in db.execute('SELECT * FROM final_paper_config')]==before
+        assert app.state.runtime.gateway.execution_enabled is False
+        assert app.state.runtime.live.state()['active'] is False
+
+
+@pytest.mark.asyncio
+async def test_mobile_live_stop_is_authenticated_urgent_idempotent_and_revision_independent(client,app,monkeypatch):
+    async with client:
+        h=await auth(client)
+        stale=(await client.get('/api/v1/sync/snapshot',headers=h)).json()['version']
+        config=(await client.get('/api/final/strategy',headers=h)).json();config['rr']=3.2
+        assert (await client.put('/api/final/strategy',headers=h,json=config)).status_code==200
+        current=(await client.get('/api/v1/sync/snapshot',headers=h)).json()['version']
+        assert current>stale
+        service=app.state.ecosystem;original=service.dispatch;entered=asyncio.Event();release=asyncio.Event()
+        async def held(operation,payload,token):
+            if operation=='agents.stop':
+                entered.set();await release.wait()
+            return await original(operation,payload,token)
+        monkeypatch.setattr(service,'dispatch',held)
+        original_stop=app.state.runtime.live.stop;calls=[]
+        def stop(token=None,**kwargs):
+            calls.append(token);return original_stop(token,**kwargs)
+        monkeypatch.setattr(app.state.runtime.live,'stop',stop)
+        blocked=asyncio.create_task(command(client,h,'agents.stop',version=current))
+        try:
+            await asyncio.wait_for(entered.wait(),5)
+            key=str(uuid.uuid4())
+            response=await asyncio.wait_for(command(client,h,'live.stop',version=stale,key=key),5)
+            assert response.status_code==200 and response.json()['replayed'] is False
+            assert not blocked.done() and len(calls)==1
+            state=response.json()['result']
+            assert state['mode']=='LIVE' and state['active'] is False and state['stop_closes_positions'] is False
+            again=await command(client,h,'live.stop',version=stale,key=key)
+            assert again.status_code==200 and again.json()['replayed'] is True and len(calls)==1
+            conflict=await command(client,h,'live.stop',{'unexpected':True},version=stale,key=key)
+            assert conflict.status_code==409 and conflict.json()['detail']['code']=='IDEMPOTENCY_CONFLICT'
+        finally:
+            release.set();await asyncio.wait_for(blocked,5)
+        assert app.state.runtime.gateway.execution_enabled is False
+        assert (await client.post('/api/v1/auth/logout',headers=h)).status_code==200
+        assert (await command(client,h,'live.stop',version=stale,key=key)).status_code==401
 
 def test_websocket_auth_snapshot_event_resume_and_revocation(app):
     from fastapi.testclient import TestClient

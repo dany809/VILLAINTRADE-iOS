@@ -1,6 +1,8 @@
-# VILLAINTRADE 21.0.0
+# VILLAINTRADE 21.2.0
 
-One Windows desktop application and native iPhone client share the authoritative Python backend. Real-money submission is disabled in this release. Paper orders and results are explicitly simulated; strategy profitability has not been established.
+One Windows desktop application and native iPhone client share the authoritative Python backend. Markets, Council, Strategy Lab and Signals carry the same instrument and timeframe. Active paper controls are retired; archived history, Research30, settings and encrypted accounts remain intact. Strategy profitability has not been established.
+
+Read the [21.2.0 connected workspace scope, verification boundaries and recovery guide](docs/LIVE_WORKSPACE_RELEASE.md) first. A desktop live grant requires fresh password/2FA, server-bound readiness and explicit consent for at most one order attempt within five minutes. Stop prevents new submissions without liquidating positions. The phone can observe and Stop, but cannot Start or order. **MT5/OANDA live Start currently remains blocked by unverified account-specific costs; MT5 Market/Exchange execution modes are also unsupported for bounded-price submission.** Monitoring and research do not authorize trading.
 
 ## Install and use
 
@@ -12,16 +14,22 @@ For HFM, open the intended official MT5 terminal under the same Windows user, th
 
 Configure the AI provider privately in Security and run Test AI Provider. The six roles share evidence and infrastructure; they are not six independent sources of market truth. Missing model access produces abstention. Phantom monitoring uses an in-app dialog with explicit official-extension authorization when required; wallet secrets are never requested.
 
+Open **Signals** on desktop or **More → Signals** on iPhone. Signal Scout discovers measurable setups across the available connected markets. Publication requires the Scout and all six existing council members to approve the same evidence, followed by a fresh risk check. **View on chart** opens the exact instrument and timeframe with protected entry, stop and target levels. Signals are live-account research records with execution disabled; they do not themselves authorize orders. Missing broker economics, stale data or dissent withhold eligibility. Start Scout explicitly to run continuous scanning on the backend.
+
 ## Current documentation
 
-- [Cinematic release, current verification and interactive preview](docs/CINEMATIC_RELEASE_VERIFICATION.md)
+- [Current connected workspace, live boundaries and native delivery](docs/LIVE_WORKSPACE_RELEASE.md)
+- [Historical Signal Scout design and evidence contract](docs/SIGNALS.md)
+- [Historical 21.1.1: MT5 tick availability and scoped scanner diagnostics](docs/SIGNALS_FEED_REPAIR.md)
+- [Historical 21.1.1 native builds, artifacts and rollback](docs/SIGNALS_BUILD_DELIVERY.md)
+- [Previous cinematic release verification and interactive preview](docs/CINEMATIC_RELEASE_VERIFICATION.md)
 - [Reconciled source identity and preserved improvements](docs/CINEMATIC_BASELINE_VERIFICATION.md)
 - [Cinematic upgrade and rollback](docs/CINEMATIC_ROLLBACK.md)
 
 - [Preserved stabilization architecture and historical verification inventory](docs/PRODUCT_RELEASE.md)
 - [Private iPhone connection](docs/ecosystem/REMOTE_CONNECTION.md)
 - [Native iPhone build and signing](docs/IOS_NATIVE.md)
-- [Paper evaluation and upgrade recovery](docs/PRODUCT_RELEASE.md#evaluation-and-recovery)
+- [Historical paper evaluation and upgrade recovery reference](docs/PRODUCT_RELEASE.md#evaluation-and-recovery)
 
 Historical stage reports describe their dated builds and are not installation instructions for this release. The source checkpoint and prior release remain available in Git/private Releases. Build artifacts and reports identify exact commits and SHA-256 values; use that identity rather than a reused filename.
 

@@ -103,7 +103,7 @@ class PaperEngine:
 
     @staticmethod
     def _observation(quote, market, symbol):
-        if market not in ('crypto','forex','gold') or not isinstance(symbol,str) or not symbol.strip():
+        if market not in ('crypto','forex','gold','stocks') or not isinstance(symbol,str) or not symbol.strip():
             raise PaperError('Invalid paper instrument')
         if not isinstance(quote,dict) or not isinstance(quote.get('source'),str) or not quote['source'].strip():
             raise PaperError('A sourced real market observation is required')
@@ -125,6 +125,12 @@ class PaperEngine:
                 raise PaperError('Paper observation timestamp provenance is inconsistent') from None
             if event is None or isinstance(quote.get('timestamp_offset_seconds'),bool) or quote.get('timestamp_offset_seconds')!=provenance['timestamp_offset_seconds']:
                 raise PaperError('Paper observation timestamp provenance is inconsistent')
+        if 'paper_feed_scope' in quote:
+            scope = quote['paper_feed_scope']
+            if scope != 'public-market-data' and (not isinstance(scope, str) or not re.fullmatch(r'[a-f0-9]{64}', scope)):
+                raise PaperError('Invalid paper feed ownership evidence')
+            if scope != 'public-market-data':
+                provenance['paper_feed_scope'] = scope
         return {'timestamp':stamp,'timestamp_kind':'provider_event' if event is not None else 'retrieval',
                 'source':quote['source'],'market':market,'symbol':symbol,**provenance}
 
@@ -221,6 +227,8 @@ class PaperEngine:
             prepared=order.get('prepared_observation')
             if observation['source']!=order.get('source'):
                 raise PaperError('Paper observation source changed; obtain new assessments')
+            if (prepared or {}).get('paper_feed_scope') != observation.get('paper_feed_scope'):
+                raise PaperError('Paper account ownership changed; obtain new assessments')
             if self.timestamp_policy(prepared or {})!=self.timestamp_policy(observation):
                 raise PaperError('Paper observation timestamp policy changed; obtain new assessments')
             if prepared and observation['timestamp']<prepared['timestamp']:
@@ -287,6 +295,8 @@ class PaperEngine:
             matching=[(p,o) for p,o in relevant if o.get('source')==observation['source']]
             if relevant and not matching or any(p['id']==close_id and o.get('source')!=observation['source'] for p,o in relevant):
                 raise PaperError('Paper mark source differs from the position feed')
+            if any((o.get('fill_observation') or o.get('prepared_observation') or {}).get('paper_feed_scope') != observation.get('paper_feed_scope') for p,o in matching):
+                raise PaperError('Paper account ownership differs or is unverified in this legacy position; original records are preserved')
             if any(self.timestamp_policy(o.get('fill_observation') or o.get('prepared_observation') or {})!=self.timestamp_policy(observation) for p,o in matching):
                 raise PaperError('Paper mark timestamp policy differs from the position feed; reconnect using its original policy')
             changed=False

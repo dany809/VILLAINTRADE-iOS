@@ -6,7 +6,7 @@ import os
 import time
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -19,6 +19,7 @@ from vtcore.execution import GatewayError
 from vtcore.brokers import BrokerError
 from vtcore.research19 import ResearchError
 from vtcore.strategy import configuration, StrategyDataError
+from vtcore.signals import SignalError
 
 ROOT = Path(__file__).resolve().parent
 load_dotenv(ROOT / ".env")
@@ -51,9 +52,14 @@ class Connection(Body):
 
 
 class Watch(Body):
-    market: str = Field(default="crypto", pattern=r"^(crypto|forex|gold)$")
+    market: str = Field(default="crypto", pattern=r"^(crypto|forex|gold|stocks)$")
     symbol: str = Field(default="So11111111111111111111111111111111111111112", min_length=1, max_length=80)
     timeframe: str = Field(default="5m", pattern=r"^(1m|5m|15m)$")
+
+
+class LiveStart(Watch):
+    acknowledge_live: bool = Field(default=False, strict=True)
+    readiness_revision: str = Field(default="", max_length=64)
 
 
 class AISettings(Body):
@@ -108,7 +114,7 @@ def create_app(data_dir=None):
         yield
         await runtime.shutdown()
 
-    app = FastAPI(title="VILLAINTRADE Integrated Desktop", version="21.0.0", lifespan=lifespan)
+    app = FastAPI(title="VILLAINTRADE Integrated Desktop", version="21.2.0", lifespan=lifespan)
     app.state.runtime = runtime
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver", "[::1]"])
 
@@ -134,7 +140,7 @@ def create_app(data_dir=None):
             request._body = b"".join(chunks)
         ecosystem=getattr(app.state,"ecosystem",None)
         desktop_change=request.method in {"POST","PUT","PATCH","DELETE"} and request.url.path.startswith("/api/final/") and not request.url.path.startswith("/api/final/auth/") and request.url.path not in {"/api/final/settings/ai/models","/api/final/settings/ai/test"}
-        urgent_stop = False
+        urgent_stop = request.url.path == "/api/final/live/stop" and request.method == "POST"
         if request.url.path == "/api/final/emergency" and request.method == "POST":
             try:
                 import json
@@ -163,6 +169,10 @@ def create_app(data_dir=None):
     @app.exception_handler(GatewayError)
     async def gate_error(request, exc):
         return JSONResponse({"detail": str(exc)}, 409)
+
+    @app.exception_handler(SignalError)
+    async def signal_error(request, exc):
+        return JSONResponse({"detail": str(exc), "code": exc.code}, 409)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, exc):
@@ -193,7 +203,7 @@ def create_app(data_dir=None):
     @app.get(api + "/health")
     async def health():
         status = runtime.security.status()
-        return {"status": "running", "app": "VILLAINTRADE", "version": "21.0.0", "research30_integrated":True, "timestamp": time.time(), "setup_required": not status["configured"], "auth_configured": status["configured"], "live_execution_enabled": False, "production_certified": False}
+        return {"status": "running", "app": "VILLAINTRADE", "version": "21.2.0", "research30_integrated":True, "timestamp": time.time(), "setup_required": not status["configured"], "auth_configured": status["configured"], "live_execution_enabled": runtime.live.state()["active"], "production_certified": False}
 
     @app.get(api + "/auth/status")
     async def auth_status():
@@ -226,6 +236,7 @@ def create_app(data_dir=None):
 
     @app.post(api + "/auth/logout")
     async def logout(token=Depends(session)):
+        runtime.live.stop(token, reason="Signed out. Live authorization revoked.")
         runtime.security.logout(token)
         return {"logged_out": True}
 
@@ -254,6 +265,48 @@ def create_app(data_dir=None):
     @app.get(api + "/state")
     async def state(token=Depends(session)):
         return {**await asyncio.to_thread(runtime.state), "auth": runtime.security.verify(token)}
+
+    @app.get(api + "/signals/state")
+    async def signals_state(limit: int = Query(default=25, ge=1, le=100),
+                            offset: int = Query(default=0, ge=0, le=1000000),
+                            market: str | None = Query(default=None, pattern=r"^(crypto|forex|gold|stocks)$"),
+                            status: str | None = Query(default=None, pattern=r"^(active|expired|invalidated)$"),
+                            search: str = Query(default="", max_length=80), token=Depends(session)):
+        result = await asyncio.to_thread(runtime.signals.state, limit=limit, offset=offset, market=market, status=status, search=search)
+        runtime.security.verify(token)
+        return result
+
+    @app.put(api + "/signals/config")
+    async def signals_config(body: dict, token=Depends(session)):
+        try:
+            return runtime.signals.configure(body)
+        except ValueError:
+            raise HTTPException(422, "Invalid Signal Scout configuration. Use the supported markets and bounded scan settings.") from None
+
+    @app.post(api + "/signals/start")
+    async def signals_start(token=Depends(session)):
+        return await runtime.signals.start()
+
+    @app.post(api + "/signals/pause")
+    async def signals_pause(token=Depends(session)):
+        return await runtime.signals.pause()
+
+    @app.post(api + "/signals/scan")
+    async def signals_scan(token=Depends(session)):
+        return runtime.signals.request_scan()
+
+    @app.get(api + "/signals/{signal_id}")
+    async def signal_detail(signal_id: str, token=Depends(session)):
+        try:
+            record = await asyncio.to_thread(runtime.signals.detail, signal_id)
+        except SignalError:
+            raise
+        except ValueError:
+            record = None
+        runtime.security.verify(token)
+        if record is None:
+            raise HTTPException(404, "Signal was not found in this workspace.")
+        return record
 
     @app.get(api + "/warroom")
     async def warroom(token=Depends(session)):
@@ -320,7 +373,7 @@ def create_app(data_dir=None):
             result = await provider.test_connection(all_agents=body.all_agents if body else True)
             runtime.store.set('ai_provider_test', {'provider': result['provider'], 'model': result['model'],
                               'tested_at': result['tested_at'], 'all_six_models_responded': result['all_six_models_responded'],
-                              'structured_output_valid': result['structured_output_valid']})
+                              'structured_output_valid': result['structured_output_valid'], 'configuration_hash': __import__('vtcore.live', fromlist=['digest']).digest(runtime.ai_config())})
             runtime.store.event('ai_provider_verified', {'provider': result['provider'], 'model': result['model'], 'all_six': result['all_six_models_responded']})
             return result
         except ModelUnavailable as exc:
@@ -376,9 +429,9 @@ def create_app(data_dir=None):
         async with runtime.connection_lock:
             if runtime.broker and hasattr(runtime.broker, 'diagnostics'):
                 result = await runtime.broker.diagnostics()
-                return {**result, 'live_execution_enabled': False}
+                return {**result, 'live_execution_enabled': runtime.live.state()['active']}
             return {'status': 'not_connected', 'last_connection_diagnostic': runtime.account_diagnostic,
-                    'sdk': await mt5_sdk_diagnostics(), 'live_execution_enabled': False,
+                    'sdk': await mt5_sdk_diagnostics(), 'live_execution_enabled': runtime.live.state()['active'],
                     'message': 'Attach the intended signed-in terminal, then run the read-only connection test.'}
 
     @app.post(api + "/accounts/phantom")
@@ -402,28 +455,29 @@ def create_app(data_dir=None):
     async def stop(token=Depends(session)):
         return await runtime.stop()
 
-    @app.get(api+'/paper')
-    async def paper_state(token=Depends(session)):
-        return runtime.paper.state()
+    @app.get(api + '/live/readiness')
+    async def live_readiness(market: str, symbol: str, timeframe: str = '5m', token=Depends(session)):
+        return await runtime.live.readiness({'market':market,'symbol':symbol,'timeframe':timeframe})
 
-    @app.put(api+'/paper/config')
-    async def paper_config(body:dict,token=Depends(session)):
-        from vtcore.paper import PaperError
-        try:
-            if body.get('enabled') is True and runtime.gateway.status().get('emergency_engaged'):
-                raise HTTPException(409, 'Explicit emergency stop is engaged. Fresh authenticated reset is required before new paper entries.')
-            result=runtime.paper.configure(body)
-            if result['enabled']:await runtime.start()
-            return result
-        except PaperError as exc:raise HTTPException(422,str(exc)) from None
+    @app.post(api + '/live/start')
+    async def live_start(body: LiveStart, token=Depends(session)):
+        result = await runtime.live.start(body.model_dump(exclude={'acknowledge_live','readiness_revision'}), token,
+                                          acknowledge_live=body.acknowledge_live, readiness_revision=body.readiness_revision)
+        if not result.get('started'):
+            return JSONResponse(result, status_code=409)
+        return result
 
-    @app.post(api+'/paper/positions/{position_id}/close')
-    async def paper_close(position_id:str,token=Depends(session)):
-        position=next((p for p in runtime.paper.state()['positions'] if p['id']==position_id),None)
-        if not position:raise HTTPException(404,'Paper position not found')
-        order=position['order'];quote=await runtime.market_service().quote(order['market'],order['symbol'])
-        runtime.paper.mark(order['market'],order['symbol'],quote,close_id=position_id)
-        return runtime.paper.state()
+    @app.post(api + '/live/stop')
+    async def live_stop(token=Depends(session)):
+        return runtime.live.stop(token)
+
+    # Obsolete clients receive an explicit retirement response. Historical
+    # ledger tables remain untouched; they cannot be activated behind live UI.
+    @app.get(api + '/paper')
+    @app.put(api + '/paper/config')
+    @app.post(api + '/paper/positions/{position_id}/close')
+    async def retired_simulation(position_id: str | None = None, token=Depends(session)):
+        raise HTTPException(410, 'Simulation controls have been retired. Upgrade this client to the live workspace. Existing historical records are preserved.')
 
     @app.get(api + "/strategy")
     async def strategy(token=Depends(session)):
@@ -552,8 +606,7 @@ def create_app(data_dir=None):
 
     @app.get(api+'/research30/state')
     async def research30_state(token=Depends(session)):
-        trades=[p for p in runtime.paper.state()['history'] if p['order'].get('research30')]
-        return {**await asyncio.to_thread(runtime.research19.status),'theses':await asyncio.to_thread(runtime.research19.theses),'assessments':await asyncio.to_thread(runtime.research19.assessments),'paper_attribution':{'simulated':True,'scope':'research-linked closed trades within displayed ledger history, up to 1000 records','closed_trades':len(trades),'net_pnl_after_assumed_costs':sum(p['net_pnl'] for p in trades),'actual_trading_profit':False}}
+        return {**await asyncio.to_thread(runtime.research19.status),'theses':await asyncio.to_thread(runtime.research19.theses),'assessments':await asyncio.to_thread(runtime.research19.assessments)}
     @app.post(api+'/research30/start')
     async def research30_start(body:dict,token=Depends(session)):
         if set(body)-{'path'} or (body.get('path') is not None and (not isinstance(body['path'],str) or len(body['path'])>2048)):raise HTTPException(422,'Invalid research path')
@@ -572,6 +625,23 @@ def create_app(data_dir=None):
     async def research30_scan(mint:str,token=Depends(session)):
         if not runtime.research19.evidence(mint):raise ResearchError('No preserved thesis for this mint')
         return await runtime.start({'market':'crypto','symbol':mint,'timeframe':'5m','source':'research30-manual'})
+
+    @app.get(api + "/research/backtest")
+    async def saved_historical(market: str, symbol: str, timeframe: str = '5m', token=Depends(session)):
+        if market not in ('crypto', 'forex', 'gold', 'stocks') or timeframe not in ('1m', '5m', '15m') or not 1 <= len(symbol) <= 80:
+            raise HTTPException(422, 'Select an exact supported research instrument and timeframe')
+        key = 'backtest:' + market + ':' + symbol
+        report = runtime.store.get(key + ':' + timeframe)
+        latest = runtime.store.get(key)
+        if report is None and latest and latest.get('timeframe') == timeframe:
+            report = latest
+        status = 'exact' if report else 'not_found'
+        if report is None and latest and not latest.get('timeframe'):
+            report, status = latest, 'legacy_unverified_timeframe'
+        return {'selection': {'market': market, 'symbol': symbol, 'timeframe': timeframe},
+                'status': status, 'report': report,
+                'matches_saved_strategy': (report.get('strategy_configuration') == configuration(dict(runtime.store.get('strategy', {}), market=market, higher_interval_seconds=3600, lower_interval_seconds=INTERVALS[timeframe]))) if report and report.get('strategy_configuration') else None,
+                'cost_policy': {'research': 'strategy_assumptions', 'live': 'verified_broker_economics', 'automatically_synchronized': False}}
 
     @app.post(api + "/research/backtest")
     async def historical(body: Historical, token=Depends(session)):
@@ -597,20 +667,25 @@ def create_app(data_dir=None):
         config = {"strategy": dict(body.config, market=body.market),
                   "higher_factor": 3600 // INTERVALS[body.timeframe],
                   "lower_interval_seconds": INTERVALS[body.timeframe]}
-        for key in ("spread_bps", "fee_bps", "slippage_bps"):
+        for key in ("spread_bps", "fee_bps", "slippage_bps", "risk_fraction"):
             if key in body.config:
                 config[key] = body.config[key]
         report = await asyncio.to_thread(backtest, rows, config)
-        report.update(source=rows[0].get("source") if rows else None, market=body.market, symbol=body.symbol, fetched_at=time.time())
+        report.update(source=rows[0].get("source") if rows else None, market=body.market, symbol=body.symbol, timeframe=body.timeframe, fetched_at=time.time())
         if timestamp_provenance is not None:
             report['timestamp_provenance'] = timestamp_provenance
-        runtime.store.set("backtest:" + body.market + ":" + body.symbol, report)
+        key = "backtest:" + body.market + ":" + body.symbol
+        old = runtime.store.get(key)
+        if old and not old.get('timeframe') and not runtime.store.get(key + ':legacy'):
+            runtime.store.set(key + ':legacy', old)
+        runtime.store.set(key + ':' + body.timeframe, report)
+        runtime.store.set(key, report)
         runtime.store.remember(body.market, body.symbol, {"historical_backtest": report})
         return report
 
     @app.post(api + "/proposals/{proposal_id}/approve")
     async def approve(proposal_id: str, token=Depends(session)):
-        raise HTTPException(409, "Live execution is disabled in this paper-evaluation release")
+        raise HTTPException(409, "Use the explicitly authorized live session. A proposal alone cannot bypass the seven-agent signal and fresh risk checks.")
 
     @app.post(api + "/proposals/{proposal_id}/reject")
     async def reject(proposal_id: str, token=Depends(session)):
@@ -626,7 +701,7 @@ def create_app(data_dir=None):
 
     @app.post(api + "/emergency")
     async def emergency(body: Emergency, token=Depends(session)):
-        if body.enabled:runtime.paper.configure({'enabled':False})
+        if body.enabled:runtime.live.stop(token, reason='Emergency stop engaged')
         return runtime.gateway.emergency_stop(token, body.enabled)
 
     @app.get(api + "/audit")

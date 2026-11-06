@@ -55,10 +55,17 @@ async function run(){
     rememberedSaved=true;checks.push('Actual Windows safeStorage/DPAPI encrypts an opt-in revocable device credential; no password or plaintext credential is persisted');
   }else{checks.push('Remembered-login availability reports actual platform secure-store support; no plaintext fallback used');}
   await window.locator('.nav[data-page=agents]').click();await window.waitForFunction(()=>window.VT_V11_AGENTS&&window.VT_V11_AGENTS.ready());if(await window.locator('#const-stage .node').count()!==6)throw new Error('Original planetary agents missing');checks.push('Unchanged V11 planetary renderer displays all six individual agents');
-  for(const name of ['command','agents','markets','accounts','strategy','performance','security','research']){await window.locator('.nav[data-page='+name+']').click();await window.locator('#page-'+name).waitFor({state:'visible'});if(!await window.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))throw new Error('Native layout overflow: '+name);}checks.push('All eight workspaces, including the merged AI Agents / War Room, render in the native desktop window without horizontal overflow');
+  for(const name of ['command','agents','markets','accounts','strategy','performance','security','research','signals']){await window.locator('.nav[data-page='+name+']').click();await window.locator('#page-'+name).waitFor({state:'visible'});if(!await window.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))throw new Error('Native layout overflow: '+name);}checks.push('All nine workspaces, including the merged AI Agents / War Room, render in the native desktop window without horizontal overflow');
   await window.locator('.nav[data-page=markets]').click();
   checks.push(...await require('./market-clock-fixture.cjs').marketClockFixture(window));
   checks.push(...await require('./chart-fixture.cjs').chartFixture(window));
+  checks.push(...await require('./chart-workstation-fixture.cjs').chartWorkstationFixture(window));
+  checks.push(...await require('./signal-chart-fixture.cjs').signalChartFixture(window));
+  checks.push(...await require('./market-loading-fixture.cjs').marketLoadingFixture(window));
+  checks.push(...await require('./workspace-performance-fixture.cjs').workspacePerformanceFixture(window));
+  checks.push(...await require('./signals-fixture.cjs').signalsFixture(window));
+  checks.push(...await require('./strategy-workspace-fixture.cjs').strategyWorkspaceFixture(window));
+  checks.push(...await require('./live-controls-fixture.cjs').liveControlsFixture(window));
   checks.push(...await require('./cinematic-fixture.cjs').cinematicFixture(window,{responsive:false}));
   await window.locator('.nav[data-page=research]').click();await window.locator('#research-health').filter({hasText:'JOURNAL_UNAVAILABLE'}).waitFor({state:'visible'});if(fs.existsSync(path.join(tmp,'unavailable-original-study.sqlite')))throw new Error('Original journal replaced');checks.push('Research30 missing-journal state is honest and creates no replacement study');
   await window.locator('.nav[data-page=agents]').click();await window.locator('#warroom-message').fill(fixtureMessage);await window.locator('#warroom-message-form button[type=submit]').click();

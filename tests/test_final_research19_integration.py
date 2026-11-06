@@ -51,11 +51,11 @@ def test_locked_snapshot_has_a_deadline_and_preserves_source(tmp_path):
     assert not backup.exists() and original_fingerprint(path)==before
 
 def test_empty_strong_thesis_set_removes_only_automatic_research_watch_entries(tmp_path,monkeypatch):
-    runtime=Runtime(tmp_path/'app');runtime.paper.configure({'enabled':True})
+    runtime=Runtime(tmp_path/'app');runtime.paper.configure({'enabled':True});runtime.store.set('monitor_enabled',True)
     manual={'market':'crypto','symbol':'SOLUSD','timeframe':'5m','source':'research30-manual'}
     runtime.store.set('watchlist',[manual,{'market':'crypto','symbol':MINT,'timeframe':'5m','source':'research30'}])
     monkeypatch.setattr(runtime.research19,'theses',lambda:[])
-    runtime.research19._paper_watchlist()
+    runtime.research19._refresh_research_watchlist()
     assert runtime.store.get('watchlist')==[manual]
 
 @pytest.mark.asyncio
@@ -159,7 +159,7 @@ def test_low_liquidity_is_not_automatic_broken_meme_thesis():
     assert result['evidence_domains']['verified_smart_money'] is None
 
 @pytest.mark.asyncio
-async def test_research_candidate_runs_existing_strategy_six_agents_and_paper(tmp_path,monkeypatch):
+async def test_archived_research_attribution_survives_strategy_replay_and_restart(tmp_path,monkeypatch):
     import runpy
     import vtcore.runtime as runtime_module
     path=tmp_path/'study.sqlite';study=fixture(path);backup_and_migrate(path)
@@ -167,8 +167,8 @@ async def test_research_candidate_runs_existing_strategy_six_agents_and_paper(tm
     with service.db_connect(path) as db:db.execute('INSERT INTO research19_profiles VALUES(?,?,?,?,?)',(MINT,'TEST_ONLY','Creator meme claim',json.dumps([{'url':'https://example.invalid'}]),START))
     q=evidence(now);study.insert(q,now=now);thesis=service.record_thesis(path,MINT,q,now)
     assert thesis['classification']=='STRONG THESIS'
-    runtime=Runtime(tmp_path/'app');runtime.store.set('backtest:crypto:'+MINT,{'edge_established':True,'source':'SYNTHETIC_TEST'});runtime.store.set('research19_path',str(path));runtime.paper.configure({'enabled':True})
-    runtime.research19._paper_watchlist();watch=runtime.store.get('watchlist')[0]
+    runtime=Runtime(tmp_path/'app');runtime.store.set('backtest:crypto:'+MINT,{'edge_established':True,'source':'SYNTHETIC_TEST'});runtime.store.set('research19_path',str(path));runtime.paper.configure({'enabled':True});runtime.store.set('monitor_enabled',True)
+    runtime.research19._refresh_research_watchlist();watch=runtime.store.get('watchlist')[0]
     assert watch['source']=='research30' and watch['symbol']==MINT
     high,low=runpy.run_path('tests/test_final_strategy.py')['complete_setup']()
     end=int(time.time()//300)*300-300;start=end-37200
@@ -188,7 +188,9 @@ async def test_research_candidate_runs_existing_strategy_six_agents_and_paper(tm
     monkeypatch.setattr(runtime,'market_service',lambda:Feed());monkeypatch.setattr(runtime_module,'ModelProvider',Model)
     async def no_live(*a,**k):raise AssertionError('Research-to-paper must never call a live gateway')
     monkeypatch.setattr(runtime.gateway,'execute',no_live)
-    result=await runtime.scan(watch);assert result['strategy']['valid'] and Model.calls==8
+    from vtcore.strategy import analyze_strategy, configuration
+    cfg=configuration({'market':'crypto','higher_interval_seconds':3600,'lower_interval_seconds':300})
+    result=await runtime.paper_scan(watch,await Feed().quote(),analyze_strategy(high,low,cfg),Feed(),cfg);assert result['strategy']['valid'] and Model.calls==8
     position=runtime.paper.state()['positions'][0];assert position['order']['research30']['mint']==MINT
     runtime.paper.mark('crypto',MINT,{'price':position['target']+1,'observed_at':time.time(),'source':'MOCK_ENGINEERING_ONLY'})
     recovered=Runtime(tmp_path/'app');assert recovered.paper.state()['history'][0]['order']['research30']['classification']=='STRONG THESIS'

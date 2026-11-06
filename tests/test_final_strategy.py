@@ -180,7 +180,7 @@ def test_timeframe_integrity(variant):
         analyze_strategy(high, low)
 
 
-@pytest.mark.parametrize("config", [{"risk_fraction": 1}, {"body_ratio": -1}, {"require_ifvg": "true"}, {"market": "stocks"},
+@pytest.mark.parametrize("config", [{"risk_fraction": 1}, {"body_ratio": -1}, {"require_ifvg": "true"}, {"market": "unsupported-market"},
                                      {"confluence_types": []}, {"lookback": 8.5}, {"sessions": []}, {"sessions": [{"name": "bad", "start_hour": 24, "end_hour": 1}]}])
 def test_bad_config_never_silently_falls_back(config):
     high, low = complete_setup()

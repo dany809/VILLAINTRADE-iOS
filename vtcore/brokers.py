@@ -10,6 +10,7 @@ from functools import partial
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from decimal import Decimal, InvalidOperation
+from numbers import Real
 import hashlib
 import json
 import math
@@ -60,7 +61,7 @@ FEED_ERRORS = {
     'MT5_POSITIONS_UNAVAILABLE': (503, 'MT5 position synchronization failed.', 'Wait for the terminal to reconnect and run the read-only connection test. Missing positions are never treated as an empty account.'),
     'MT5_HISTORY_UNAVAILABLE': (503, 'MT5 deal history synchronization failed.', 'Open the terminal Account History tab, allow it to load, and repeat the read-only connection test.'),
     'MT5_SYMBOLS_UNAVAILABLE': (503, 'The terminal returned no instrument list.', 'Wait for terminal synchronization and check Market Watch in the selected terminal.'),
-    'MT5_MARKET_DATA_UNAVAILABLE': (503, 'The terminal returned no tick for this instrument.', 'Check the exact broker symbol, Market Watch and the broker market session. No live quote was invented.'),
+    'MT5_MARKET_DATA_UNAVAILABLE': (503, 'MT5 has not supplied a usable tick timestamp for this instrument.', 'The symbol may still be synchronizing after selection or its feed may be unavailable. Check the exact instrument in MT5 Market Watch and retry after quotes arrive. Other scanner candidates can continue; do not change the clock profile for a missing tick.'),
     'MT5_SESSION_REPLACED': (409, 'This MT5 connection was replaced by another connection.', 'Use the current connection or reconnect explicitly. An older adapter cannot reinitialize or shut down the active terminal.'),
     'MT5_CONNECTION_CLOSED': (409, 'This MT5 adapter is disconnected.', 'Reconnect the broker explicitly before monitoring resumes.'),
     'MT5_CLOCK_POLICY_CONFLICT': (409, 'Stored MT5 timestamp settings disagree.', 'Select one explicit clock interpretation for the verified account. Existing observations and settings were not rewritten.'),
@@ -136,6 +137,7 @@ class BrokerError(RuntimeError):
         self.provider_timestamp = None
         self.observed_at = None
         self.clock_context = None
+        self.tick_context = None
         if self.validation_reason == 'timestamp_in_future':
             for key, value in (('provider_timestamp', provider_timestamp), ('observed_at', observed_at)):
                 if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and 0 < value < 253402300800:
@@ -153,6 +155,25 @@ class BrokerError(RuntimeError):
                 value[key] = getattr(self, key)
         if self.provider_timestamp is not None and self.observed_at is not None:
             value['clock_skew_seconds'] = self.provider_timestamp - self.observed_at
+        # Explicit SDK field names distinguish absent/zero raw event times from
+        # the receipt clock. Do not serialize arbitrary native rows or strings.
+        tick = self.tick_context
+        if isinstance(tick, dict) and self.diagnostic_stage in ('quote_validation', 'symbol_info_tick'):
+            for field, upper in (('sdk_tick_time', 253402300800), ('sdk_tick_time_msc', 253402300800000),
+                                 ('tick_observed_at', 253402300800)):
+                number = tick.get(field)
+                if isinstance(number, Real) and not isinstance(number, bool):
+                    try:
+                        safe = float(number)
+                    except (ValueError, TypeError, OverflowError):
+                        continue
+                    if math.isfinite(safe) and 0 <= safe < upper:
+                        value[field] = safe
+            if tick.get('tick_state') in ('empty', 'missing', 'received'):
+                value['tick_state'] = tick['tick_state']
+            attempts = tick.get('tick_read_attempts')
+            if type(attempts) is int and 1 <= attempts <= 3:
+                value['tick_read_attempts'] = attempts
         clock = self.clock_context
         if isinstance(clock, dict) and clock.get('timestamp_basis') in ('utc', 'hfm_server', 'hfm_server_eu'):
             value['timestamp_basis'] = clock['timestamp_basis']
@@ -165,6 +186,28 @@ class BrokerError(RuntimeError):
             raw = clock.get('provider_timestamp_raw')
             if isinstance(raw, (int, float)) and not isinstance(raw, bool) and math.isfinite(raw) and 0 < raw < 253402300800:
                 value['provider_timestamp_raw'] = float(raw)
+            # A verified MT5 interpretation needs an actionable account-policy
+            # diagnostic, not an assertion that the user's Windows clock is
+            # wrong. Preserve the generic provider error for absent, malformed
+            # or inconsistent provenance; never estimate an offset from age.
+            if (self.code == 'PROVIDER_DATA_INVALID' and self.validation_reason == 'timestamp_in_future'
+                    and self.diagnostic_stage in ('quote_validation', 'candle_validation')
+                    and self.provider_timestamp is not None and self.observed_at is not None
+                    and self.provider_timestamp > self.observed_at + 5
+                    and value.get('timestamp_policy') == expected_policy):
+                try:
+                    metadata = MT5MarketClock(clock['timestamp_basis']).metadata(raw, self.provider_timestamp)
+                except MT5TimeError:
+                    metadata = None
+                if metadata is not None and value.get('timestamp_offset_seconds') == metadata['timestamp_offset_seconds']:
+                    label = {'utc':'UTC', 'hfm_server':'HFM calendar', 'hfm_server_eu':'legacy HFM EU'}[clock['timestamp_basis']]
+                    value['detail'] = 'The MT5 market timestamp is ahead of its UTC observation time under the selected ' + label + ' interpretation.'
+                    next_step = ('Choose HFM compatibility only after confirming this feed uses server time.'
+                                 if clock['timestamp_basis'] == 'utc' else
+                                 'Recheck this feed and the selected profile; do not apply another offset.')
+                    value['hint'] = ('Open chart Tools > Broker timestamp settings, or Brokers > MT5 market timestamp interpretation. '
+                                     'Compare provider_timestamp_raw, provider_timestamp and observed_at in Check feed. '
+                                     + next_step + ' Future-time and stale-price validation remain enforced.')
         return status, value
 class ExecutionUnknown(BrokerError):
     """Submission may have reached provider. Reconcile, never automatically retry."""
@@ -317,6 +360,26 @@ def _order(order):
     if not re.fullmatch(r'[A-Za-z0-9_.:-]{1,64}',client):raise BrokerError('Valid execution identity required')
     return symbol,side,size,stop,take,client
 
+
+def _execution_authorized(check):
+    """Recheck a controller grant at the actual provider-send boundary.
+
+    No callback is sent to a provider or persisted. MT5 invokes this on its
+    dedicated worker, so it must be synchronous and thread-safe/read-only.
+    """
+    if check is None:
+        return
+    import inspect
+    from .execution import GatewayError
+    if not callable(check):
+        raise GatewayError('Live authorization check is unavailable.')
+    result = check()
+    if inspect.isawaitable(result):
+        if inspect.iscoroutine(result): result.close()
+        raise GatewayError('Live authorization check must be synchronous and read-only.')
+    if result is not True:
+        raise GatewayError('Live authorization expired or stopped before provider submission.')
+
 class OandaBroker:
     """OANDA live v20 account. Token stays inside this adapter only."""
     base='https://api-fxtrade.oanda.com/v3'
@@ -329,7 +392,8 @@ class OandaBroker:
         payload=await self._get('/accounts/'+self.account_id+'/summary');a=payload.get('account',{})
         if not isinstance(a,dict) or a.get('id') != self.account_id or not isinstance(a.get('currency'),str) or not a['currency']:
             raise BrokerError('Provider account identity is missing or inconsistent')
-        return {'account_id':str(a.get('id',self.account_id)),'currency':a.get('currency'),'balance':finite(a.get('balance'),'balance'),'equity':finite(a.get('NAV'),'equity'),'available_margin':finite(a.get('marginAvailable'),'available_margin'),'free_margin':finite(a.get('marginAvailable'),'available_margin'),'margin_used':finite(a.get('marginUsed'),'margin_used',nonnegative=True),'unrealized_pnl':finite(a.get('unrealizedPL'),'unrealized_pnl'),'unrealized_pnl_verified':True,'source':self.source,'timestamp':time.time(),'positions_verified':False,'open_risk_amount':None}
+        scope=hashlib.sha256(json.dumps([self.source,self.base,self.account_id,a['currency']],separators=(',',':')).encode()).hexdigest()
+        return {'account_id':str(a.get('id',self.account_id)),'account_scope':scope,'currency':a.get('currency'),'balance':finite(a.get('balance'),'balance'),'equity':finite(a.get('NAV'),'equity'),'available_margin':finite(a.get('marginAvailable'),'available_margin'),'free_margin':finite(a.get('marginAvailable'),'available_margin'),'margin_used':finite(a.get('marginUsed'),'margin_used',nonnegative=True),'unrealized_pnl':finite(a.get('unrealizedPL'),'unrealized_pnl'),'unrealized_pnl_verified':True,'source':self.source,'timestamp':time.time(),'positions_verified':False,'open_risk_amount':None}
     async def positions(self):
         p=await self._get('/accounts/'+self.account_id+'/openPositions')
         if not isinstance(p.get('positions'),list):raise BrokerError('Provider position synchronization is incomplete')
@@ -373,11 +437,14 @@ class OandaBroker:
         # Provider commission schedules can include minimum/unitsTraded. OANDA
         # financing, minimum commission and account-specific costs are not inferred.
         return {**spec,'costs_verified':False,'expected_cost':None,'margin_verified':same,'margin_required':size*quote['ask']*spec['margin_rate'] if same else None,'quote_to_account_rate':1.0 if same else None,'reason':'Account-specific commission/financing and transaction costs require verified schedule; execution blocked','timestamp':time.time()}
-    async def execute(self,order):
+    async def execute(self,order,*,authorization_check=None):
+        _execution_authorized(authorization_check)
         symbol,side,size,stop,take,client=_order(order);symbol=symbol.replace('/','_')
         quote=await self.quote(order.get('market','forex'),symbol)
+        _execution_authorized(authorization_check)
         if time.time()-quote['timestamp']>15:raise BrokerError('Stale broker quote')
         spec=await self.instrument(symbol)
+        _execution_authorized(authorization_check)
         if size<spec['min_units'] or size>spec['max_units'] or abs(size/spec['unit_step']-round(size/spec['unit_step']))>1e-7:raise BrokerError('OANDA quantity outside instrument limits')
         precision=spec['digits']
         if precision<0 or precision>12:raise BrokerError('Invalid provider price precision')
@@ -392,6 +459,7 @@ class OandaBroker:
         bound=(math.floor(raw_bound*scale) if side=='buy' else math.ceil(raw_bound*scale))/scale
         if (side=='buy' and quote['ask']>bound) or (side=='sell' and quote['bid']<bound):raise BrokerError('Current quote exceeds approved price bound')
         payload={'order':{'type':'MARKET','instrument':symbol,'units':str(size if side=='buy' else -size),'timeInForce':'FOK','positionFill':'DEFAULT','priceBound':format(bound,'.'+str(precision)+'f'),'clientExtensions':{'id':client},'stopLossOnFill':{'price':format(stop,'.'+str(precision)+'f'),'timeInForce':'GTC'},'takeProfitOnFill':{'price':format(take,'.'+str(precision)+'f'),'timeInForce':'GTC'}}}
+        _execution_authorized(authorization_check)
         p=await self.http.request('POST',self.base+'/accounts/'+self.account_id+'/orders',safe=False,json=payload)
         if 'orderFillTransaction' in p:
             f=p['orderFillTransaction'];return {'status':'filled','broker_order_id':str(f.get('orderID',f.get('id'))),'client_id':client,'filled_units':abs(finite(f.get('units'),'units')),'filled_price':finite(f.get('price'),'price',positive=True),'timestamp':timestamp(f.get('time')),'source':self.source,'fees':None,'commission':finite(f['commission'],'commission') if f.get('commission') is not None else None,'realized_pnl':finite(f['pl'],'pl') if f.get('pl') is not None else None,'pnl_verified':False,'costs_verified':False}
@@ -666,7 +734,7 @@ class MT5Broker:
         self._retry_at = 0.0
         self._last_failure = None
 
-    def _worker_call(self, name, args, kwargs):
+    def _worker_call(self, name, args, kwargs, authorization_check=None):
         module = self._worker_module()
         self._worker_initialize(module)
         # The terminal normally reconnects itself. Do not repeatedly shut down
@@ -690,6 +758,10 @@ class MT5Broker:
         # account poll does not authorize reading another account's positions.
         if name != 'account_info':
             self._worker_check_identity(module)
+        if name == 'order_send':
+            # Queue time and native initialization may outlive an ephemeral
+            # grant. Recheck on this owning worker immediately before the send.
+            _execution_authorized(authorization_check)
         try:
             result = fn(*args, **kwargs)
         except Exception:
@@ -717,12 +789,12 @@ class MT5Broker:
             raise BrokerError('MT5 account changed', code='MT5_ACCOUNT_CHANGED', diagnostic_stage='account_info', retryable=False)
         self._account_identity = identity
 
-    async def _call(self, name, *args, **kwargs):
+    async def _call(self, name, *args, authorization_check=None, **kwargs):
         async with self._lock:
             if self._inflight is not None and not self._inflight.done():
                 raise BrokerError('MT5 previous native request is still running', code='MT5_SDK_COMMUNICATION_FAILED',
                                   diagnostic_stage='sdk_call', retryable=True, retry_after=2.0)
-            task = asyncio.create_task(_mt5_sdk_call(self._worker_call, name, args, kwargs))
+            task = asyncio.create_task(_mt5_sdk_call(self._worker_call, name, args, kwargs, authorization_check))
             task.add_done_callback(lambda done: done.exception() if not done.cancelled() else None)
             self._inflight = task
             try:
@@ -789,7 +861,10 @@ class MT5Broker:
 
     async def account(self):
         a=await self._call('account_info')
-        return {'account_id':str(a.login),'currency':a.currency,'balance':finite(a.balance,'balance'),'equity':finite(a.equity,'equity'),'available_margin':finite(a.margin_free,'available_margin'),'free_margin':finite(a.margin_free,'free_margin'),'margin_used':finite(a.margin,'margin_used',nonnegative=True),'unrealized_pnl':finite(a.profit,'profit'),'unrealized_pnl_verified':True,'source':self.source,'timestamp':time.time(),'positions_verified':False,'open_risk_amount':None}
+        # Numeric logins are not globally unique across MT5 broker servers.
+        # Bind the official SDK account identity without exposing server names.
+        scope=hashlib.sha256(json.dumps([self.source,str(a.login),a.currency,str(getattr(a,'server',''))],separators=(',',':')).encode()).hexdigest()
+        return {'account_id':str(a.login),'account_scope':scope,'currency':a.currency,'balance':finite(a.balance,'balance'),'equity':finite(a.equity,'equity'),'available_margin':finite(a.margin_free,'available_margin'),'free_margin':finite(a.margin_free,'free_margin'),'margin_used':finite(a.margin,'margin_used',nonnegative=True),'unrealized_pnl':finite(a.profit,'profit'),'unrealized_pnl_verified':True,'source':self.source,'timestamp':time.time(),'positions_verified':False,'open_risk_amount':None}
     async def positions(self):
         rows=await self._call('positions_get')
         if rows is None:raise BrokerError('MT5 positions unavailable')
@@ -800,6 +875,7 @@ class MT5Broker:
         return [{'symbol':r.name,'name':r.name,'description':getattr(r,'description',''),
                  'base_currency':getattr(r,'currency_base',''),'quote_currency':getattr(r,'currency_profit',''),
                  'path':getattr(r,'path',''),
+                 'trade_mode':getattr(r,'trade_mode',None) if type(getattr(r,'trade_mode',None)) is int and 0<=r.trade_mode<=4 else None,
                  'calculation_mode':getattr(r,'trade_calc_mode',None) if isinstance(getattr(r,'trade_calc_mode',None),int) and not isinstance(getattr(r,'trade_calc_mode',None),bool) else None,
                  'source':self.source} for r in rows if isinstance(getattr(r,'name',None),str)][:5000]
     async def resolve_symbol(self,symbol):
@@ -813,19 +889,67 @@ class MT5Broker:
         candidates=[r['symbol'] for r in rows if r['symbol'].upper().startswith(compact)]
         if len(candidates)==1:return candidates[0]
         raise BrokerError('MT5 symbol resolution failed',code='AMBIGUOUS_SYMBOL' if candidates else 'INSTRUMENT_UNAVAILABLE')
+
+    async def _selected_tick(self, symbol, policy):
+        """Bounded idempotent read after Market Watch subscription.
+
+        symbol_select does not guarantee the first tick has arrived. Retry only
+        absent or exact-zero native event clocks; malformed, stale or future
+        observations still go through the normal strict validators once.
+        """
+        last_error = None
+        for attempt in range(3):
+            try:
+                tick = await self._call('symbol_info_tick', symbol)
+            except BrokerError as exc:
+                if exc.code != 'MT5_MARKET_DATA_UNAVAILABLE':
+                    raise
+                last_error, tick = exc, None
+            seconds, millis = getattr(tick, 'time', None), getattr(tick, 'time_msc', 0)
+            zero = lambda value: isinstance(value, Real) and not isinstance(value, bool) and value == 0
+            empty = tick is not None and zero(seconds) and zero(millis)
+            context = {'sdk_tick_time': seconds, 'sdk_tick_time_msc': getattr(tick, 'time_msc', None),
+                       'tick_observed_at': time.time(), 'tick_state': 'missing' if tick is None else 'empty' if empty else 'received',
+                       'tick_read_attempts': attempt+1}
+            if tick is not None and not empty:
+                return tick, context
+            if attempt < 2:
+                await asyncio.sleep((.1, .25)[attempt])
+        error = BrokerError('MT5 symbol has no observed event clock', code='MT5_MARKET_DATA_UNAVAILABLE',
+                            diagnostic_stage='symbol_info_tick', sdk_code=last_error.sdk_code if last_error else None,
+                            retryable=True, retry_after=2)
+        error.tick_context = context
+        error.clock_context = {'timestamp_basis': policy.basis, 'timestamp_policy': policy.policy}
+        raise error
+
+    @staticmethod
+    def _tick_time(tick):
+        # Only an actual numeric zero (or an absent legacy SDK attribute) means
+        # use the seconds field. Falsy malformed values are not fallback signals.
+        millis = getattr(tick, 'time_msc', 0)
+        if isinstance(millis, bool) or not isinstance(millis, Real):
+            raise BrokerError('Invalid native millisecond field', validation_reason='number_invalid', validation_field='timestamp')
+        millis = finite(millis, 'timestamp', nonnegative=True)
+        return millis/1000 if millis > 0 else tick.time
+
     async def quote_snapshot(self,market,symbol):
         """Display-only last observation. Never substitutes for quote()/execution."""
         requested=symbol
         policy=self._market_clock
         symbol=await self.resolve_symbol(symbol)
         if not await self._call('symbol_select',symbol,True):raise BrokerError('MT5 symbol unavailable')
-        tick=await self._call('symbol_info_tick',symbol)
+        tick,tick_context=await self._selected_tick(symbol,policy)
+        clock=None
         try:
-            millis=getattr(tick,'time_msc',0)
-            raw=finite(millis,'timestamp',positive=True)/1000 if millis else finite(tick.time,'timestamp',positive=True)
+            raw=self._tick_time(tick)
             stamp,clock=self._market_time(raw,policy);stamp=timestamp(stamp);observed=time.time()
             bid=finite(tick.bid,'bid',positive=True);ask=finite(tick.ask,'ask',positive=True)
             if ask<bid:raise BrokerError('Crossed provider quote',validation_reason='quote_crossed')
+        except BrokerError as exc:
+            exc.diagnostic_stage='quote_validation'
+            exc.tick_context=tick_context
+            if clock is not None:exc.clock_context=clock
+            raise
         except (AttributeError,TypeError,ValueError):
             raise BrokerError('Invalid MT5 tick fields',validation_reason='quote_shape_invalid') from None
         age=observed-stamp
@@ -843,20 +967,21 @@ class MT5Broker:
         policy=self._market_clock
         symbol=await self.resolve_symbol(symbol)
         if not await self._call('symbol_select',symbol,True):raise BrokerError('MT5 symbol unavailable')
-        r=await self._call('symbol_info_tick',symbol)
-        if r is None:raise BrokerError('MT5 tick unavailable')
+        r,tick_context=await self._selected_tick(symbol,policy)
         clock = None
         try:
-            millis=getattr(r,'time_msc',0)
-            raw=finite(millis,'timestamp',positive=True)/1000 if millis else r.time
+            raw=self._tick_time(r)
             when, clock = self._market_time(raw,policy)
             return validate_quote(r.bid,r.ask,when,self.source,requested,market,provider_symbol=symbol,**clock)
         except BrokerError as exc:
             exc.diagnostic_stage='quote_validation'
+            exc.tick_context=tick_context
             if clock is not None:exc.clock_context=clock
             raise
         except (KeyError,IndexError,TypeError,ValueError,AttributeError):
-            raise BrokerError('Invalid MT5 tick fields',validation_reason='quote_shape_invalid',diagnostic_stage='quote_validation') from None
+            error=BrokerError('Invalid MT5 tick fields',validation_reason='quote_shape_invalid',diagnostic_stage='quote_validation')
+            error.tick_context=tick_context
+            raise error from None
     async def candles(self,market,symbol,timeframe='1m',count=300,*,include_forming=False):
         policy=self._market_clock
         if timeframe not in TIMEFRAMES:raise BrokerError('Unsupported timeframe')
@@ -946,10 +1071,14 @@ class MT5Broker:
                     economics[key]=sign*finite(value,'SDK account-currency profit')
                     economics['profit_calculation_source']='MetaTrader5.order_calc_profit'
         return {**spec,**economics,'costs_verified':False,'expected_cost':None,'margin_verified':margin is not None,'margin_required':finite(margin,'margin_required',nonnegative=True) if margin is not None else None,'quote_to_account_rate':1.0 if same else None,'reason':'Native contract, margin and gross PnL calculations exclude account-specific commission/financing; verified total transaction cost is unavailable','timestamp':time.time()}
-    async def execute(self,order):
+    async def execute(self,order,*,authorization_check=None):
+        _execution_authorized(authorization_check)
         symbol,side,size,stop,take,client=_order(order)
         if len(client)>31:raise BrokerError('MT5 client identity must fit 31-character terminal comment')
-        spec=await self.instrument(symbol);quote=await self.quote(order.get('market','forex'),symbol)
+        spec=await self.instrument(symbol)
+        _execution_authorized(authorization_check)
+        quote=await self.quote(order.get('market','forex'),symbol)
+        _execution_authorized(authorization_check)
         if order.get('provider_symbol') and order['provider_symbol']!=spec['provider_symbol']:raise BrokerError('Instrument mapping changed after approval')
         if time.time()-quote['timestamp']>15:raise BrokerError('Stale broker quote')
         if size<spec['min_units'] or size>spec['max_units'] or abs(size/spec['unit_step']-round(size/spec['unit_step']))>1e-7:raise BrokerError('MT5 volume outside instrument limits')
@@ -969,7 +1098,8 @@ class MT5Broker:
         mt5=self._module
         request={'action':getattr(mt5,'TRADE_ACTION_DEAL',1),'symbol':spec['provider_symbol'],'volume':size,'type':getattr(mt5,'ORDER_TYPE_BUY',0) if side=='buy' else getattr(mt5,'ORDER_TYPE_SELL',1),'price':quote['ask'] if side=='buy' else quote['bid'],'sl':round(stop,spec['digits']),'tp':round(take,spec['digits']),'deviation':deviation,'type_time':getattr(mt5,'ORDER_TIME_GTC',0),'comment':client[:31]}
         # No automatic retry and no fallback to unprotected orders.
-        try:result=await self._call('order_send',request)
+        _execution_authorized(authorization_check)
+        try:result=await self._call('order_send',request,authorization_check=authorization_check)
         except BrokerError:raise ExecutionUnknown('MT5 submission failed ambiguously; reconcile terminal history') from None
         if result is None:raise ExecutionUnknown('MT5 returned no submission result; reconciliation required')
         code=result.retcode

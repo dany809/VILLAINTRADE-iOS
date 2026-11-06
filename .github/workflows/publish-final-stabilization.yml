@@ -1,4 +1,4 @@
-name: Publish verified VILLAINTRADE release
+name: Publish combined verified artifacts (requires available Actions storage)
 on:
   workflow_dispatch:
     inputs:
@@ -21,7 +21,6 @@ jobs:
       contents: write
       actions: read
     env:
-      GH_TOKEN: ${{ github.token }}
       VT_WINDOWS_RUN: ${{ inputs.windows_run_id }}
       VT_IOS_RUN: ${{ inputs.ios_run_id }}
     steps:
@@ -39,6 +38,8 @@ jobs:
           cache-dependency-path: apps/mobile/package-lock.json
       - name: Fetch authoritative native run and job metadata
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           [[ "$VT_WINDOWS_RUN" =~ ^[0-9]+$ && "$VT_IOS_RUN" =~ ^[0-9]+$ ]]
@@ -97,27 +98,28 @@ jobs:
             --ios-run release/evidence/ios-run.json \
             --ios-jobs release/evidence/ios-jobs.json \
             --source-zip release/VILLAINTRADE-FINAL-SOURCE.zip \
-            --git-root . --minimum-backend-tests 935 \
+            --git-root . --minimum-backend-tests 1655 \
             --output release/VERIFIED-ENGINEERING-REPORT.json
       - name: Assemble exact verified release files and checksums
         run: python .github/scripts/assemble_final_release.py
       - name: Publish private evaluation candidate without replacing existing assets
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           VT_BUILD_SHA=$(python -c "import json;print(json.load(open('release/VERIFIED-ENGINEERING-REPORT.json'))['windows_source_commit'])")
-          VT_TAG="v21.0.0-${VT_BUILD_SHA:0:7}"
-          if gh release view "$VT_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo 'This immutable release already exists. Its assets were not replaced.' >&2
-            exit 1
-          fi
+          VT_VERSION=$(python -c "import json;print(json.load(open('release/VERIFIED-ENGINEERING-REPORT.json'))['application_version'])")
+          VT_TAG="v${VT_VERSION}-${VT_BUILD_SHA:0:7}"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$VT_TAG" --jq 'length')" = 0
           gh release create "$VT_TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title 'VILLAINTRADE 21 — Windows and iPhone verified release' \
-            --prerelease --notes-file release/ENGINEERING-REPORT.md \
+            --title "VILLAINTRADE $VT_VERSION — Windows and unsigned iPhone" \
+            --draft --prerelease --notes-file release/ENGINEERING-REPORT.md \
             release/VILLAINTRADE-FINAL-Setup.exe release/VILLAINTRADE-FINAL-SOURCE.zip \
             release/VILLAINTRADE-iOS-UNSIGNED.ipa release/VILLAINTRADE-VERIFICATION.zip \
             release/ENGINEERING-REPORT.md release/VERIFIED-ENGINEERING-REPORT.json \
             release/FILES-MODIFIED.txt release/SHA256SUMS.txt
+          gh release edit "$VT_TAG" --repo "$GITHUB_REPOSITORY" --draft=false
       - uses: actions/upload-artifact@v4
         if: always()
         with:

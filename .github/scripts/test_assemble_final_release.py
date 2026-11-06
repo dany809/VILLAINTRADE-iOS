@@ -40,7 +40,8 @@ def test_changed_bytes_cannot_reuse_successful_build_report(tmp_path):
     with pytest.raises(ValueError,match='disagrees'):module.validate_ipa(path,report)
 
 
-@pytest.mark.parametrize('extra',['Payload/App.app/owner.p12','Payload/App.app/.env','Payload/App.app/_CodeSignature/CodeResources','../outside'])
+@pytest.mark.parametrize('extra',['Payload/App.app/owner.p12','Payload/App.app/.env','Payload/App.app/_CodeSignature/CodeResources','../outside',
+    'Payload/App.app/public/credentials.json', 'Payload/App.app/session.json', 'Payload/App.app/owner.db'])
 def test_signing_secrets_signature_or_unsafe_archive_are_refused(tmp_path,extra):
     path,report=fixture(tmp_path,extra=extra)
     with pytest.raises(ValueError):module.validate_ipa(path,report)
@@ -49,3 +50,22 @@ def test_signing_secrets_signature_or_unsafe_archive_are_refused(tmp_path,extra)
 def test_signed_report_cannot_be_published_as_unsigned(tmp_path):
     path,report=fixture(tmp_path);value=json.loads(report.read_text());value['signed']=True;report.write_text(json.dumps(value))
     with pytest.raises(ValueError,match='disagrees'):module.validate_ipa(path,report)
+
+
+def test_version_report_cannot_disguise_other_native_metadata(tmp_path):
+    path, report=fixture(tmp_path);value=json.loads(report.read_text());value['app_version']='21.2.0';report.write_text(json.dumps(value))
+    with pytest.raises(ValueError,match='native metadata'):module.validate_ipa(path,report)
+
+
+@pytest.mark.parametrize('changed', [None, 'desktop', 'mobile', 'backend', 'iphone', 'malformed'])
+def test_combined_release_version_is_derived_from_all_actual_packages_and_artifacts(tmp_path, changed):
+    for app in ('desktop','mobile'):
+        path=tmp_path/'apps'/app/'package.json';path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({'version':'21.2.0' if changed != app else '21.0.0'}))
+    windows={'build_identity':{'application_version':'21.2.0' if changed != 'backend' else '21.0.0'}}
+    ipa={'app_version':'21.2.0' if changed != 'iphone' else '21.0.0'}
+    if changed=='malformed':ipa['app_version']='v21.2.0;unsafe'
+    if changed is None:
+        assert module.release_version(tmp_path,windows,ipa)=='21.2.0'
+    else:
+        with pytest.raises(ValueError,match='versions differ'):module.release_version(tmp_path,windows,ipa)

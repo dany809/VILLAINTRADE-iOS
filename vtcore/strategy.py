@@ -97,8 +97,8 @@ def configuration(config: dict | None = None) -> dict:
             cfg[key] = _number(cfg[key], key)
             if not 1 <= cfg[key] <= 604800:
                 raise StrategyDataError(f"{key}: outside 1–604800 seconds")
-    if cfg["market"] not in ("crypto", "forex", "gold"):
-        raise StrategyDataError("market must be crypto, forex, or gold")
+    if cfg["market"] not in ("crypto", "forex", "gold", "stocks"):
+        raise StrategyDataError("market must be crypto, forex, gold, or stocks")
     if not isinstance(cfg["confluence_types"], list) or not cfg["confluence_types"] or any(
             x not in ("fvg", "order_block", "breaker_block") for x in cfg["confluence_types"]):
         raise StrategyDataError("Unknown or empty confluence_types")

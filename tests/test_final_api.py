@@ -1,6 +1,7 @@
 """HTTP integration tests with isolated databases; no financial transactions."""
 import asyncio
 import importlib
+import json
 import sqlite3
 import time
 
@@ -225,14 +226,64 @@ async def test_model_change_preserves_key_and_provider_change_does_not_reuse_it(
         assert 'TEST_GROQ_KEY' not in (await client.get('/api/final/state',headers=headers)).text
 
 @pytest.mark.asyncio
-async def test_paper_is_explicitly_isolated_and_default_disabled(client,app):
+async def test_retired_simulation_routes_preserve_every_archived_ledger_table(client,app):
     async with client:
         headers=await login(client)
-        r=await client.get('/api/final/paper',headers=headers)
-        assert r.json()['mode']=='PAPER_SIMULATION' and r.json()['config']['enabled'] is False
-        assert (await client.get('/api/final/state',headers=headers)).json()['account'] is None
-        await client.post('/api/final/emergency',headers=headers,json={'enabled':True})
-        assert app.state.runtime.paper.config()['enabled'] is False
+        # Existing installation fixture, never a real quote or order. Even its
+        # formerly enabled setting must remain preserved while public controls
+        # are retired and the live workspace cannot consume the simulation.
+        tables=('final_paper_config','final_paper_account','final_paper_positions',
+                'final_paper_journal','final_paper_equity')
+        with app.state.runtime.paper.db() as db:
+            old=json.loads(db.execute('SELECT value FROM final_paper_config').fetchone()[0]);old['enabled']=True
+            db.execute('UPDATE final_paper_config SET value=?',(json.dumps(old),))
+            db.execute('INSERT INTO final_paper_positions(id,signal_id,state,order_json,entry,units,stop,target,entry_fee,mark,created) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                       ('archived-position','archived-signal','open',json.dumps({'market':'stocks','symbol':'ARCHIVED_FIXTURE','side':'buy','simulated':True}),100,1,99,103,.1,100,time.time()))
+            db.execute('INSERT INTO final_paper_journal(timestamp,event,payload) VALUES(?,?,?)',
+                       (time.time(),'opened',json.dumps({'id':'archived-position','simulated':True})))
+            db.execute('INSERT INTO final_paper_equity(timestamp,equity) VALUES(?,?)',(time.time(),9999.9))
+            before={table:[tuple(row) for row in db.execute('SELECT * FROM '+table+' ORDER BY rowid')] for table in tables}
+        for method,path,payload in [('GET','/api/final/paper',None),
+            ('PUT','/api/final/paper/config',{'enabled':True,'initial_balance':25000}),
+            ('POST','/api/final/paper/positions/archived-position/close',{})]:
+            response=await client.request(method,path,headers=headers,json=payload)
+            assert response.status_code==410 and 'preserved' in response.json()['detail']
+        state=(await client.get('/api/final/state',headers=headers)).json()
+        assert 'paper' not in state and state['account'] is None
+        assert state['live']['mode']=='LIVE' and state['live']['active'] is False
+        assert app.state.runtime.gateway.execution_enabled is False
+        with app.state.runtime.paper.db() as db:
+            after={table:[tuple(row) for row in db.execute('SELECT * FROM '+table+' ORDER BY rowid')] for table in tables}
+        assert after==before
+        assert (await client.get('/api/final/paper')).status_code==401
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('two_factor',[False,True])
+async def test_live_start_http_requires_acknowledgement_fresh_two_factor_and_readiness(client,app,two_factor):
+    async with client:
+        subject={'market':'stocks','symbol':'EXPLICIT_FIXTURE','timeframe':'5m','acknowledge_live':True}
+        assert (await client.post('/api/final/live/start',json=subject)).status_code==401
+        headers=await login(client,two_factor=two_factor)
+        readiness=await client.get('/api/final/live/readiness',headers=headers,
+                                   params={key:value for key,value in subject.items() if key!='acknowledge_live'})
+        assert readiness.status_code==200 and readiness.json()['readiness_revision']
+        subject['readiness_revision']=readiness.json()['readiness_revision']
+        absent_ack=await client.post('/api/final/live/start',headers=headers,json={k:v for k,v in subject.items() if k!='acknowledge_live'})
+        assert absent_ack.status_code==409
+        response=await client.post('/api/final/live/start',headers=headers,json=subject)
+        if not two_factor:
+            assert response.status_code==401
+        else:
+            assert response.status_code==409 and response.json()['started'] is False
+            assert 'LIVE_BROKER_REQUIRED' in {blocker['code'] for blocker in response.json()['blockers']}
+            with sqlite3.connect(app.state.runtime.db_path) as db:
+                db.execute('UPDATE auth_sessions SET created=?',(time.time()-301,))
+            assert (await client.post('/api/final/live/start',headers=headers,json=subject)).status_code==401
+        assert (await client.post('/api/v1/live/start',headers=headers,json=subject)).status_code==404
+        assert app.state.runtime.live.state()['active'] is False
+        assert app.state.runtime.gateway.execution_enabled is False
+        assert app.state.runtime.gateway.list_proposals()==[]
 
 @pytest.mark.asyncio
 async def test_service_availability_does_not_expose_saved_keys(client,app):

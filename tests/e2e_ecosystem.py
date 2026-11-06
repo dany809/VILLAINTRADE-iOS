@@ -14,6 +14,7 @@ from vtcore.security import totp_code
 
 def run():
     checks=[];errors=[];bearers=[]
+    output=Path(os.environ.get("VT_E2E_OUTPUT",str(ROOT/"docs")));output.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='vt-mobile-acceptance-') as temporary:
         private=Path(temporary);nonce=secrets.token_hex(32)
         with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
@@ -67,7 +68,7 @@ def run():
                     else:page.locator('.bottom-nav button[data-page='+section+']').click()
                 for width in (360,390,430):
                     page.set_viewport_size({'width':width,'height':844})
-                    for section in ('home','agents','warroom','markets','research','paper','account','performance','notifications','settings','more'):
+                    for section in ('home','agents','warroom','markets','research','signals','account','performance','notifications','settings','more'):
                         go(section)
                         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),f'Overflow {section} at {width}'
                 checks.append('All 11 mobile workspaces fit 360/390/430px iPhone widths with no horizontal overflow')
@@ -98,13 +99,31 @@ def run():
                 page.locator('#connection-badge').click();page.wait_for_timeout(500)
                 assert page.evaluate("() => JSON.stringify(document.querySelector('#market-chart').layout.xaxis.range)")==zoom
                 checks.append('User chart zoom survives an authoritative state refresh without replacing the chart instance')
-                page.screenshot(path=str(ROOT/'docs'/'mobile-markets-preview.png'),full_page=True)
+                page.screenshot(path=str(output/'mobile-markets-preview.png'),full_page=True)
                 go('account');expect(page.locator('#content')).to_contain_text('No verified',timeout=10000)
                 checks.append('Disconnected HFM account shows unavailable verified data without fabricated live funds')
-                go('paper');expect(page.locator('#content')).to_contain_text('PAPER SIMULATION')
-                page.locator('button[data-action=paper-toggle]').click();expect(page.locator('#confirm-dialog')).to_be_visible();page.locator('#confirm-dialog button[value=cancel]').click()
-                state=api.get('/api/final/state',headers=headers).json();assert state['paper']['config']['enabled'] is False
-                checks.append('Paper enable requires confirmation; cancel leaves the shared simulation disabled')
+                expect(page.locator('[data-live-session-label]')).to_contain_text('Live session stopped')
+                expect(page.locator('button[data-action=live-stop]')).to_be_disabled()
+                assert page.locator('[data-action=live-start],[data-action=paper-toggle],[data-page=paper]').count()==0
+                snapshot=api.get('/api/v1/sync/snapshot',headers=headers);snapshot.raise_for_status()
+                state=snapshot.json()['state'];assert 'paper' not in state and state['live']['mode']=='LIVE' and state['live']['active'] is False
+                before_emergency=state['health']['emergency_stop']
+                # No broker/model credentials exist here, so do not forge an
+                # active grant merely to enable a control. Confirm the genuine
+                # authenticated Stop command against this already stopped backend;
+                # active Stop/cancel UI is covered by e2e_mobile_cinematic fixtures.
+                command={'operation':'live.stop','payload':{},'expected_version':snapshot.json()['version']}
+                command_headers={**headers,'Idempotency-Key':str(uuid.uuid4())}
+                stopped=api.post('/api/v1/sync/commands',headers=command_headers,json=command);stopped.raise_for_status()
+                assert stopped.json()['result']['active'] is False and stopped.json()['replayed'] is False
+                replay=api.post('/api/v1/sync/commands',headers=command_headers,json=command);replay.raise_for_status()
+                assert replay.json()['replayed'] is True and replay.json()['result']==stopped.json()['result']
+                state=api.get('/api/final/state',headers=headers).json()
+                assert state['live']['active'] is False and state['health']['emergency_stop']==before_emergency and not state['executions']
+                assert api.post('/api/v1/live/start',headers=headers,json={}).status_code in (404,405)
+                forbidden=api.post('/api/v1/sync/commands',headers={**headers,'Idempotency-Key':str(uuid.uuid4())},json={**command,'operation':'live.start'})
+                assert forbidden.status_code==422
+                checks.append('Phone shows actual stopped live status without simulation controls; authenticated Stop is confirmed and replay-safe while mobile Start is rejected')
                 go('settings');page.locator('button[data-action=renew]').click()
                 expect(page.locator('#toast')).to_contain_text('rotated',timeout=15000)
                 page.locator('#connection-badge').click()
@@ -126,7 +145,7 @@ def run():
                 state=api.get('/api/final/state',headers={'Authorization':bearers[-1]}).json();assert state['health']['emergency_stop'] is True
                 assert api.post('/api/v1/proposals/unknown/approve',headers={'Authorization':bearers[-1]},json={}).status_code==404
                 checks.append('Phone emergency activation preserves server gates; no mobile live-approval route exists')
-                go('home');page.screenshot(path=str(ROOT/'docs'/'mobile-home-preview.png'),full_page=True)
+                go('home');page.screenshot(path=str(output/'mobile-home-preview.png'),full_page=True)
                 page.set_viewport_size({'width':844,'height':390});assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                 checks.append('Landscape layout remains usable without horizontal page overflow')
                 assert not errors,errors
@@ -141,6 +160,6 @@ def run():
                 try:process.wait(timeout=10)
                 except subprocess.TimeoutExpired:process.kill();process.wait(timeout=5)
     report={'type':'Real Chromium touch browser with actual managed local FastAPI service','passed':len(checks),'checks':checks,'page_errors':errors,'mocked_http_responses':False,'private_credentials_used':False,'actual_financial_transactions':0,'limitations':['No physical iPhone/nativebiometric or APNs test','No native Windows installer run','No actual HFM account/model key/original journal supplied','Public Kraken availability depends on network']}
-    (ROOT/'docs'/'MOBILE_E2E_REPORT.json').write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
+    (output/'MOBILE_E2E_REPORT.json').write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
 
 if __name__=='__main__':run()

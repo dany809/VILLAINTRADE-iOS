@@ -127,7 +127,7 @@ async def test_exact_hfm_symbols_and_ambiguous_gold_do_not_guess(monkeypatch):
     assert error.value.code=='AMBIGUOUS_SYMBOL'
 
 @pytest.mark.asyncio
-async def test_integrated_real_strategy_six_votes_paper_exit_and_restart(tmp_path,monkeypatch):
+async def test_archived_simulation_strategy_six_votes_exit_and_restart(tmp_path,monkeypatch):
     import runpy
     import vtcore.runtime as module
     from vtcore.runtime import Runtime
@@ -150,7 +150,9 @@ async def test_integrated_real_strategy_six_votes_paper_exit_and_restart(tmp_pat
     runtime=Runtime(tmp_path/'runtime');runtime.store.set('backtest:crypto:SOLUSD',{'edge_established':True,'source':'SYNTHETIC_TEST'});runtime.paper.configure({'enabled':True});monkeypatch.setattr(runtime,'market_service',lambda:Feed());monkeypatch.setattr(module,'ModelProvider',Model)
     async def no_live(*a,**k):raise AssertionError('Paper simulation must never call a live gateway')
     monkeypatch.setattr(runtime.gateway,'execute',no_live)
-    report=await runtime.scan({'market':'crypto','symbol':'SOLUSD','timeframe':'5m'})
+    from vtcore.strategy import analyze_strategy, configuration
+    cfg=configuration({'market':'crypto','higher_interval_seconds':3600,'lower_interval_seconds':300})
+    report=await runtime.paper_scan({'market':'crypto','symbol':'SOLUSD','timeframe':'5m'},await Feed().quote('crypto','SOLUSD'),analyze_strategy(high,low,cfg),Feed(),cfg)
     assert report['strategy']['valid'] and len(report['agents'])==6 and Model.calls==8
     state=runtime.paper.state();assert len(state['positions'])==1
     position=state['positions'][0];runtime.paper.mark('crypto','SOLUSD',quote(position['target']+1))

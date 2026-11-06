@@ -64,13 +64,13 @@ async def test_snapshot_watermarks_cannot_describe_old_state_as_a_new_revision(c
         assert await asyncio.to_thread(entered.wait,2)
         changed_at=time.time()
         try:
-            runtime.paper.configure({'fee_bps':17})
+            runtime.store.set('strategy',{'rr':3})
             runtime.store.event('fixture_change',{'meaning':'simulated concurrent state update'})
             service.bump()
         finally:release.set()
         response=await pending;assert response.status_code==200
         snapshot=response.json()
-        assert snapshot['state']['paper']['config']['fee_bps']!=17
+        assert snapshot['state']['strategy']['rr']!=3
         assert snapshot['version']==initial_version<service.version()
         assert snapshot['cursor']==initial_cursor<service.cursor()
         assert snapshot['server_time']<=changed_at
@@ -107,9 +107,12 @@ async def test_corrupt_journal_records_remain_visible_without_breaking_mobile_re
         response=await client.get('/api/v1/notifications',headers=headers)
         assert response.status_code==200
         data=response.json()
-        assert data['data_integrity_attention_required'] and data['journal_payload_errors']==2
-        assert {e['kind'] for e in data['items']} >= {'journal_payload_unavailable','paper_journal_payload_unavailable'}
+        assert data['data_integrity_attention_required'] and data['journal_payload_errors']==1
+        assert {e['kind'] for e in data['items']} >= {'journal_payload_unavailable'}
         assert 'PRIVATE CORRUPT' not in response.text and not runtime.store.verify_journal()
+        assert not any(e.get('source')=='backend-paper-journal' for e in data['items'])
+        with runtime.paper.db() as db:
+            assert db.execute('SELECT payload FROM final_paper_journal ORDER BY id DESC LIMIT 1').fetchone()[0]=='PRIVATE CORRUPT PAPER'
         snapshot=await client.get('/api/v1/sync/snapshot',headers=headers)
         assert snapshot.status_code==200 and snapshot.json()['state']['health']['audit_integrity'] is False
         after=await client.get(f"/api/v1/notifications?cursor={data['cursor']}&paper_cursor={data['paper_cursor']}",headers=headers)

@@ -86,6 +86,7 @@ async function chartFixture(page){
   await page.getByRole('button',{name:'Reset view',exact:true}).click();
   assert.match(await page.locator('[role=status]').filter({hasText:'Saved research observations'}).innerText(),/view reset/);
   assert.deepEqual(await saved(),marketLayoutBeforeResearch,'Resetting research observations must not edit saved market-candle layout');
+  await page.evaluate(()=>Plotly.relayout(document.getElementById('professional-chart'),{'yaxis.range':[50,60]}));await page.getByRole('button',{name:'Auto scale visible candles',exact:true}).click();await page.waitForFunction(()=>document.getElementById('professional-chart')._fullLayout.yaxis.range[1]<2);assert.deepEqual(await saved(),marketLayoutBeforeResearch,'Research price autoscaling must not edit the saved market layout');
   results.push('Research30 observations remain a labeled line; resetting them preserves the saved market layout');
   await page.evaluate(()=>document.querySelector('.mt-terminal').style.setProperty('--vt-chart-bg','#202833'));
   await render('CINEMATIC_PALETTE',{type:'Candles',prefs:{theme:'dark'}});

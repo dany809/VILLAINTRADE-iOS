@@ -1,6 +1,6 @@
 # VILLAINTRADE — integrated terminal workspace
 
-The terminal upgrade is part of the canonical cinematic release, alongside the unified Intelligent Council and the preserved V11 renderer. This file is a feature/build reference, not a separate overlay to install. Exact baseline identities are in [docs/CINEMATIC_BASELINE_VERIFICATION.md](docs/CINEMATIC_BASELINE_VERIFICATION.md); actual current test and artifact results are in [docs/CINEMATIC_RELEASE_VERIFICATION.md](docs/CINEMATIC_RELEASE_VERIFICATION.md).
+The terminal upgrade is part of the canonical cinematic release, alongside the unified Intelligent Council and the preserved V11 renderer. This file is a feature/build reference, not a separate overlay to install. Exact baseline identities are in [docs/CINEMATIC_BASELINE_VERIFICATION.md](docs/CINEMATIC_BASELINE_VERIFICATION.md); current scope and native verification requirements are in [docs/LIVE_WORKSPACE_RELEASE.md](docs/LIVE_WORKSPACE_RELEASE.md). Cinematic reports remain dated historical evidence.
 
 ## Market and timestamp behavior
 
@@ -9,7 +9,7 @@ The terminal upgrade is part of the canonical cinematic release, alongside the u
 - Raw provider timestamps, selected policy, offset and normalized timestamps accompany market observations. Future-time, freshness, OHLC and chronology checks remain enforced.
 - Deal history has an independent setting and defaults to UTC. A verified current tick does not establish the semantics of historical deals. Do not change history merely to suppress an error.
 - Last-known quotes are marked non-executable. Staleness alone does not prove a market is closed. Chart candles may include the forming bar; strategy requests remain completed-only.
-- Stocks / CFDs use broker metadata and exact symbols for discovery, charts and Council research. This does not add stock execution to the three-market strategy/paper engine.
+- Stocks / CFDs use broker metadata and exact symbols for discovery, charts, Council and the measurable multi-market strategy. Strategy support does not establish executable broker economics: live Start remains subject to verified account costs, contract, margin, conversion and price-bound requirements, including current MT5/OANDA blockers.
 - The original Research30 dates, observations and collector continuity remain preserved. No replacement study is created.
 
 ## Chart capability coverage
@@ -40,7 +40,7 @@ The native terminal remains the place for **MetaEditor/MQL5, custom indicators a
 5. The expected successful build output is `apps\desktop\dist\VILLAINTRADE-FINAL-Setup.exe`. Its existence alone is not installed-application acceptance. Match the artifact to the current release report before installation.
 6. Fully Quit VILLAINTRADE, including its tray process. Privately copy the entire `%APPDATA%\VILLAINTRADE\backend-data` folder, its encryption key and any separately configured Research30 journal while stopped. Follow [docs/CINEMATIC_ROLLBACK.md](docs/CINEMATIC_ROLLBACK.md); never upload these folders.
 7. Install over the existing application under the same Windows account. Do not uninstall/reset setup or rerun old overlay scripts. Keep the existing private HTTPS/Tailscale configuration and real-money execution lock.
-8. The native mobile feature source and remote API contracts remain preserved, but this release repairs the mobile dependency lock. A previous IPA cannot be assumed to contain that repair. Fresh native build/signing status is recorded separately in the release report. The desktop terminal chart does not replace the iPhone chart.
+8. The native mobile feature source and remote API contracts remain preserved, but the connected workspace changes mobile web assets. A previous IPA cannot be assumed to contain those changes. Fresh native build/signing status is recorded separately in the release report. The desktop terminal chart does not replace the iPhone chart.
 
 ## Review an MT5 clock selection
 
@@ -52,7 +52,7 @@ For any stale instrument, compare the exact broker symbol and latest tick with n
 
 ## Verification boundaries
 
-The preserved [historical terminal report](docs/TERMINAL_VERIFICATION.md) describes the earlier overlay only. Current counts and native platform results are in [docs/CINEMATIC_RELEASE_VERIFICATION.md](docs/CINEMATIC_RELEASE_VERIFICATION.md). Fixtures use temporary databases and synthetic observations; they do not query the owner's account or prove a live integration. The owner's physical Windows installation, HFM terminal and signed-in iPhone have not been inspected from this cloud workspace.
+The preserved [historical terminal report](docs/TERMINAL_VERIFICATION.md) describes the earlier overlay only. Current scope is in [docs/LIVE_WORKSPACE_RELEASE.md](docs/LIVE_WORKSPACE_RELEASE.md); actual current counts and platform results are in each matching release verification JSON. Fixtures use temporary databases and synthetic observations; they do not query the owner's account or prove a live integration. The owner's physical Windows installation, HFM terminal and signed-in iPhone have not been inspected from this cloud workspace.
 
 ## Upstream references
 
