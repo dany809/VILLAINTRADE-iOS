@@ -193,7 +193,7 @@ def assemble(checkout, output, commit, run_id):
     desktop = gate.read_json(checkout / 'apps/desktop/package.json')
     gate.require(package['version'] == VERSION == desktop['version'], 'Desktop/mobile release versions differ')
     inputs = source_inputs(checkout, commit)
-    web_tests = gate.verify_junit(checkout / BUILD / 'ios-mobile-unit-tests.xml', minimum=111)
+    web_tests = gate.verify_junit(checkout / BUILD / 'ios-mobile-unit-tests.xml', minimum=112)
     release_tests = gate.verify_junit(checkout / BUILD / 'ios-release-gates.xml', minimum=374)
     audit = verify_audit(gate.read_json(checkout / BUILD / 'ios-npm-audit.json'))
     native_tests = verify_xctest(gate.read_json(checkout / BUILD / 'ios-xctest-summary.json'))

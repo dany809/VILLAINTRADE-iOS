@@ -264,7 +264,7 @@ def payload(tmp_path):
     (root/'SHA256SUMS.txt').write_text(gate.file_sha(root/gate.INSTALLER)+'  '+gate.INSTALLER+'\n')
     junit(root/'windows-backend-tests.xml',count=1655)
     junit(root/'desktop-unit-tests.xml',count=50)
-    junit(root/'mobile-unit-tests.xml',count=111)
+    junit(root/'mobile-unit-tests.xml',count=112)
     return root,checkout
 
 

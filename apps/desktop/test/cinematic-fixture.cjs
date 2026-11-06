@@ -18,7 +18,7 @@ async function cinematicFixture(page,{responsive=true,logout=false}={}){
  const start=Math.floor(now/86400)*86400-6*86400;
  let state=structuredClone(snapshot),messages=[],detailsRequests=0,heldWarroom=null,heldState=null;
  const runId='CINEMATIC_ENGINEERING_FIXTURE',marker='ENGINEERING FIXTURE — NOT LIVE ANALYSIS';
- const result={run_id:runId,mode:'analysis',status:'complete',verdict:'WAIT',asset:{market:'forex',symbol:'FIXTURE_ONLY'},created_at:now,valid_until:now+600,scope:'paper',freshness:'unverified',reason:marker,agents:names.map(name=>({name,stance:'WAIT',summary:marker}))};
+ const result={run_id:runId,mode:'analysis',status:'complete',verdict:'WAIT',asset:{market:'forex',symbol:'FIXTURE_ONLY'},created_at:now,valid_until:now+600,scope:'research',freshness:'unverified',reason:marker,agents:names.map(name=>({name,stance:'WAIT',summary:marker}))};
  const record={result:{...result,reason:marker+' / Missing measured entry confirmation',counterargument:marker+' / Spread evidence must be refreshed',blockers:['Engineering fixture; not a provider response'],agents:result.agents},snapshot:{evidence:[{path:'fixture.quote',value:'No real price supplied',evidence_ref:'ENGINEERING_ONLY',source:marker,availability:'fixture',event_time:now}]},messages:[{message_ref:'FIXTURE_OBJECTION',sender:'Delta',recipient:'Bravo',kind:'objection',round:1,created_at:now,content:marker+' / Entry evidence is insufficient',evidence_refs:['ENGINEERING_ONLY']},{message_ref:'FIXTURE_REVISION',sender:'Bravo',recipient:'Council',kind:'revision',round:2,created_at:now,content:marker+' / Hold pending verified observation',reply_to:'FIXTURE_OBJECTION',payload:{prior_stance:'BUY',stance:'WAIT'}}]};
  const stateRoute=route=>route.fulfill({json:state}),warroomRoute=route=>route.fulfill({json:{messages}}),detailRoute=route=>{detailsRequests++;return route.fulfill({json:record});};
  await page.route('**/api/final/state',stateRoute);
@@ -80,13 +80,22 @@ async function cinematicFixture(page,{responsive=true,logout=false}={}){
   assert.equal(await page.locator('#world-name').innerText(),'Delta');
   checks.push('Dashboard counts actual fixture journal timestamps only, excludes old/future/malformed rows, and navigates six real agent statuses');
 
-  messages=[{kind:'council_result',timestamp:now,payload:result}];state.warroom=messages;
+  const archiveMarker='ARCHIVED_SIMULATION_COUNCIL_MUST_STAY_ARCHIVED',researchMarker='CURRENT_RESEARCH_ACADEMIC_PAPER_REFERENCE';
+  const archived=[{scope:'paper'},{mode:'PAPER_EVALUATION'},{execution_mode:'PAPER_SIMULATION'},{simulated:true},{result:{scope:'paper'}}].map((flags,index)=>({kind:'council_result',timestamp:now,payload:{...result,...flags,run_id:runId+'_ARCHIVED_'+index,reason:archiveMarker,agents:[]}}));
+  archived.push({kind:'agent_message',timestamp:now,scope:'paper',payload:{reason:archiveMarker,model_generated:true,message_kind:'research_answer'}});
+  archived.push({kind:'council_started',timestamp:now,payload:{run_id:archived[0].payload.run_id}});
+  messages=[{kind:'council_result',timestamp:now,payload:result},...archived,{kind:'agent_message',timestamp:now,payload:{reason:researchMarker,model_generated:true,message_kind:'research_answer'}}];state.warroom=messages;
+  const originalAudit=state.audit;state.audit=[{kind:'paper_trade',timestamp:now,payload:{reason:archiveMarker}}];
   await page.locator('#warroom-refresh').click();
   await page.locator('.council-decision-card').waitFor({state:'visible'});
   const olderRoomResponse=page.waitForResponse(response=>response.url().endsWith('/api/final/warroom'));
   await heldWarroom.fulfill({json:{messages:[]}});heldWarroom=null;await (await olderRoomResponse).finished();
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   assert.equal(await page.locator('.council-decision-card').count(),1,'An older navigation response must not erase the newer council result');
+  assert.doesNotMatch(await page.locator('#warroom-feed').innerText(),new RegExp(archiveMarker));assert.match(await page.locator('#warroom-feed').innerText(),new RegExp(researchMarker));assert.doesNotMatch(await page.locator('#warroom-feed').innerText(),/REVIEW IN PROGRESS/);assert.equal(await page.locator('#wr-agent-count').innerText(),'6 / 6 REVIEWED');
+  const retained=await page.evaluate(async()=>{const response=await fetch('/api/final/warroom',{headers:{Authorization:'Bearer '+sessionStorage.getItem('vt_session')}});return response.json();});assert.equal(retained.messages.filter(e=>e.payload?.reason===archiveMarker).length,6,'Archived source records remain unchanged in the read-only response');
+  await page.locator('#warroom-search').fill(archiveMarker);assert.equal(await page.locator('.council-decision-card').count(),0);assert.doesNotMatch(await page.locator('#warroom-feed').innerText(),new RegExp(archiveMarker));await page.locator('#warroom-search').fill('');assert.equal(await page.locator('.council-decision-card').count(),1);
+  await refresh();assert.doesNotMatch(await page.locator('#system-feed').textContent(),new RegExp(archiveMarker),'Command Center omits archived simulation previews');assert.match(await page.locator('#audit-history').textContent(),new RegExp(archiveMarker),'The security audit retains archived simulation events');state.audit=originalAudit;
   checks.push('A delayed navigation response cannot overwrite the newer explicitly refreshed council decision');
   for(const verdict of ['WAIT','NO BUY','BUY']){
    result.verdict=verdict;await page.locator('#warroom-refresh').click();

@@ -2,7 +2,7 @@
   "version": "21.2.0",
   "ios_build": 27,
   "baseline_commit": "a676cc9e445eecbe3b0a0a66dde57c65f0fdfd86",
-  "checked_at_utc": "2026-11-06T10:30:19.282438+00:00",
+  "checked_at_utc": "2026-11-06T10:41:39.513274+00:00",
   "source_files": {
     "vtcore/live.py": "3ce528f872fb23305224382e97231b5e65f87764f47941a6f4cf241cd52572bb",
     "vtcore/live_risk.py": "a82a07b73afad5dcec69bd722745cd8a78e24b8b373773d64b4a37cec3fdf11f",
@@ -12,10 +12,10 @@
     "vtcore/signals.py": "daac3c299823e1cd6ccfaff295a4271e2a34d885198e5500208dc9c266d27684",
     "final_app.py": "8ef5d65ac6deeecb8055278055fe3bd6adf00618d1c6092c2d8e041adbc34824",
     "vtcore/ecosystem.py": "e63011c6f907f70e379cb13791ac8afddad91882f874eb375f36c73df8d6de4a",
-    "public/assets/final.js": "a34a9aef054b86d82ddf51022756a500f1405034804f7f96c04f201595d105b7",
+    "public/assets/final.js": "4a74e2f3210a57246d5ea5b67c8e1675a214b42abbd68eb577ac7975927c662d",
     "public/assets/strategy-workspace.js": "ad1ed03feb8d6617f3daa274cb55ce838e9e34848a2e1cb86458566393f3967e",
     "public/assets/vt-pro-chart.js": "000600ff6793df4ec01aafac292a8096b45de2b68ff146f4020e9896827bd65a",
-    "apps/mobile/src/main.ts": "d3379e072e025491b249dbb305e1d07243a31bf8bb90fba15074c4dcb41f0ace"
+    "apps/mobile/src/main.ts": "5c82dbf257f1ff3fdcbf6d3ca6b61db926be1ced32e0c7381a3fa65235dca0c4"
   },
   "validation": [
     {
@@ -42,7 +42,7 @@
     },
     {
       "name": "Mobile unit",
-      "passed": 111,
+      "passed": 112,
       "failed": 0
     },
     {

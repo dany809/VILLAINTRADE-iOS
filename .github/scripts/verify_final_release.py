@@ -343,7 +343,7 @@ def verify_windows_payload(root, windows_commit, checkout, minimum=1655, final_c
         audits[name]=counts
     return {'installer':installer.name,'installer_sha256':file_sha(installer),'installer_bytes':installer.stat().st_size,
             'backend':junit,'desktop_tests':verify_junit(unique(root,'desktop-unit-tests.xml'),minimum=50,allow_direct_cases=True),
-            'mobile_tests':verify_junit(unique(root,'mobile-unit-tests.xml'),minimum=111),'build_identity':identity,'authenticode_status':acceptance['authenticode_status'],
+            'mobile_tests':verify_junit(unique(root,'mobile-unit-tests.xml'),minimum=112),'build_identity':identity,'authenticode_status':acceptance['authenticode_status'],
             'native_sdk':sdk,'npm_audits':audits,'version_upgrade':upgrade,'financial_transactions':0}
 
 

@@ -140,7 +140,7 @@ def checkout(tmp_path, monkeypatch):
         simulator = build / 'DerivedData/Build/Products/Debug-iphonesimulator/App.app'
         for path in simulator.rglob('*'):
             if path.is_file(): archive.write(path, 'App.app/' + path.relative_to(simulator).as_posix())
-    junit(build / 'ios-mobile-unit-tests.xml', 111); junit(build / 'ios-release-gates.xml', 374)
+    junit(build / 'ios-mobile-unit-tests.xml', 112); junit(build / 'ios-release-gates.xml', 374)
     (build / 'ios-npm-audit.json').write_text(json.dumps({'metadata': {'vulnerabilities': {key: 0 for key in ('info', 'low', 'moderate', 'high', 'critical', 'total')}}}))
     (build / 'ios-xctest-summary.json').write_text(json.dumps(summary()))
     for name in ('ios-simulator-build.log', 'ios-device-build.log'):
@@ -162,7 +162,7 @@ def test_complete_fixture_assembles_unsigned_artifacts_without_private_data(chec
     assert report['source_commit'] == head and report['verified'] is True
     assert report['device']['signed'] is False and report['physical_iphone_verified'] is False
     assert report['native_xctest']['passedTests'] == 5
-    assert report['web_tests']['tests'] == 111
+    assert report['web_tests']['tests'] == 112
     names = {path.name for path in (root / 'release/new').iterdir()}
     assert names == {'VILLAINTRADE-iOS-UNSIGNED.ipa', 'VILLAINTRADE-iOS-UNSIGNED.ipa.json',
                      'VILLAINTRADE-iOS-Simulator.zip', 'IOS-VERIFICATION.json', 'VILLAINTRADE-IOS-VERIFICATION.zip',
