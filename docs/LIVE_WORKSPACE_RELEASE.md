@@ -48,6 +48,8 @@ The local release rejection suite passed **374** tests. Publication requires all
 
 The isolated actual-backend mobile browser suite passed 17 checks, including genuine public Kraken candles and authenticated Stop idempotency, without intercepted API responses or financial transactions. The separate desktop browser suite passed seven checks using real Chromium/FastAPI with clearly identified controlled market/state/error fixtures. Full production-interface fixture suites passed desktop 98 and mobile 17 plus seven scoped-diagnostics checks. These are distinct tests, not owner-account or physical-device verification.
 
+The first Windows attempt at `522b15a` passed 1,655 backend tests plus six subtests and the frozen SDK/startup checks, then correctly failed native UI acceptance: a delayed Strategy Lab refresh replaced an unapplied Stocks selection with Crypto. The repaired form tracks its draft independently of focus and only applies it explicitly; a controlled delayed-response regression retains the exact Stocks assertion. The subsequent actual Linux Electron sequence passed 112 checks and the combined browser sequence passed 98. That earlier failed run produced no installer; matching-commit Windows acceptance remains mandatory.
+
 ## Exact builds and publication
 
 Windows x64: Python 3.12 and Node 22, then `scripts/Build-Windows.ps1` from the source root. Successful installer output is `apps/desktop/dist/VILLAINTRADE-FINAL-Setup.exe`; a leftover EXE is not proof of a successful run.
