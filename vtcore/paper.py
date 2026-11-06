@@ -103,7 +103,7 @@ class PaperEngine:
 
     @staticmethod
     def _observation(quote, market, symbol):
-        if market not in ('crypto','forex','gold') or not isinstance(symbol,str) or not symbol.strip():
+        if market not in ('crypto','forex','gold','stocks') or not isinstance(symbol,str) or not symbol.strip():
             raise PaperError('Invalid paper instrument')
         if not isinstance(quote,dict) or not isinstance(quote.get('source'),str) or not quote['source'].strip():
             raise PaperError('A sourced real market observation is required')

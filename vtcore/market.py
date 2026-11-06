@@ -179,6 +179,86 @@ class MarketService:
         p=await self.http.request('GET','https://api.geckoterminal.com/api/v2/networks/solana/pools/'+pool)
         a=p.get('data',{}).get('attributes',{});price=finite(a.get('base_token_price_usd'),'price',positive=True)
         return {'market':'crypto','symbol':symbol,'pool':pool,'price':price,'bid':None,'ask':None,'liquidity_usd':finite(a.get('reserve_in_usd'),'liquidity',nonnegative=True),'volume_h24':finite(a.get('volume_usd',{}).get('h24'),'volume',nonnegative=True),'source':'geckoterminal-solana','timestamp':None,'observed_at':time.time(),'timestamp_verified':False,'executable':False}
+
+    async def signal_quote(self,market,symbol):
+        """Read actual event-timed trades for public crypto signal evaluation.
+
+        Ticker retrieval times remain unverified in quote(). A recent trade is
+        separately identified here; it is neither an executable bid/ask nor a
+        promise that a paper entry can fill at that price.
+        """
+        if market!='crypto' or isinstance(symbol,str) and symbol.startswith('#'):
+            return await self.quote(market,symbol)
+        normalized=self.normalize(symbol)
+        value=await self._cached(('signal-trade',normalized),2,lambda:self._public_signal_trade(normalized))
+        stamp=timestamp(value.get('timestamp'));observed=time.time()
+        if not -2<=observed-stamp<=15:
+            raise BrokerError('No sufficiently recent provider trade event',code='PRICE_STALE',provider_timestamp=stamp,observed_at=observed)
+        return dict(value,symbol=symbol,provider_symbol=normalized)
+
+    async def _public_signal_trade(self,symbol):
+        if self._kraken_symbol(symbol):
+            async def pair_info():
+                p=await self.http.request('GET','https://api.kraken.com/0/public/AssetPairs',params={'pair':symbol})
+                rows=p.get('result',{})
+                if p.get('error') or len(rows)!=1:raise BrokerError('Kraken instrument identity unavailable',code='INSTRUMENT_UNAVAILABLE')
+                key,row=next(iter(rows.items()))
+                aliases={self.normalize(str(row.get(k,''))) for k in ('altname','wsname') if row.get(k)}
+                equivalents=lambda s:s.replace('XBT','BTC')
+                if equivalents(symbol) not in {equivalents(s) for s in aliases}:
+                    raise BrokerError('Kraken pair identity disagrees with requested instrument')
+                if row.get('quote') not in ('USD','ZUSD'):
+                    raise BrokerError('Signal paper evaluation requires sourced USD prices; currency conversion unavailable')
+                return {'key':key,'quote_currency':'USD'}
+            identity=await self._cached(('signal-pair',symbol),300,pair_info)
+            p=await self.http.request('GET','https://api.kraken.com/0/public/Trades',params={'pair':symbol,'count':1})
+            result=p.get('result',{});keys=[k for k in result if k!='last']
+            if p.get('error') or keys!=[identity['key']]:raise BrokerError('Kraken trade identity unavailable')
+            rows=result[keys[0]]
+            if not isinstance(rows,list) or not rows or len(rows)>1000:raise BrokerError('No provider trade events',code='PRICE_STALE')
+            parsed=[(timestamp(row[2]),finite(row[0],'trade price',positive=True)) for row in rows]
+            stamp,price=max(parsed,key=lambda item:item[0])
+            return {'market':'crypto','symbol':symbol,'price':price,'bid':None,'ask':None,
+                    'source':'kraken-recent-trades','timestamp':stamp,'provider_timestamp_raw':stamp,
+                    'provider_event_timestamp_raw':stamp,'timestamp_basis':'utc','timestamp_policy':'utc_v1','timestamp_offset_seconds':0,
+                    'timestamp_field':'trade.time','observed_at':time.time(),'timestamp_verified':True,
+                    'observation_kind':'recent_trade','quote_currency':'USD','executable':False,
+                    'limitations':['Observed trade price, not an executable quote. Spread, fees and slippage are modeled separately.']}
+        pool=await self._pool(symbol)
+        async def pool_info():
+            p=await self.http.request('GET','https://api.geckoterminal.com/api/v2/networks/solana/pools/'+pool)
+            data=p.get('data',{});attributes=data.get('attributes',{})
+            base=data.get('relationships',{}).get('base_token',{}).get('data',{}).get('id','')
+            if attributes.get('address')!=pool or not base.startswith('solana_') or not BASE58.fullmatch(base[7:]):
+                raise BrokerError('Solana pool base-token identity unavailable')
+            return {'base_mint':base[7:],'liquidity_usd':finite(attributes.get('reserve_in_usd'),'liquidity',nonnegative=True),
+                    'liquidity_observed_at':time.time()}
+        identity=await self._cached(('signal-pool',pool),30,pool_info)
+        # Pool metadata is shared by aliases, but each requested mint must still
+        # match its base token on cache hits as well as fresh provider reads.
+        if BASE58.fullmatch(symbol) and symbol!=pool and symbol!=identity['base_mint']:
+            raise BrokerError('Requested mint is not the pool base token')
+        p=await self.http.request('GET','https://api.geckoterminal.com/api/v2/networks/solana/pools/'+pool+'/trades')
+        rows=p.get('data');parsed=[]
+        if not isinstance(rows,list) or len(rows)>1000:raise BrokerError('Invalid Solana trade events')
+        for row in rows:
+            a=row.get('attributes',{})
+            if row.get('type')!='trade' or a.get('is_anomalous') is not False:continue
+            direction='from' if a.get('from_token_address')==identity['base_mint'] else 'to' if a.get('to_token_address')==identity['base_mint'] else None
+            if direction:
+                raw=a.get('block_timestamp')
+                parsed.append((timestamp(raw),finite(a.get('price_'+direction+'_in_usd'),'trade price',positive=True),raw))
+        if not parsed:raise BrokerError('No non-anomalous base-token trade events',code='PRICE_STALE')
+        stamp,price,raw=max(parsed,key=lambda item:item[0])
+        return {'market':'crypto','symbol':symbol,'pool':pool,'base_mint':identity['base_mint'],
+                'price':price,'bid':None,'ask':None,'source':'geckoterminal-solana-trades',
+                'timestamp':stamp,'provider_timestamp_raw':stamp,'provider_event_timestamp_raw':raw,
+                'timestamp_basis':'utc','timestamp_policy':'utc_v1','timestamp_offset_seconds':0,'timestamp_field':'block_timestamp',
+                'timestamp_verified':True,'observed_at':time.time(),'observation_kind':'recent_trade',
+                'quote_currency':'USD','executable':False,
+                'liquidity_evidence':{'value_usd':identity['liquidity_usd'],'source':'geckoterminal-solana-pool',
+                                      'timestamp':None,'observed_at':identity['liquidity_observed_at']},
+                'limitations':['Observed pool-base trade price, not an executable quote or token safety assessment. Costs are modeled.']}
     async def candles(self,market,symbol,timeframe='1m',count=300):
         if timeframe not in TIMEFRAMES:raise BrokerError('Unsupported timeframe')
         if market not in ('crypto','forex','gold','stocks'):raise BrokerError('Unknown market')
