@@ -122,7 +122,8 @@ def verify_run(run, jobs, repository, workflow, required_jobs):
         job=found[0]
         require(job.get('run_id')==run['id'] and job.get('status')=='completed'
                 and job.get('conclusion')=='success', 'Required native job was not successful: '+name)
-        require(runner in job.get('labels',[]), 'Wrong native runner platform: '+name)
+        allowed_runners=('macos-15','macos-15-intel') if runner=='macos-15' else (runner,)
+        require(any(label in job.get('labels',[]) for label in allowed_runners), 'Wrong native runner platform: '+name)
         for step_name in required_steps:
             steps=[s for s in job.get('steps',[]) if s.get('name')==step_name]
             require(len(steps)==1 and steps[0].get('status')=='completed'
@@ -145,7 +146,11 @@ def backend_summary_from_log(path):
         lines.append(re.sub(r'^\d{4}-\d{2}-\d{2}T\S+\s+', '', line).strip())
     marker=('##[group]Run python -m pytest -q tests research30/tests warroom/tests '
             'research30_resilient/tests --junitxml=windows-backend-tests.xml')
-    starts=[i for i,line in enumerate(lines) if line==marker]
+    # Direct same-runner publication retains pytest stdout with Tee-Object.
+    # Both exact commands run the identical full regression suite; arbitrary
+    # wrappers or other commands are still rejected by this job-log parser.
+    markers={marker, marker+' | Tee-Object -FilePath windows-backend-output.txt'}
+    starts=[i for i,line in enumerate(lines) if line in markers]
     require(len(starts)==1, 'Missing or ambiguous backend regression job-log step')
     start=starts[0]+1
     end=next((i for i in range(start,len(lines)) if lines[i].startswith('##[group]Run ')),len(lines))
@@ -217,7 +222,7 @@ def verify_native(report, *, installed):
     require(report.get('provider_credentials_used') is False, 'Native acceptance used real provider credentials')
     for name in ('villaintrade.sqlite','master.key'):
         require(SHA.fullmatch(report.get('backend_files_sha256',{}).get(name,'')), 'Missing preserved native fixture hash')
-    require(report.get('version')=='21.0.0' and report.get('metrics',{}).get('crash_recovery_instance_changed') is True, 'Native version or proven crash identity missing')
+    require(report.get('version')=='21.1.0' and report.get('metrics',{}).get('crash_recovery_instance_changed') is True, 'Native version or proven crash identity missing')
     required=('Actual native port setting rejects an occupied port', 'Actual Windows safeStorage/DPAPI encrypts', 'A real Windows application restart restores',
               'Explicit native logout revokes/removes', 'An actual backend process crash recovers')
     require(all(any(check.startswith(prefix) for check in report['checks']) for prefix in required),
@@ -242,7 +247,7 @@ def verify_windows_payload(root, windows_commit, checkout, minimum=772, final_co
         'BUILD-MANIFEST.json','WINDOWS_SIDECAR_SMOKE.json','DESKTOP_NATIVE_E2E.json',
         'WINDOWS_INSTALLED_E2E.json','WINDOWS_INSTALLER_ACCEPTANCE.json')}
     build=manifests['BUILD-MANIFEST.json'];identity=build.get('build_identity',{})
-    require(identity.get('application_version')=='21.0.0', 'Unexpected application version')
+    require(identity.get('application_version')=='21.1.0', 'Unexpected application version')
     require(build.get('platform')=='Windows' and build.get('windows_compiled') is True
             and build.get('source_unchanged_during_build') is True, 'Actual stable Windows freeze was not verified')
     require(identity.get('source_commit')==windows_commit, 'Frozen backend commit differs from successful Windows run')
@@ -308,10 +313,10 @@ def verify_windows_payload(root, windows_commit, checkout, minimum=772, final_co
     for prefix in ('Actual installer shortcut starts its window', 'Closing the shortcut-launched window leaves no orphaned'):
         require(any(check.startswith(prefix) for check in acceptance.get('checks',[])), 'Installed shortcut/orphan acceptance missing')
     upgrade=acceptance.get('version_upgrade',{})
-    require(upgrade.get('performed') is True and upgrade.get('from_version')=='20.0.0' and upgrade.get('to_version')=='21.0.0'
+    require(upgrade.get('performed') is True and upgrade.get('from_version')=='20.0.0' and upgrade.get('to_version')=='21.1.0'
             and upgrade.get('previous_installer_sha256')=='42c6761c22a525b5f1f8834fa495fca55e40b2d175989fa1839c317c69037092'
             and upgrade.get('private_fixture_data_uploaded') is False, 'Actual previous-version upgrade is not verified')
-    for key,version,commit in (('old_application','20.0.0','3bb38979b3213430f6accdc2f721f0bcdf250974'),('new_application','21.0.0',windows_commit)):
+    for key,version,commit in (('old_application','20.0.0','3bb38979b3213430f6accdc2f721f0bcdf250974'),('new_application','21.1.0',windows_commit)):
         report=upgrade.get(key,{})
         require(all(report.get(k) is True for k in ('passed','packaged','real_windows','original_journal_verified','remembered_credential_saved','private_workspace','graceful_shutdown_verified','backend_process_exited','live_execution_disabled'))
                 and report.get('remembered_session_preserved') is (key=='new_application')
@@ -374,7 +379,7 @@ def verify_source_compatibility(checkout, windows_commit, final_commit, ios_comm
     changes=git(checkout,'diff','--name-only',windows_commit,final_commit).decode().splitlines()
     permitted=lambda name: name.startswith(('docs/','.github/scripts/')) or bool(re.fullmatch(r'\.github/workflows/publish-[^/]+\.ya?ml',name))
     require(all(permitted(name) for name in changes), 'Final source contains untested application changes after Windows build')
-    changed_ios=git(checkout,'diff','--name-only',ios_commit,final_commit,'--','apps/mobile','assets/branding','public/assets/plotly-vt.bundle.min.js').decode().splitlines()
+    changed_ios=git(checkout,'diff','--name-only',ios_commit,final_commit,'--','apps/mobile','assets/branding','public/assets/plotly-vt.bundle.min.js','public/assets/cinematic').decode().splitlines()
     require(not changed_ios, 'Final mobile/branding source differs from the successful iOS build')
     return {'windows_runtime_unchanged':True,'ios_source_unchanged':True,'post_build_delivery_only_paths':changes}
 

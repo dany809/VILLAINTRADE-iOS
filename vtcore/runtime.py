@@ -97,6 +97,8 @@ class Runtime:
         self.account_error = None
         from .research19 import Research19
         self.research19=Research19(self)
+        from .signals import SignalScanner
+        self.signals = SignalScanner(self)
 
     def ai_config(self):
         saved=self.security.credentials.get('ai')
@@ -133,12 +135,14 @@ class Runtime:
             await self.start()
         elif self.broker or self.paper.state()['positions'] or self.paper.config()['enabled']:
             self.ensure_account_monitor()
+        await self.signals.startup()
 
     def ensure_account_monitor(self):
         if not self.account_task or self.account_task.done():
             self.account_task = asyncio.create_task(self._account_loop(), name="account-reconciliation")
 
     async def shutdown(self):
+        await self.signals.shutdown()
         await self.research19.close()
         for task in tuple(self.message_tasks):
             task.cancel()
@@ -795,4 +799,5 @@ class Runtime:
                 "warroom": self.store.events(100), "connection": {"provider": self.store.get("connected_provider"), "market_timestamp_basis": self.mt5_timestamp_basis(), "health": "disconnected" if not connected else "error" if self.account_error else "connected", "error": self.account_error, "diagnostic": self.account_diagnostic},
                 "markets": {m: self.store.get("desk:" + m) for m in ("crypto", "forex", "gold")},
                 "performance": compute_performance(history, account),"paper":paper,
-                "research30":self.research19.status(),"strategy": configuration(self.store.get("strategy", {})), "watchlist": self.store.get("watchlist", DEFAULT_WATCH), "phantom": self.store.get("phantom")}
+                "research30":self.research19.status(),"strategy": configuration(self.store.get("strategy", {})), "watchlist": self.store.get("watchlist", DEFAULT_WATCH), "phantom": self.store.get("phantom"),
+                "signals": self.signals.summary()}

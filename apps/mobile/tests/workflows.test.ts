@@ -19,6 +19,31 @@ beforeEach(async()=>{
 });
 afterEach(()=>{vi.clearAllTimers();vi.useRealTimers();vi.unstubAllGlobals();document.body.innerHTML='';});
 describe('actual mobile control workflows with isolated provider fixtures',()=>{
+ it('keeps the six specialists and council composer in the same workspace',async()=>{
+  await login();click('[data-page="agents"]');
+  expect(document.querySelectorAll('.agent-card')).toHaveLength(6);
+  expect(document.querySelector('#chat-form')).not.toBeNull();
+  click('[data-action="audit"]');expect(document.querySelector('#content')!.textContent).toContain('Technical audit');
+  expect(document.querySelectorAll('.agent-card')).toHaveLength(6);
+  click('[data-page="more"]');click('[data-page="warroom"]');
+  expect(document.querySelector('#app')!.getAttribute('data-page')).toBe('agents');
+  expect(document.querySelector('.bottom-nav [data-page="agents"]')!.getAttribute('aria-current')).toBe('page');
+  expect(document.querySelector('#chat-form')).not.toBeNull();
+ });
+ it('routes an individual specialist conversation through the existing authenticated command',async()=>{
+  Element.prototype.scrollIntoView=vi.fn();
+  const previous=handler;handler=(url,options)=>url.endsWith('/sync/commands')?response({version:2,result:{recorded:true}}):previous(url,options);
+  await login();click('[data-page="agents"]');click('[data-agent="2"]');click('[data-action="talk-agent"]');
+  expect((document.querySelector('#chat-agent')as HTMLSelectElement).value).toBe('Charlie');
+  expect(document.activeElement?.id).toBe('chat-message');
+  (document.querySelector('#chat-message')as HTMLTextAreaElement).value='Isolated research question';
+  document.querySelector('#chat-form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));await flush();
+  const findCommand=()=>fetcher.mock.calls.find(([url,options])=>String(url).endsWith('/commands')&&String(options.body).includes('warroom.message'));
+  await vi.waitFor(()=>expect(findCommand()).toBeDefined());await flush();
+  const command=findCommand();
+  expect(command).toBeDefined();
+  expect(JSON.parse(command![1].body)).toMatchObject({operation:'warroom.message',payload:{agent:'Charlie',message:'Isolated research question'}});
+ });
  it('login renders verified state and lock removes private views',async()=>{await login();expect(document.querySelector('#content')!.textContent).toContain('123');click('[data-page="more"]');click('[data-page="settings"]');click('[data-action="lock"]');expect(document.querySelector('#login-form')).not.toBeNull();expect(document.querySelector('#content')!.textContent).not.toContain('ACCOUNT EQUITY');});
  it('displays private HTTPS proxy errors without pretending login succeeded',async()=>{handler=()=>Promise.resolve(new Response('<html>wrong upstream</html>',{status:200}));await login();expect(document.querySelector('#login-error')!.textContent).toContain('non-JSON');expect(document.querySelector('#login-form')).not.toBeNull();});
  it('a delayed crypto request cannot replace a selected gold quote',async()=>{
@@ -52,6 +77,43 @@ describe('actual mobile control workflows with isolated provider fixtures',()=>{
  it('maps position overlays through the sourced broker symbol without including other instruments',async()=>{
   const previous=handler;handler=(url,options)=>url.endsWith('/sync/snapshot')?response({...data,state:{...data.state,positions:[{symbol:'EURUSD',entry:1.1},{symbol:'GBPUSD',entry:1.3}]}}):url.includes('/markets/forex/quote')?response({symbol:'EUR_USD',provider_symbol:'EURUSD',price:1.1,source:'MT5 fixture'}):url.includes('/markets/forex/candles')?response({candles:[{timestamp:123,open:1.1,high:1.2,low:1,close:1.1}]}):previous(url,options);
   await login();click('[data-market="forex"]');await flush();const calls=vi.mocked(window.Plotly.react).mock.calls;const layout=calls.at(-1)![2]as any;expect(layout.shapes.map((shape:any)=>shape.y0)).toEqual([1.1]);
+ });
+
+ it('opens the seventh Scout workspace without changing the six specialists, and withholds incomplete votes',async()=>{
+  const now=Date.now()/1000,signal={id:'a'.repeat(32),mode:'PAPER_EVALUATION',execution_authorized:false,market:'forex',symbol:'EURUSD.fixture',timeframe:'5m',side:'buy',entry:1.1,stop:1.09,target:1.12,created_at:now-1,expires_at:now+30,status:'active',approval_count:7,required_approvals:7,reason:'Isolated seven-agent fixture',provider:'FIXTURE',votes:Array.from({length:7},(_,i)=>({agent_id:i+1,approved:true,decision:'approve',model_generated:true,reason:'Fixture evidence',name:'Specialist '+i,evidence_keys:['strategy']}))};
+  const previous=handler;handler=(url,options)=>url.includes('/signals/state')?response({scout:{status:'paused',enabled:false},coverage:{eligible:50,scanned:8,blocked:7},signals:[signal,{...signal,id:'b'.repeat(32),votes:signal.votes.slice(0,6)}],total:2}):previous(url,options);
+  await login();click('[data-page="more"]');click('[data-page="signals"]');await flush();
+  expect(document.querySelector('#content')!.textContent).toContain('Signal Scout');expect(document.querySelectorAll('[data-signal-chart]')).toHaveLength(1);expect(document.querySelector('#content')!.textContent).toContain('invalid signal record');expect(document.querySelector('.bottom-nav [data-page="more"]')!.getAttribute('aria-current')).toBe('page');
+  const search=document.querySelector('#signal-search')as HTMLInputElement;search.value='no match';search.dispatchEvent(new Event('input',{bubbles:true}));expect(document.querySelectorAll('[data-signal-chart]')).toHaveLength(0);expect(document.querySelector('#signal-search')).toBe(search);
+  click('[data-page="agents"]');expect(document.querySelectorAll('.agent-card')).toHaveLength(6);
+ });
+ it('spectates exact signal instrument and immutable levels; late older selection cannot replace it',async()=>{
+  vi.spyOn(document,'hidden','get').mockReturnValue(false);
+  const now=Date.now()/1000,votes=Array.from({length:7},(_,i)=>({agent_id:i+1,approved:true,decision:'approve',model_generated:true,reason:'Fixture',evidence_keys:['strategy']}));
+  const first={id:'a'.repeat(32),mode:'PAPER_EVALUATION',execution_authorized:false,provider:'FIXTURE',reason:'Isolated seven-agent fixture',market:'forex',symbol:'EURUSD.fixture',timeframe:'5m',side:'buy',entry:1.1,stop:1.09,target:1.12,created_at:now-1,expires_at:now+20,status:'active',approval_count:7,required_approvals:7,votes};
+  const last={...first,id:'b'.repeat(32),market:'stocks',symbol:'#Intel.fixture',timeframe:'15m',entry:100,stop:95,target:110};let finishFirst!:(r:Response)=>void;
+  const previous=handler;handler=(url,options)=>url.includes('/signals/state')?response({scout:{status:'paused'},signals:[first,last],total:2}):url.endsWith('/signals/'+first.id)?new Promise(resolve=>{finishFirst=resolve;}):url.endsWith('/signals/'+last.id)?response(last):url.includes('/markets/stocks/quote')?response({price:100,source:'STOCK FIXTURE'}):url.includes('/markets/stocks/candles')?response({candles:[{timestamp:now-900,open:100,high:101,low:99,close:100}]}):previous(url,options);
+  await login();click('[data-page="more"]');click('[data-page="signals"]');await flush();click('[data-signal-chart="'+first.id+'"]');await flush();click('[data-signal-chart="'+last.id+'"]');await flush();
+  expect((document.querySelector('#market-symbol')as HTMLInputElement).value).toBe('#Intel.fixture');expect((document.querySelector('#timeframe')as HTMLSelectElement).value).toBe('15m');
+  const layout=vi.mocked(window.Plotly.react).mock.calls.at(-1)![2] as any;expect(layout.shapes.map((shape:any)=>shape.y0)).toEqual([100,95,110]);expect(layout.shapes.every((shape:any)=>shape.editable===false)).toBe(true);expect(layout.yaxis.range[0]).toBeLessThan(95);expect(layout.yaxis.range[1]).toBeGreaterThan(110);
+  finishFirst(new Response(JSON.stringify(first)));await flush();expect((document.querySelector('#market-symbol')as HTMLInputElement).value).toBe('#Intel.fixture');
+  await vi.advanceTimersByTimeAsync(21000);expect(document.querySelector('.signal-chart-notice')!.textContent).toContain('EXPIRED');expect((vi.mocked(window.Plotly.react).mock.calls.at(-1)![2]as any).annotations[0].text).toContain('Historical');
+  click('[data-action="signal-clear"]');await flush();expect((vi.mocked(window.Plotly.react).mock.calls.at(-1)![2]as any).shapes).toEqual([]);
+ });
+ it('polls Signals only while visible and foregrounded, and clears delayed private history on lock',async()=>{
+  vi.spyOn(document,'hidden','get').mockReturnValue(false);
+  const previous=handler;handler=(url,options)=>url.includes('/signals/state')?response({scout:{status:'paused'},signals:[],total:0}):previous(url,options);
+  await login();click('[data-page="more"]');click('[data-page="signals"]');await flush();const requests=()=>fetcher.mock.calls.filter(([url])=>String(url).includes('/signals/state')).length;expect(requests()).toBe(1);
+  await vi.advanceTimersByTimeAsync(5000);expect(requests()).toBe(2);click('[data-page="more"]');await vi.advanceTimersByTimeAsync(10000);expect(requests()).toBe(2);
+  click('[data-page="signals"]');await flush();const before=requests(),life=native.lifecycle.mock.calls.at(-1)![0]as (active:boolean)=>void;life(false);await vi.advanceTimersByTimeAsync(10000);expect(requests()).toBe(before);life(true);await flush();
+  let finish!:(r:Response)=>void;handler=(url,options)=>url.includes('/signals/state')?new Promise(resolve=>{finish=resolve;}):previous(url,options);
+  click('[data-action="signals-refresh"]');await flush();click('[data-page="more"]');click('[data-page="settings"]');click('[data-action="lock"]');finish(new Response(JSON.stringify({signals:[],scout:{status:'PRIVATE_FIXTURE'}})));await flush();expect(document.querySelector('#login-form')).not.toBeNull();expect(document.body.textContent).not.toContain('PRIVATE_FIXTURE');
+ });
+ it('routes Scout controls through authenticated idempotent commands, never a trading endpoint',async()=>{
+  const previous=handler;handler=(url,options)=>url.includes('/signals/state')?response({scout:{status:'paused',enabled:false},signals:[],total:0}):url.endsWith('/sync/commands')?response({version:2,result:{accepted:true}}):previous(url,options);
+  await login();click('[data-page="more"]');click('[data-page="signals"]');await flush();click('[data-action="signals-scan"]');
+  const findCommand=()=>fetcher.mock.calls.find(([url,options])=>String(url).endsWith('/commands')&&String(options.body).includes('signals.scan'));
+  await vi.waitFor(()=>expect(findCommand()).toBeDefined());await flush();expect(JSON.parse(findCommand()![1].body)).toMatchObject({operation:'signals.scan',payload:{}});expect(fetcher.mock.calls.some(([url])=>String(url).includes('/proposals/')||String(url).includes('/paper/positions'))).toBe(false);
  });
 
 });

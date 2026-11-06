@@ -23,9 +23,11 @@ from .security import SecurityError, _connect
 
 PREFIX='/api/v1'
 OPERATIONS=('warroom.message','agents.start','agents.stop','emergency.enable',
- 'research.resume','research.pause','research.debate','paper.configure','paper.close','notifications.configure')
+ 'research.resume','research.pause','research.debate','paper.configure','paper.close','notifications.configure',
+ 'signals.start','signals.pause','signals.scan')
 CATEGORIES=('signals','theses','research','risk','system','paper')
 CAPABILITIES={'api_version':1,'shared_authoritative_backend':True,'research30':True,
+ 'signals':{'required_approvals':7,'read_only':True,'scanner_runs_on_backend':True},
  'mobile_live_order_submission':False,'mobile_credentials_management':False,
  'notifications':{'in_app':True,'apns_configured':False},
  'session_renewal':{'rotation':True,'absolute_lifetime_seconds':28800},
@@ -40,6 +42,8 @@ CONTRACT={'name':'VILLAINTRADE shared API','version':'1.0.0','prefix':PREFIX,
  'resume':'Cursor replays bounded actual journal events; refresh snapshot after a gap. Background clients should close socket.'},
  'authentication':{'login':'POST /auth/login {password,totp}; desktop enrollment must be complete','renew':'POST /auth/renew rotates token; original creation time caps chain at 8 hours','idle_timeout_seconds':1200},
  'historical_reports':{'path':'/research/backtests','method':'GET','fields':['items','scope','server_time'],'scope':'Up to 50 persisted sanitized summaries; historical research is not live profit.'},
+ 'signals':{'state':'GET /signals/state?limit=25&offset=0','detail':'GET /signals/{signal_id}',
+ 'commands':['signals.start','signals.pause','signals.scan'],'scope':'Seven recorded approvals; informational paper evaluation, never an order. Expired records remain historical.'},
  'notifications':{'get':'/notifications?cursor=0&paper_cursor=0','categories':list(CATEGORIES),'preferences_command':'notifications.configure {preferences:{category:boolean}}'},
  'capabilities':CAPABILITIES}
 
@@ -117,7 +121,7 @@ class Ecosystem:
         return dict.fromkeys(CATEGORIES,True)|self.runtime.store.get('notification_preferences',{})
     def notifications(self,cursor=0,paper_cursor=0):
         settings=self.preferences();items=[];events=self.events(cursor)
-        kinds={'proposal_created':'signals','proposal_blocked':'risk','agent_message':'theses','research19_ai_failed':'research','research19_recovery_blocked':'research','research19_replay_blocked':'research','account_sync_failed':'system','account_connected':'system','account_disconnected':'system','paper_order_blocked':'paper','paper_mark_unavailable':'paper','analysis_unavailable':'system','journal_payload_unavailable':'system'}
+        kinds={'signal_published':'signals','proposal_created':'signals','proposal_blocked':'risk','agent_message':'theses','research19_ai_failed':'research','research19_recovery_blocked':'research','research19_replay_blocked':'research','account_sync_failed':'system','account_connected':'system','account_disconnected':'system','paper_order_blocked':'paper','paper_mark_unavailable':'paper','analysis_unavailable':'system','journal_payload_unavailable':'system'}
         for event in events:
             category=kinds.get(event['kind'])
             if event['kind']=='agent_message' and isinstance(event['payload'],dict) and (event['payload'].get('diagnostic_code') or event['payload'].get('model_generated') is False):category='system'
@@ -163,6 +167,11 @@ class Ecosystem:
                 if payload.get('market','crypto') not in ('crypto','forex','gold') or payload.get('timeframe','5m') not in ('1m','5m','15m') or not isinstance(payload.get('symbol',''),str) or not 1<=len(payload.get('symbol',''))<=80:raise HTTPException(422,'Invalid monitoring instrument')
             return await runtime.start(payload or None)
         if operation=='agents.stop':self.fields(payload,());return await runtime.stop()
+        if operation in ('signals.start','signals.pause','signals.scan'):
+            self.fields(payload,())
+            if operation=='signals.start':return await runtime.signals.start()
+            if operation=='signals.pause':return await runtime.signals.pause()
+            return runtime.signals.request_scan()
         if operation=='emergency.enable':
             self.fields(payload,());runtime.paper.configure({'enabled':False});return runtime.gateway.emergency_stop(token,True)
         if operation=='research.resume':self.fields(payload,());return await runtime.research19.start()
@@ -268,6 +277,18 @@ def install_ecosystem(app,runtime):
     async def notifications(cursor:int=Query(default=0,ge=0,le=9007199254740991),paper_cursor:int=Query(default=0,ge=0,le=9007199254740991),token=Depends(authorized)):
         if cursor<0 or paper_cursor<0:raise HTTPException(422,'Cursors must be nonnegative')
         return service.notifications(cursor,paper_cursor)
+    @app.get(PREFIX+'/signals/state')
+    async def signals_state(limit:int=Query(default=25,ge=1,le=100),offset:int=Query(default=0,ge=0,le=1000000),token=Depends(authorized)):
+        result=await asyncio.to_thread(runtime.signals.state,limit=limit,offset=offset)
+        runtime.security.verify(token,require_2fa=True)
+        return result
+    @app.get(PREFIX+'/signals/{signal_id}')
+    async def signal_detail(signal_id:str,token=Depends(authorized)):
+        if not re.fullmatch(r'[a-f0-9]{32}',signal_id):raise HTTPException(422,'Invalid signal identifier')
+        result=await asyncio.to_thread(runtime.signals.detail,signal_id)
+        runtime.security.verify(token,require_2fa=True)
+        if result is None:raise HTTPException(404,'Signal not found')
+        return result
     reads={'/state','/warroom','/strategy','/paper','/research30/state','/research30/outcomes','/research30/token/{mint}/observations','/services/availability','/auth/sessions','/markets/{market}/quote','/markets/{market}/candles','/markets/{market}/instruments','/markets/{market}/diagnostics','/markets/crypto/discover','/markets/crypto/token-risk'}
     public={'/auth/status'}
     for route in tuple(app.routes):

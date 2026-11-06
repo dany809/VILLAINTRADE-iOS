@@ -2,6 +2,127 @@
    No MT5 terminal, credentials, provider call or financial order is exercised. */
 'use strict';
 const assert=require('node:assert/strict');
+
+async function stockClockReviewFixture(page,snapshot){
+ const checks=[],clockReads=[],clockWrites=[],marketRequests=[],held=[];
+ const settingsPattern='**/api/final/settings/mt5-time';
+ const quotePattern='**/api/final/markets/stocks/quote?*';
+ const candlesPattern='**/api/final/markets/stocks/chart-candles?*';
+ let phase='future',marketPolicy='utc';
+ const stamp=Math.floor(Date.now()/1000)-1;
+ const futureError=kind=>({code:'PROVIDER_DATA_INVALID',detail:'ENGINEERING_OLD_CLOCK: selected UTC fixture is in the future',
+  validation_reason:'timestamp_in_future',diagnostic_stage:kind==='quote'?'quote_validation':'candle_validation',
+  timestamp_basis:'utc',timestamp_policy:'utc_v1',timestamp_offset_seconds:0,
+  provider_timestamp_raw:stamp+7200,provider_timestamp:stamp+7200,observed_at:stamp,clock_skew_seconds:7200});
+ const provenance=timestamp=>({timestamp_basis:'hfm_server',timestamp_policy:'hfm_server_calendar_v1',
+  timestamp_offset_seconds:7200,provider_timestamp_raw:timestamp+7200});
+ const freshRows=Array.from({length:20},(_,i)=>{const timestamp=Math.floor(stamp/300)*300-300*(20-i);
+  return {timestamp,open:65.4,high:65.6,low:65.3,close:65.42,volume:10,complete:true,
+   source:'ENGINEERING_NEW_CLOCK_NOT_LIVE',...provenance(timestamp)};});
+ const marketHandler=kind=>async route=>{
+  assert.ok(route.request().headers().authorization?.startsWith('Bearer '));
+  assert.equal(new URL(route.request().url()).searchParams.get('symbol'),'#Intel');
+  marketRequests.push({kind,phase});
+  if(phase==='held'){held.push({route,kind,settled:false});return;}
+  if(phase==='future')return route.fulfill({status:503,json:futureError(kind)});
+  return route.fulfill({json:kind==='quote'?{
+   market:'stocks',symbol:'#Intel',provider_symbol:'#Intel',price:65.42,bid:65.41,ask:65.43,
+   timestamp:stamp,observed_at:stamp,timestamp_verified:true,executable:false,
+   source:'ENGINEERING_NEW_CLOCK_NOT_LIVE',...provenance(stamp)
+  }:{candles:freshRows,source:'ENGINEERING_NEW_CLOCK_NOT_LIVE',display_only:true}});
+ };
+ const quoteHandler=marketHandler('quote'),candlesHandler=marketHandler('candles');
+ const settingsHandler=async route=>{
+  assert.ok(route.request().headers().authorization?.startsWith('Bearer '));
+  if(route.request().method()==='GET'){
+   clockReads.push({market:marketPolicy,history:'utc'});
+   return route.fulfill({json:{connected:true,market:marketPolicy,history:'utc',default:'utc',auto_detect:false}});
+  }
+  assert.equal(route.request().method(),'PUT');
+  const body=route.request().postDataJSON();clockWrites.push(body);
+  assert.deepEqual(Object.keys(body).sort(),['history','market','measured_shift_confirmed']);
+  assert.equal(body.market,'hfm-server-calendar');assert.equal(body.history,'utc');
+  if(body.measured_shift_confirmed!==true)return route.fulfill({status:422,json:{detail:'ENGINEERING_FIXTURE: confirm the measured feed interpretation'}});
+  marketPolicy=body.market;snapshot.connection.market_timestamp_basis='hfm_server';phase='fresh';
+  return route.fulfill({json:{saved:true,market:marketPolicy,history:'utc',pending_proposals_invalidated:true}});
+ };
+ await page.route(settingsPattern,settingsHandler);
+ await page.route(quotePattern,quoteHandler);await page.route(candlesPattern,candlesHandler);
+ try{
+  snapshot.connection.market_timestamp_basis='utc';
+  await page.locator('[data-market=stocks]').click();await page.locator('#market-symbol').fill('#Intel');
+  await page.locator('#market-timeframe').selectOption('5m');
+  await page.locator('#market-form button[type=submit]').click();
+  await page.locator('#review-market-clock').waitFor({state:'visible'});
+  const summary=await page.locator('#market-clock-summary').innerText();
+  assert.match(summary,/UTC \(SDK default\)/);assert.match(summary,/7,?200/);
+  assert.equal(clockWrites.length,0,'A future tick must not automatically change the clock profile');
+  await page.locator('#review-market-clock').click();
+  await page.locator('.mt-dialog').waitFor({state:'visible'});
+  assert.equal(await page.locator('.mt-dialog').getByLabel('Quotes and candles',{exact:true}).inputValue(),'utc');
+  assert.equal(await page.locator('.mt-dialog').getByLabel('Deal history (verify separately)',{exact:true}).inputValue(),'utc');
+  assert.equal(await page.locator('.mt-dialog input[type=checkbox]').isChecked(),false);
+  assert.equal(clockReads.length,1);assert.equal(clockWrites.length,0);
+  await page.locator('.mt-dialog').getByRole('button',{name:'Cancel',exact:true}).click();
+  checks.push('Stock future-time diagnostics show the active UTC basis and skew; contextual review opens the real clock dialog without an automatic policy write');
+
+  phase='held';
+  const oldQuote=page.waitForRequest(r=>r.url().includes('/markets/stocks/quote?'));
+  const oldCandles=page.waitForRequest(r=>r.url().includes('/markets/stocks/chart-candles?'));
+  await page.locator('#market-form button[type=submit]').click();await Promise.all([oldQuote,oldCandles]);
+  assert.equal(held.length,2);
+  // Starting a new read clears the old error context. The chart's settings
+  // remain available while that request is pending.
+  await page.locator('.mt-menubar summary').filter({hasText:'Tools'}).click();
+  await page.getByRole('button',{name:'Broker timestamp settings…',exact:true}).click();
+  await page.locator('.mt-dialog').waitFor({state:'visible'});
+  await page.locator('.mt-dialog').getByLabel('Quotes and candles',{exact:true}).selectOption('hfm-server-calendar');
+  const rejected=page.waitForResponse(r=>r.url().endsWith('/settings/mt5-time')&&r.request().method()==='PUT');
+  await page.locator('.mt-dialog').getByRole('button',{name:'Apply',exact:true}).click();
+  assert.equal((await rejected).status(),422);await page.locator('.mt-dialog .mt-error').waitFor({state:'visible'});
+  assert.equal(marketPolicy,'utc');assert.equal(clockWrites.length,1);
+  assert.equal(clockWrites[0].measured_shift_confirmed,false);
+  assert.equal(marketRequests.filter(r=>r.phase==='fresh').length,0);
+  checks.push('An unconfirmed clock change is rejected without changing the policy or issuing replacement market requests');
+
+  await page.locator('.mt-dialog input[type=checkbox]').check();
+  const confirmed=page.waitForResponse(r=>r.url().endsWith('/settings/mt5-time')&&r.request().method()==='PUT');
+  const newQuote=page.waitForRequest(r=>r.url().includes('/markets/stocks/quote?'));
+  const newCandles=page.waitForRequest(r=>r.url().includes('/markets/stocks/chart-candles?'));
+  await page.locator('.mt-dialog').getByRole('button',{name:'Apply',exact:true}).click();
+  assert.equal((await confirmed).status(),200);await Promise.all([newQuote,newCandles]);
+  await page.locator('.mt-dialog').waitFor({state:'hidden'});
+  await page.waitForFunction(()=>document.getElementById('quote-price').textContent==='65.42'&&
+   document.getElementById('market-source').textContent.includes('ENGINEERING_NEW_CLOCK_NOT_LIVE')&&
+   document.getElementById('professional-chart').data?.[0]?.close?.at(-1)===65.42);
+  assert.deepEqual(clockWrites[1],{market:'hfm-server-calendar',history:'utc',measured_shift_confirmed:true});
+  assert.ok(marketRequests.some(r=>r.kind==='quote'&&r.phase==='fresh'));
+  assert.ok(marketRequests.some(r=>r.kind==='candles'&&r.phase==='fresh'));
+  assert.equal(await page.locator('#market-clock-review').isVisible(),false);
+  for(const pending of held){await pending.route.fulfill({status:503,json:futureError(pending.kind)});pending.settled=true;}
+  await page.waitForTimeout(100);
+  assert.equal(await page.locator('#quote-price').innerText(),'65.42');
+  assert.equal(await page.locator('#professional-chart').evaluate(e=>e.data[0].close.at(-1)),65.42);
+  assert.doesNotMatch(await page.locator('#feed-diagnostics').innerText(),/ENGINEERING_OLD_CLOCK/);
+  assert.equal(await page.locator('#market-clock-review').isVisible(),false);
+  checks.push('Confirmed stock clock changes reload quote and candles while the old requests are pending; late old-policy responses cannot overwrite the fresh chart or price');
+
+  await page.locator('.mt-menubar summary').filter({hasText:'Tools'}).click();
+  await page.getByRole('button',{name:'Broker timestamp settings…',exact:true}).click();
+  await page.locator('.mt-dialog').waitFor({state:'visible'});
+  assert.equal(await page.locator('.mt-dialog').getByLabel('Quotes and candles',{exact:true}).inputValue(),'hfm-server-calendar');
+  assert.equal(await page.locator('.mt-dialog').getByLabel('Deal history (verify separately)',{exact:true}).inputValue(),'utc');
+  assert.equal(clockWrites.length,2,'Reviewing the saved settings must not issue another write');
+  await page.locator('.mt-dialog').getByRole('button',{name:'Cancel',exact:true}).click();
+  checks.push('Reopening clock settings reads the explicitly saved market profile and preserves the separate UTC history interpretation');
+  return checks;
+ }finally{
+  for(const pending of held)if(!pending.settled)await pending.route.abort().catch(()=>{});
+  for(const [pattern,handler]of [[settingsPattern,settingsHandler],[quotePattern,quoteHandler],[candlesPattern,candlesHandler]])await page.unroute(pattern,handler);
+  await page.evaluate(()=>document.querySelectorAll('dialog.mt-dialog').forEach(dialog=>dialog.close()));
+ }
+}
+
 async function marketClockFixture(page){
  const state=await page.evaluate(async()=>{const r=await fetch('/api/final/state',{headers:{Authorization:'Bearer '+sessionStorage.getItem('vt_session')}});if(!r.ok)throw new Error('Fixture requires an authenticated isolated workspace');return r.json();});
  const snapshot=structuredClone(state),requests=[],checks=[];
@@ -69,6 +190,7 @@ async function marketClockFixture(page){
   await heldQuote.fulfill({json:{symbol:'EURUSD',price:999,source:'ENGINEERING_OLD_TIMEFRAME',timestamp:stamp,observed_at:stamp}});
   await page.waitForTimeout(100);assert.equal(await page.locator('#quote-price').innerText(),'1.105');
   checks.push('Changing terminal timeframe during a pending request loads the newest selection and discards the delayed prior quote');
+  checks.push(...await stockClockReviewFixture(page,snapshot));
   return checks;
  }finally{
   for(const pattern of [statePattern,connectPattern,'**/api/final/markets/forex/quote?*','**/api/final/markets/forex/chart-candles?*'])await page.unroute(pattern);

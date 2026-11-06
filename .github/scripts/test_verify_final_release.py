@@ -44,6 +44,17 @@ def test_successful_run_schema_requires_actual_native_job_and_steps():
     run,jobs=run_fixture();assert check_run(run,jobs)==HEAD
 
 
+@pytest.mark.parametrize('label',['macos-15','macos-15-intel','ubuntu-latest','windows-latest'])
+def test_ios_runner_pool_alternatives_still_require_macos(label):
+    run,jobs=run_fixture();run['path']='.github/workflows/ios.yml'
+    jobs['jobs'][0].update(name='simulator',labels=[label])
+    args=(run,jobs,REPO,'.github/workflows/ios.yml',{'simulator':('macos-15',gate.WINDOWS_STEPS)})
+    if label.startswith('macos-15'):
+        assert gate.verify_run(*args)==HEAD
+    else:
+        with pytest.raises(ValueError,match='Wrong native runner platform'):gate.verify_run(*args)
+
+
 @pytest.mark.parametrize('mutation',[
     lambda r,j:r.update(conclusion='failure'), lambda r,j:r.update(status='in_progress'),
     lambda r,j:r.update(path='.github/workflows/fake.yml'),
@@ -92,6 +103,16 @@ def backend_log(path,summary='772 passed, 1 warning, 6 subtests passed in 12.34s
         '2026-11-04T15:01:00.0000000Z '+summary+'\n'
         '2026-11-04T15:01:01.0000000Z ##[group]Run python scripts/build-backend.py\n'
         '2026-11-04T15:01:02.0000000Z 16 passed, 1 warning in 5.35s\n')
+
+
+def test_backend_job_log_accepts_exact_stdout_capture_without_weakening_command_identity(tmp_path):
+    path=tmp_path/'job.log';backend_log(path)
+    original=path.read_text()
+    path.write_text(original.replace(BACKEND_LOG_MARKER, BACKEND_LOG_MARKER+' | Tee-Object -FilePath windows-backend-output.txt'))
+    assert gate.backend_summary_from_log(path)=={'tests':772,'subtests_passed':6}
+    path.write_text(original.replace(BACKEND_LOG_MARKER, BACKEND_LOG_MARKER+' | unknown-wrapper'))
+    with pytest.raises(ValueError,match='Missing or ambiguous backend regression'):
+        gate.backend_summary_from_log(path)
 
 
 def subtest_junit(path,count=772,subtests=6,child=''):
@@ -191,7 +212,7 @@ def payload(tmp_path):
     for name in ('backend_host.py','final_app.py','vtcore/runtime.py','vtcore/brokers.py'):
         path=checkout/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text('# engineering fixture only\n')
         inputs[name]=gate.file_sha(path)
-    identity={'application_version':'21.0.0','source_commit':HEAD,
+    identity={'application_version':'21.1.0','source_commit':HEAD,
               'source_tree_sha256':gate.sha256(json.dumps(inputs,sort_keys=True,separators=(',',':')).encode())}
     identity['build_id']=gate.sha256(json.dumps(identity,sort_keys=True,separators=(',',':')).encode())[:24]
     build={'platform':'Windows','windows_compiled':True,'source_unchanged_during_build':True,
@@ -207,7 +228,7 @@ def payload(tmp_path):
              'verified_backup_after_restart':True,'crash_recovery_verified':True,
              'checks':cycles+[{'backend_stopped_serving':True,'passed':True}],
              'financial_transactions':0,'real_broker_authentication':False,'private_model_credentials_used':False}
-    native={'version':'21.0.0','metrics':{'crash_recovery_instance_changed':True},'platform':'win32','native_windows_verified':True,'packaged':False,
+    native={'version':'21.1.0','metrics':{'crash_recovery_instance_changed':True},'platform':'win32','native_windows_verified':True,'packaged':False,
             'user_data_isolated':True,'chromium_no_sandbox_test_override':False,
             'provider_credentials_used':False,'financial_transactions':0,'page_errors':[],
             'backend_files_sha256':{'villaintrade.sqlite':'b'*64,'master.key':'c'*64},
@@ -224,11 +245,11 @@ def payload(tmp_path):
                 'real_broker_authentication':False,'private_model_credentials_used':False}
     upgraded_apps={key:{'passed':True,'packaged':True,'real_windows':True,'original_journal_verified':True,'remembered_session_preserved':key=='new_application','remembered_credential_saved':True,'private_workspace':True,'graceful_shutdown_verified':True,'backend_process_exited':True,'live_execution_disabled':True,
                        'application_version':version,'source_commit':commit,'page_errors':[],'provider_credentials_used':False,'financial_transactions':0,'build_identity':identity}
-                   for key,version,commit in [('old_application','20.0.0','3bb38979b3213430f6accdc2f721f0bcdf250974'),('new_application','21.0.0',HEAD)]}
+                   for key,version,commit in [('old_application','20.0.0','3bb38979b3213430f6accdc2f721f0bcdf250974'),('new_application','21.1.0',HEAD)]}
     preserved={'passed':True,'byte_preservation_before_launch':True,'encrypted_fixture_decrypted':True,'synthetic_research_only':True,
                'backend_preferences_preserved':True,'preserved_preference_keys':['research19_path','watchlist'],
                'original_database_sha256':'b'*64,'master_key_sha256':'c'*64,'research30_sha256':'e'*64}
-    acceptance['version_upgrade']={'performed':True,'from_version':'20.0.0','to_version':'21.0.0',
+    acceptance['version_upgrade']={'performed':True,'from_version':'20.0.0','to_version':'21.1.0',
         'previous_installer_sha256':'42c6761c22a525b5f1f8834fa495fca55e40b2d175989fa1839c317c69037092','private_fixture_data_uploaded':False,
         **upgraded_apps,'before_launch':dict(preserved),'recovered':dict(preserved)}
     for name,value in [('BUILD-MANIFEST.json',build),('WINDOWS_SIDECAR_SMOKE.json',sidecar),
@@ -390,6 +411,18 @@ def test_ios_older_build_cannot_cover_different_mobile_source(source_repo):
     repo,first=source_repo
     (repo/'apps/mobile/src/style.css').write_text('fixture changed mobile source')
     changed=commit(repo,'Fixture changed mobile source')
+    with pytest.raises(ValueError,match='mobile/branding source differs'):
+        gate.verify_source_compatibility(repo,changed,changed,first)
+
+
+
+@pytest.mark.parametrize('name', ['public/assets/cinematic/penthouse-dusk.webp',
+                                'public/assets/cinematic/future-scene.webp'])
+def test_ios_older_build_cannot_cover_changed_shared_cinematic_asset(source_repo,name):
+    repo,first=source_repo
+    path=repo/name;path.parent.mkdir(parents=True,exist_ok=True)
+    path.write_bytes(b'changed canonical scene fixture')
+    changed=commit(repo,'Fixture changed shared mobile scene')
     with pytest.raises(ValueError,match='mobile/branding source differs'):
         gate.verify_source_compatibility(repo,changed,changed,first)
 

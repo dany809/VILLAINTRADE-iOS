@@ -153,7 +153,8 @@ def test_merged_workspace_has_unique_ids_and_preserves_v11():
     html=(ROOT/'public/final.html').read_text();parsed=Parse();parsed.feed(html)
     assert len(parsed.ids)==len(set(parsed.ids))
     assert parsed.pages.count('agents')==1 and 'warroom' not in parsed.pages
-    assert len(parsed.pages)==8
+    assert len(parsed.pages)==9
+    assert set(parsed.pages)=={'command','agents','markets','signals','accounts','strategy','performance','research','security'}
     for id in ['v11-agent-canvas','warroom-message-form','warroom-feed','agent-details','warroom-agent','stop-agents','motion','page-warroom']:
         assert id in parsed.ids
     assert html.count('data-member=')==6

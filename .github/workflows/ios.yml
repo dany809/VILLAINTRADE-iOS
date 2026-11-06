@@ -1,22 +1,41 @@
 name: iOS native build and tests
 on:
   workflow_dispatch:
+    inputs:
+      publish_verified_release:
+        description: Publish unsigned iPhone and simulator files only after every native acceptance check passes
+        type: boolean
+        default: false
+      runner:
+        description: Supported macOS runner pool (Intel avoids ARM pool shortages)
+        type: choice
+        default: macos-15-intel
+        options:
+          - macos-15-intel
+          - macos-15
   push:
     paths:
       - 'apps/mobile/**'
       - 'assets/branding/**'
       - 'public/assets/plotly-vt.bundle.min.js'
+      - 'public/assets/cinematic/**'
       - '.github/workflows/ios.yml'
   pull_request:
     paths:
       - 'apps/mobile/**'
       - 'assets/branding/**'
       - '.github/workflows/ios.yml'
+      - 'public/assets/plotly-vt.bundle.min.js'
+      - 'public/assets/cinematic/**'
 permissions:
   contents: read
+concurrency:
+  group: ios-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
 jobs:
   simulator:
-    runs-on: macos-15
+    if: github.event_name != 'workflow_dispatch' || !inputs.publish_verified_release
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -55,7 +74,8 @@ jobs:
 
   unsigned_device_ipa:
     name: Build unsigned arm64 iPhone IPA for owner signing
-    runs-on: macos-15
+    if: github.event_name != 'workflow_dispatch' || !inputs.publish_verified_release
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -100,3 +120,92 @@ jobs:
             apps/mobile/build/VILLAINTRADE-iOS-UNSIGNED.ipa
             apps/mobile/build/VILLAINTRADE-iOS-UNSIGNED.ipa.json
             apps/mobile/build/VILLAINTRADE-iOS-UNSIGNED.ipa.sha256
+
+  verified_native_release:
+    name: Verified iOS simulator and device release
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_verified_release
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/mobile/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test iOS release rejection rules
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install pytest==9.1.1
+          mkdir -p apps/mobile/build
+          python -m pytest -q .github/scripts --junitxml=apps/mobile/build/ios-release-gates.xml
+      - name: Test and audit current mobile application
+        working-directory: apps/mobile
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run test:dependencies
+          npm audit --json > build/ios-npm-audit.json
+          npm test -- --reporter=default --reporter=junit --outputFile.junit=build/ios-mobile-unit-tests.xml
+      - name: Build actual iOS simulator application
+        working-directory: apps/mobile
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/ios-build.sh simulator 2>&1 | tee build/ios-simulator-build.log
+      - name: Run actual native origin-policy XCTest
+        working-directory: apps/mobile
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/ios-build.sh test 2>&1 | tee build/ios-native-test.log
+          xcrun xcresulttool get test-results summary --path build/iOS-Native-Tests.xcresult > build/ios-xctest-summary.json
+      - name: Build actual unsigned iPhoneOS device application
+        working-directory: apps/mobile
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -onlyUsePackageVersionsFromResolvedFile build \
+            2>&1 | tee build/ios-device-build.log
+      - name: Verify and package native iOS artifacts
+        working-directory: apps/mobile
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/package-device-ipa.py \
+            build/DerivedData/Build/Products/Release-iphoneos/App.app \
+            build/VILLAINTRADE-iOS-UNSIGNED.ipa
+          ditto -c -k --keepParent build/DerivedData/Build/Products/Debug-iphonesimulator/App.app build/VILLAINTRADE-iOS-Simulator.zip
+      - name: Verify and publish exact private iOS release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq '.private')" = true
+          python .github/scripts/assemble_ios_release.py --output release/ios-verified
+          VT_IOS_TAG=$(python -c "import json;print(json.load(open('release/ios-verified/IOS-VERIFICATION.json'))['release_tag'])")
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$VT_IOS_TAG" --jq 'length')" = 0
+          gh release create "$VT_IOS_TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --draft --prerelease --title "VILLAINTRADE iPhone 21.1.0 — unsigned build ${GITHUB_SHA:0:7}" \
+            --notes-file release/ios-verified/IOS-RELEASE.md \
+            release/ios-verified/VILLAINTRADE-iOS-UNSIGNED.ipa \
+            release/ios-verified/VILLAINTRADE-iOS-UNSIGNED.ipa.json \
+            release/ios-verified/VILLAINTRADE-iOS-Simulator.zip \
+            release/ios-verified/VILLAINTRADE-IOS-VERIFICATION.zip \
+            release/ios-verified/IOS-VERIFICATION.json \
+            release/ios-verified/IOS-RELEASE.md release/ios-verified/SHA256SUMS.txt
+          gh release edit "$VT_IOS_TAG" --repo "$GITHUB_REPOSITORY" --draft=false
