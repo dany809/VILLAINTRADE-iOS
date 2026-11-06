@@ -87,6 +87,8 @@ class GatewayStub:
         return {"emergency_stop": self.emergency, "audit_integrity": True}
     def verify_audit(self):
         return True
+    def _drawdown(self, account, equity):
+        return {}
     def _risk(self, order, quote, acct):
         self.risk_calls.append(copy.deepcopy((order, quote, acct)))
         return {}
@@ -112,7 +114,9 @@ class ModelStub:
 @pytest.fixture
 def broker_module(monkeypatch):
     BrokerStub.instances = []
-    monkeypatch.setitem(sys.modules, "vtcore.brokers", SimpleNamespace(OandaBroker=BrokerStub, MT5Broker=BrokerStub))
+    import vtcore.brokers as brokers
+    monkeypatch.setattr(brokers, "OandaBroker", BrokerStub)
+    monkeypatch.setattr(brokers, "MT5Broker", BrokerStub)
 
 
 @pytest.fixture

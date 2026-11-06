@@ -200,7 +200,7 @@ jobs:
           VT_IOS_TAG=$(python -c "import json;print(json.load(open('release/ios-verified/IOS-VERIFICATION.json'))['release_tag'])")
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$VT_IOS_TAG" --jq 'length')" = 0
           gh release create "$VT_IOS_TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --draft --prerelease --title "VILLAINTRADE iPhone 21.1.1 — unsigned build ${GITHUB_SHA:0:7}" \
+            --draft --prerelease --title "VILLAINTRADE iPhone 21.2.0 — unsigned build ${GITHUB_SHA:0:7}" \
             --notes-file release/ios-verified/IOS-RELEASE.md \
             release/ios-verified/VILLAINTRADE-iOS-UNSIGNED.ipa \
             release/ios-verified/VILLAINTRADE-iOS-UNSIGNED.ipa.json \

@@ -1,4 +1,4 @@
-"""Signal Scout acceptance with isolated providers/ledger; never market evidence."""
+"""Signal Scout acceptance with isolated live-provider fixtures, never market evidence."""
 import asyncio
 import copy
 import json
@@ -14,7 +14,8 @@ from vtcore.signals import SignalError, SignalScanner, _strategy_evidence
 from test_council_intelligence import model_reply
 
 NOW = 1794000000.0
-SPEC = {'unit_size': 1., 'unit_step': .01, 'min_units': .01, 'max_units': 100000., 'quote_currency': 'USD'}
+SPEC = {'unit_size': 1., 'unit_step': .01, 'min_units': .01, 'max_units': 100000.,
+        'quote_currency': 'USD', 'account_currency': 'USD', 'source': 'ENGINEERING_FIXTURE_ONLY', 'timestamp': NOW}
 
 
 class Model:
@@ -43,8 +44,32 @@ class Model:
 
 
 class Broker:
+    source = 'ENGINEERING_FIXTURE_ONLY'
+
+    def __init__(self):
+        self.open_positions = []
+
+    async def account(self):
+        return {'account_id': 'PRIVATE-IDENTITY', 'source': self.source,
+                'currency': 'USD', 'timestamp': time.time(), 'balance': 10000.,
+                'equity': 10000., 'free_margin': 9000., 'password': 'PRIVATE-PASSWORD'}
+
+    async def positions(self):
+        return copy.deepcopy(self.open_positions)
+
+    async def history(self):
+        return []
+
     async def instrument(self, symbol):
-        return dict(SPEC)
+        return dict(SPEC, timestamp=time.time(), provider_symbol=symbol)
+
+    async def preflight(self, order):
+        return {**await self.instrument(order['symbol']), 'costs_verified': True,
+                'expected_cost': 2., 'margin_verified': True,
+                'margin_required': order['units']*10., 'quote_to_account_rate': 1.}
+
+    async def execute(self, *args, **kwargs):
+        pytest.fail('Signal scanner attempted actual broker execution')
 
     async def instruments(self):
         return [{'symbol': 'EURUSD', 'base_currency': 'EUR', 'quote_currency': 'USD', 'calculation_mode': 0, 'path': 'Forex'},
@@ -76,8 +101,12 @@ def setup(tmp_path, monkeypatch):
     runtime = Runtime(tmp_path)
     runtime.broker = Broker()
     runtime.store.set('connected_provider', 'fixture')
-    runtime.store.set('account', {'account_id': 'PRIVATE-IDENTITY', 'source': 'ENGINEERING_FIXTURE_ONLY',
-                      'currency': 'USD', 'timestamp': NOW, 'balance': 100., 'equity': 100., 'password': 'PRIVATE-PASSWORD'})
+    runtime._account_snapshot({'account_id': 'PRIVATE-IDENTITY', 'source': 'ENGINEERING_FIXTURE_ONLY',
+                      'currency': 'USD', 'timestamp': NOW, 'balance': 10000., 'equity': 10000.,
+                      'free_margin': 9000., 'password': 'PRIVATE-PASSWORD'}, [])
+    for symbol in ('#Intel', '#Alpha', '#Bravo', '#Charlie', '#A', '#B', '#C'):
+        runtime.store.set('backtest:stocks:'+symbol, {'edge_established': True,
+            'source': 'ENGINEERING_FIXTURE_ONLY_NOT_A_PROFITABILITY_CLAIM', 'bars': 1000})
     runtime.ai_config = lambda: {'provider': 'fixture', 'model': 'structured-offline-fixture'}
     model = Model()
     monkeypatch.setattr(signals, 'ModelProvider', lambda config: model)
@@ -118,7 +147,7 @@ async def test_seven_real_protocol_votes_publish_readonly_and_recover(setup):
     assert {v['agent_id'] for v in signal['votes']} == set(range(1, 8))
     assert all(v['approved'] and v['model_generated'] and v['decision'] == 'approve' for v in signal['votes'])
     assert len(model.calls) == 9  # Scout, six independent specialists, review, synthesis.
-    assert signal['mode'] == 'PAPER_EVALUATION' and signal['execution_authorized'] is False
+    assert signal['mode'] == 'LIVE_RESEARCH' and signal['execution_authorized'] is False
     assert signal['stop'] < signal['entry'] < signal['target'] and signal['net_rr'] > 1.5
     assert paper_dump(runtime) == before and runtime.paper.config()['enabled'] is False
     assert runtime.store.verify_journal() is True
@@ -149,6 +178,16 @@ async def test_scout_can_veto_without_spending_six_council_calls(setup, decision
     with pytest.raises(SignalError, match='Scout withheld'):
         await scanner._evaluate(WATCH)
     assert len(model.calls) == 1 and scanner.state()['total'] == 0
+
+
+@pytest.mark.asyncio
+async def test_live_mode_keeps_unestablished_research_edge_as_a_hard_blocker(setup):
+    runtime, scanner, model = setup
+    runtime.store.set('backtest:stocks:#Intel', {'edge_established': False, 'source': 'ENGINEERING_FIXTURE_ONLY'})
+    with pytest.raises(SignalError):
+        await scanner._evaluate(WATCH)
+    assert len(model.calls) == 9 and scanner.state()['total'] == 0
+    assert runtime.gateway.list_proposals() == []
 
 
 @pytest.mark.asyncio
@@ -426,24 +465,21 @@ async def test_filters_apply_before_pagination_and_details_remain_available(setu
 @pytest.mark.asyncio
 async def test_full_strategy_all_eight_gates_and_risk_reach_actual_specialists(setup):
     from test_final_strategy import complete_setup
-    from vtcore.paper import PaperEngine
     from vtcore.strategy import analyze_strategy
     runtime, scanner, model = setup
-    # Worst supported existing-position count before adding a candidate. This
-    # setup explicitly seeds isolated simulation history; scanning cannot write.
-    runtime.paper.configure({'enabled': True, 'max_positions': 20, 'risk_fraction': .0001})
+    # Existing broker exposure is fixture-sourced, including account-currency
+    # risk and notional. No simulated positions or fabricated live rows exist.
     for index in range(19):
-        watch = {**WATCH, 'symbol': '#Open'+str(index)}
-        observed = quote(watch)
-        order = runtime.paper.prepare(strategy('fixture-'+str(index)), observed, 'stocks', watch['symbol'], SPEC)
-        PaperEngine.submit(runtime.paper, order,
-                           [{'agent_id': i, 'approved': True, 'decision': 'approve'} for i in range(1, 7)], observed)
+        runtime.broker.open_positions.append({'symbol': '#Open'+str(index), 'side': 'buy', 'units': 1.,
+            'risk_amount': 1., 'risk_verified': True, 'notional_account': 100., 'notional_verified': True,
+            'currency': 'USD', 'source': runtime.broker.source, 'timestamp': NOW})
     before = paper_dump(runtime)
     full = analyze_strategy(*complete_setup())
     full.update(timestamp=NOW-1, setup_id='long-real-shaped-measured-fixture', entry=100., stop_loss=95., take_profit=115.)
     async def measure(watch): return quote(watch), copy.deepcopy(full)
     scanner._measure = measure
-    runtime.store.set('backtest:stocks:#Intel', {'edge_established': False, 'bars': 1000,
+    runtime.store.set('backtest:stocks:#Intel', {'edge_established': True, 'bars': 1000,
+        'source': 'ENGINEERING_FIXTURE_ONLY_NOT_A_PROFITABILITY_CLAIM',
         'training': {'net_pnl': 10, 'trades': [{'private_test_detail': 'x'*500} for _ in range(1000)]},
         'out_of_sample': {'trade_count': 20, 'net_pnl': -1}, 'configuration': {'huge_unneeded_detail': 'y'*50000}})
     await scanner._evaluate(WATCH)

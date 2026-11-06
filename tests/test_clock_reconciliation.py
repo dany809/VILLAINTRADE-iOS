@@ -284,7 +284,7 @@ async def test_archive_map_only_restores_original_profile_with_saved_monitoring(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('active', ['monitoring','paper_position','uncertain_order'])
+@pytest.mark.parametrize('active', ['monitoring','broker_position','uncertain_order'])
 @pytest.mark.parametrize('payload', [
     {'market':'hfm-server-calendar','history':'utc','measured_shift_confirmed':True},
     {'market':'hfm-server-eu','history':'utc','measured_shift_confirmed':True},
@@ -296,9 +296,8 @@ async def test_both_settings_paths_cannot_change_policy_with_active_evidence(cli
     rt.broker = broker
     if active == 'monitoring':
         rt.store.set('monitor_enabled', True)
-    elif active == 'paper_position':
-        from test_runtime_market_clock import open_position
-        open_position(rt)
+    elif active == 'broker_position':
+        rt.store.set('positions',[{'broker_position_id':'CONTROLLED-OPEN-POSITION','symbol':'EURUSD'}])
     else:
         original = rt.gateway.status
         monkeypatch.setattr(rt.gateway,'status',lambda:{**original(),'unreconciled_orders':1})

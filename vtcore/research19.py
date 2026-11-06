@@ -209,7 +209,7 @@ class Research19:
                     if good and previous and parse_time(stamp).timestamp()-parse_time(previous).timestamp()>self.interval*3:self._gap(previous,stamp,'collection_gap_no_synthetic_backfill')
                     failures=0 if good else failures+1
                     if good:
-                        self._paper_watchlist()
+                        self._refresh_research_watchlist()
                         config=self.runtime.ai_config()
                         if ModelProvider(config).configured and time.time()-self.runtime.store.get('research19_last_auto_ai',0)>3600:
                             candidates=[t for t in self.theses() if t['detail'].get('classification') in ('STRONG THESIS','DEVELOPING THESIS') and time.time()-parse_time(t['scored_utc']).timestamp()<=3600]
@@ -276,8 +276,8 @@ class Research19:
     def outcomes(self):
         verify_existing(self.path,False)
         return evaluate_sampled_outcomes(self.path)
-    def _paper_watchlist(self):
-        if not self.runtime.paper.config()['enabled']:return
+    def _refresh_research_watchlist(self):
+        if not self.runtime.store.get('monitor_enabled', False):return
         candidates=[r for r in self.theses() if r['detail'].get('classification')=='STRONG THESIS' and time.time()-parse_time(r['scored_utc']).timestamp()<=3600][:2]
         watch=[w for w in self.runtime.store.get('watchlist',[]) if w.get('source')!='research30']
         watch.extend({'market':'crypto','symbol':r['mint'],'timeframe':'5m','source':'research30'} for r in candidates if not any(w['symbol']==r['mint'] for w in watch))

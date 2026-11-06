@@ -98,18 +98,21 @@ def test_snapshot_validates_journal_once_and_never_caches_integrity(tmp_path,mon
 
 
 @pytest.mark.asyncio
-async def test_account_loop_marks_each_instrument_once(tmp_path,monkeypatch):
-    runtime=Runtime(tmp_path);calls=[];marked=asyncio.Event()
-    positions=[{'id':str(n),'order':{'market':'crypto','symbol':'FIXTURE'}} for n in range(3)]
-    monkeypatch.setattr(runtime.paper,'state',lambda:{'positions':positions})
-    async def quote(market,symbol):calls.append((market,symbol));return {'source':'fixture'}
-    monkeypatch.setattr(runtime,'market_service',lambda:SimpleNamespace(quote=quote))
-    monkeypatch.setattr(runtime.paper,'mark',lambda *args:marked.set())
+async def test_account_loop_syncs_broker_and_wallet_without_touching_archived_simulation(tmp_path,monkeypatch):
+    runtime=Runtime(tmp_path);calls=[];observed=asyncio.Event()
+    runtime.paper.configure({'enabled':True})
+    before=runtime.paper.state()
+    async def sync_account():calls.append('broker')
+    async def sync_wallet():calls.append('wallet');observed.set()
+    def forbidden(*a,**k):raise AssertionError('Archived simulated positions must not be mutated by live monitoring')
+    monkeypatch.setattr(runtime,'sync_account',sync_account)
+    monkeypatch.setattr(runtime,'sync_phantom',sync_wallet)
+    monkeypatch.setattr(runtime.paper,'mark',forbidden)
     task=asyncio.create_task(runtime._account_loop())
     try:
-        await asyncio.wait_for(marked.wait(),1)
-        await asyncio.sleep(.01)
-        assert calls==[('crypto','FIXTURE')]
+        await asyncio.wait_for(observed.wait(),1)
+        assert sorted(calls)==['broker','wallet']
+        assert runtime.paper.state()==before
     finally:
         task.cancel();await asyncio.gather(task,return_exceptions=True)
 

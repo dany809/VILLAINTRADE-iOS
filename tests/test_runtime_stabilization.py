@@ -81,78 +81,61 @@ async def test_paper_rechecks_confirmation_after_consensus(tmp_path,monkeypatch,
 
 
 @pytest.mark.asyncio
-async def test_restart_monitors_and_exits_existing_paper_position_without_ai(tmp_path,monkeypatch):
+async def test_restart_preserves_archived_positions_without_restarting_simulation(tmp_path,monkeypatch):
     previous=Runtime(tmp_path)
     previous.paper.configure({'enabled':True})
     order=previous.paper.prepare(signal(),quote(),'crypto','FIXTURE')
     entered=previous.paper.submit(order,approvals(),quote())
-    # Disabling new simulated entries must not abandon the existing position.
-    previous.paper.configure({'enabled':False})
+    before=previous.paper.state()
     previous.store.set('monitor_enabled',False)
     restored=Runtime(tmp_path)
-    feed=Feed(94)
-    monkeypatch.setattr(restored,'market_service',lambda:feed)
-    async def forbidden(*args):
-        raise AssertionError('Recovery must not generate AI analysis or live trades')
+    async def forbidden(*args):raise AssertionError('An archived simulation must not activate feeds, AI or real execution')
     monkeypatch.setattr(restored.network,'analyze',forbidden)
     monkeypatch.setattr(restored.gateway,'execute',forbidden)
+    monkeypatch.setattr(restored,'paper_quote',forbidden)
     try:
         await restored.startup()
-        await asyncio.wait_for(feed.called.wait(),timeout=2)
-        for _ in range(50):
-            state=restored.paper.state()
-            if state['history']:break
-            await asyncio.sleep(.01)
-        assert restored.task is None
-        assert restored.account_task and not restored.account_task.done()
-        assert not state['positions']
-        assert state['history'][0]['id']==entered['id']
-        assert state['history'][0]['reason']=='stop_loss'
-        assert state['statistics']['realized_net_pnl']<0
+        assert restored.task is None and restored.account_task is None
+        assert restored.paper.state()==before
+        assert restored.paper.state()['positions'][0]['id']==entered['id']
         assert restored.gateway.execution_enabled is False
     finally:
         await restored.shutdown()
-    assert restored.account_task.done()
 
 
 @pytest.mark.asyncio
-async def test_enabled_paper_restarts_account_monitor_without_enabling_ai(tmp_path):
-    previous=Runtime(tmp_path)
-    previous.paper.configure({'enabled':True})
+async def test_old_enabled_simulation_does_not_start_any_worker(tmp_path):
+    previous=Runtime(tmp_path);previous.paper.configure({'enabled':True})
     restored=Runtime(tmp_path)
     try:
         await restored.startup()
-        assert restored.task is None
-        assert restored.account_task and not restored.account_task.done()
+        assert restored.task is None and restored.account_task is None
+        assert restored._legacy_paper is None
         assert restored.store.get('monitor_enabled',False) is False
+        assert not restored.live.state()['active']
     finally:
         await restored.shutdown()
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('monitor_reason',['paper','broker'])
-async def test_stopping_ai_keeps_existing_account_monitor_and_is_idempotent(tmp_path,monkeypatch,monitor_reason):
+@pytest.mark.parametrize('monitor_reason',['archive','broker'])
+async def test_stopping_ai_retains_only_real_account_monitor_and_is_idempotent(tmp_path,monkeypatch,monitor_reason):
     runtime=Runtime(tmp_path)
-    if monitor_reason=='paper':runtime.paper.configure({'enabled':True})
+    if monitor_reason=='archive':runtime.paper.configure({'enabled':True})
     else:runtime.broker=BrokerFixture()
-    async def waiting():
-        await asyncio.Event().wait()
-    monkeypatch.setattr(runtime,'_loop',waiting)
-    monkeypatch.setattr(runtime,'_account_loop',waiting)
+    async def waiting():await asyncio.Event().wait()
+    monkeypatch.setattr(runtime,'_loop',waiting);monkeypatch.setattr(runtime,'_account_loop',waiting)
     try:
-        await runtime.start()
-        analysis=runtime.task
-        monitoring=runtime.account_task
-        await asyncio.sleep(0)
-        await runtime.stop()
+        await runtime.start();analysis=runtime.task;monitoring=runtime.account_task
+        await asyncio.sleep(0);await runtime.stop()
         assert analysis.done()
-        assert runtime.account_task is monitoring and not monitoring.done()
+        assert monitoring.done() is (monitor_reason=='archive')
         assert runtime.store.get('monitor_enabled') is False
         await runtime.stop()
-        assert runtime.account_task is monitoring and not monitoring.done()
+        assert monitoring.done() is (monitor_reason=='archive')
         await runtime.start()
-        assert runtime.account_task is monitoring
         assert runtime.task is not analysis
+        if monitor_reason=='broker':assert runtime.account_task is monitoring
     finally:
         await runtime.shutdown()
 

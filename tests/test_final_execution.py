@@ -33,7 +33,9 @@ class FakeBroker:
     async def positions(self):
         return copy.deepcopy(self.open_positions)
 
-    async def execute(self, order):
+    async def execute(self, order, *, authorization_check=None):
+        if authorization_check is not None and authorization_check() is not True:
+            raise GatewayError('Mock authorization expired before its simulated send')
         self.calls += 1
         self.last_order = order
         await asyncio.sleep(0)
@@ -73,7 +75,9 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.account = {'account_id': 'TEST-ONLY', 'equity': 10000, 'balance': 10000,
                         'free_margin': 10000, 'currency': 'USD', 'timestamp': self.now,
                         'source': 'unit-test mock account', 'positions_verified': True, 'open_risk_amount': 0}
-        self.decisions = [{'agent_id': i, 'approved': True, 'reason': 'test fixture only'} for i in range(1, 7)]
+        self.decisions = [{'agent_id': i, 'approved': True, 'decision': 'approve', 'model_generated': True,
+                           'evidence_keys': ['strategy', 'quote'], 'reason': 'test fixture only; no actual provider request'}
+                          for i in range(1, 7)]
         self.broker = FakeBroker(self.quote, self.account)
 
     def tearDown(self):

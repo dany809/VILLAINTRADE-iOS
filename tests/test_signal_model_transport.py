@@ -35,9 +35,11 @@ def transport_runtime(tmp_path, monkeypatch):
     runtime = Runtime(tmp_path)
     runtime.broker = Broker()
     runtime.store.set('connected_provider', 'engineering-fixture')
-    runtime.store.set('account', {'account_id': 'PRIVATE-FIXTURE-ACCOUNT',
+    runtime._account_snapshot({'account_id': 'PRIVATE-IDENTITY',
         'password': 'PRIVATE-FIXTURE-PASSWORD', 'source': 'ENGINEERING_FIXTURE_ONLY',
-        'currency': 'USD', 'timestamp': NOW, 'balance': 100, 'equity': 100})
+        'currency': 'USD', 'timestamp': NOW, 'balance': 10000, 'equity': 10000, 'free_margin': 9000}, [])
+    runtime.store.set('backtest:stocks:#Intel', {'edge_established': True, 'bars': 1000,
+        'source': 'ENGINEERING_FIXTURE_ONLY_NOT_A_PROFITABILITY_CLAIM'})
     config = {'provider': 'groq', 'model': 'openai/gpt-oss-120b', 'api_key': TEST_KEY}
     runtime.ai_config = lambda: dict(config)
     measured = analyze_strategy(*complete_setup())

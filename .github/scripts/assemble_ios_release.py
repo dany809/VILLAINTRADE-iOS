@@ -19,7 +19,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 REPOSITORY = 'dany809/VILLAINTRADE-iOS'
-VERSION = '21.1.1'
+VERSION = '21.2.0'
 BUILD = 'apps/mobile/build'
 EVIDENCE = (
     BUILD + '/ios-mobile-unit-tests.xml', BUILD + '/ios-npm-audit.json',
@@ -193,8 +193,8 @@ def assemble(checkout, output, commit, run_id):
     desktop = gate.read_json(checkout / 'apps/desktop/package.json')
     gate.require(package['version'] == VERSION == desktop['version'], 'Desktop/mobile release versions differ')
     inputs = source_inputs(checkout, commit)
-    web_tests = gate.verify_junit(checkout / BUILD / 'ios-mobile-unit-tests.xml', minimum=102)
-    release_tests = gate.verify_junit(checkout / BUILD / 'ios-release-gates.xml', minimum=329)
+    web_tests = gate.verify_junit(checkout / BUILD / 'ios-mobile-unit-tests.xml', minimum=111)
+    release_tests = gate.verify_junit(checkout / BUILD / 'ios-release-gates.xml', minimum=374)
     audit = verify_audit(gate.read_json(checkout / BUILD / 'ios-npm-audit.json'))
     native_tests = verify_xctest(gate.read_json(checkout / BUILD / 'ios-xctest-summary.json'))
     build_logs = {name: verify_build_log(checkout / BUILD / name, marker, tests=test)
@@ -269,13 +269,17 @@ def assemble(checkout, output, commit, run_id):
 
 Source: `{commit}`. [Actual macOS native build and tests]({report['workflow_run']}).
 
-This is a compiled arm64 iPhoneOS repair build containing the current mobile interface and Signals workspace. It is **unsigned** and cannot be installed until you sign it with a compatible valid certificate/provisioning profile. The separate Simulator ZIP is for Xcode Simulator and cannot be installed on a physical iPhone.
+This is a compiled arm64 iPhoneOS connected-workspace build containing the current mobile interface and Signals workspace. It is **unsigned** and cannot be installed until you sign it with a compatible valid certificate/provisioning profile. The separate Simulator ZIP is for Xcode Simulator and cannot be installed on a physical iPhone.
 
 Mobile web tests: {web_tests['tests']} passed. Native origin-policy XCTest: {native_tests['passedTests']} passed, zero failures/skips. Simulator and device builds passed; both contain the same current web assets. The complete dependency audit reports zero vulnerabilities. Exact binary/asset checksums and test results are included in IOS-VERIFICATION.json and VILLAINTRADE-IOS-VERIFICATION.zip.
 
-This repair keeps instrument-specific data gaps and candidate rejections separate from scanner-wide failures. Grouped diagnostics provide readable reasons, counts and exact expandable records. Missing MT5 data is not replaced by invented timestamps, prices or candles. The matching backend supplies the authoritative status; actual owner-feed acceptance remains pending.
+The mobile interface shares the current instrument with Council and Signals, displays actual backend account/position/history information and keeps source, stale and unavailable states explicit. Active paper controls and simulated performance are removed; archived backend records and Research30 are preserved. Candidate-specific data gaps remain separate from scanner-wide failures, with grouped exact diagnostics.
 
-Signal Scout continues to use your shared backend and publishes only fully approved, evidence-backed research/paper-evaluation signals. It does not submit orders. Expired signals remain historical; seven approvals are not a profit guarantee. Install the matching Windows/backend release from the same source commit, configure your private authenticated HTTPS connection, then use Signals in the phone's More menu.
+Signal publication requires seven genuine recorded approvals plus deterministic evidence and account-risk checks. Signals are live-account research with execution disabled; chart inspection is read-only. Unverified broker economics block eligibility. Estimated costs are preflight estimates, not actual fills or a profitability claim.
+
+The phone observes the desktop's bounded live authorization and can request Stop after confirmation. It cannot Start a session or submit an order. Stop prevents new submissions; it does not close positions or reverse an in-flight request. Grants expire within five minutes of desktop fresh password/2FA authentication and never resume automatically. Current MT5/OANDA account-cost verification is incomplete, so live Start remains blocked for those adapters. MT5 Market/Exchange execution modes are additionally unsupported for bounded-price submission.
+
+Install the matching Windows/backend release from the same source commit, configure your private authenticated HTTPS connection, then use Signals in the phone's More menu. The phone requires the backend to be awake and reachable. This build does not establish real HFM or model-provider connectivity.
 
 Retain your existing backend workspace, encryption key and original Research30 journal. No runtime database, credentials, wallet material or signing identity is included here. Physical iPhone, biometric unlock, real HFM/AI-provider and remote-network acceptance remain owner-device checks. The backend must remain awake and reachable.
 

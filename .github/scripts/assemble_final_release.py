@@ -86,7 +86,7 @@ def main():
     shutil.copy2(ipa,release/ipa.name)
     verification['ios_device_artifact']={**ipa_report,'binary_rechecked':True,'physical_device_verified':False}
     (release/'VERIFIED-ENGINEERING-REPORT.json').write_text(json.dumps(verification,indent=2)+'\n')
-    baseline = 'bd100feb18a0009bbbbd71b559d3b2c50273ffe5'
+    baseline = 'a676cc9e445eecbe3b0a0a66dde57c65f0fdfd86'
     files=subprocess.check_output(['git','diff','--name-only',baseline,verification['source']['source_commit']],cwd=ROOT,text=True).splitlines()
     (release/'FILES-MODIFIED.txt').write_text('\n'.join(files)+'\n')
     windows_url=f"https://github.com/dany809/VILLAINTRADE-iOS/actions/runs/{verification['windows_run_id']}"
@@ -114,13 +114,15 @@ This combined delivery reuses only the successful native runs identified above. 
 
 ## Implemented scope
 
-This repair improves missing/invalid MT5 feed diagnostics without substituting timestamps, prices or candles. Candidate-specific data gaps and rejections remain attached to their instrument; they no longer imply a scanner-wide emergency. Repeated diagnostics are grouped with readable reasons and expandable exact records. Genuine scanner failures remain visible. Desktop and mobile use the same authoritative backend classification.
+The chart, Council, Strategy Lab and Signals share the exact instrument/timeframe. Strategy drafts remain unsaved until explicitly applied, and historical testing retains its subject and separate held-out results. Broker execution history replaces active simulated controls; archived paper tables, Research30 dates and historical observations are preserved without relabeling them as live results.
 
-The ninth Signals workspace and mobile counterpart remain backed by the same persistent scanner. Signal Scout remains a seventh role alongside the preserved six-specialist council. Publishing still requires complete model approval records plus deterministic strategy, freshness and risk validation. Missing evidence, provider outages or dissent withhold the signal. Seven roles share evidence and do not establish seven independent information sources or a profitable strategy.
+Signal Scout and all six council roles must record genuine model approvals against shared evidence. Deterministic strategy, timestamp, exposure and broker-cost checks remain authoritative. Published live-research signals have execution disabled. Chart inspection is read-only and preserves candles, drawings, scale preferences and studies. Current-account, exact-symbol and provider boundaries exclude unrelated positions. Scoped scanner diagnostics preserve readable summaries and exact records.
 
-Signals expose entry, stop, target, costs, source timestamps, expiry and recorded explanations. View on chart selects the exact instrument/timeframe and presents read-only levels while preserving provider candles, studies and user drawings. Expired records remain historical. Desktop acceptance exercises this workflow with controlled responses; successful fixtures are not real-provider AI approvals.
+Desktop live Start requires fresh password/2FA, a current server-bound readiness revision and explicit consent for one instrument/timeframe. It allows at most one order attempt within five minutes of authentication, with fresh seven-role approval and risk validation. Stop invalidates queued Start requests and blocks new submissions without liquidating positions or undoing an in-flight request. Expiration, restart, logout and account/settings changes cannot silently resume execution. Mobile can observe and Stop but cannot Start or order.
 
-The black chart workstation, independent quote/history delivery, broker clock review, efficient workspace polling, preserved V11 identities, unified Agents/War Room, Research30 and paper trading remain. No reference video or private runtime workspace is included. `FILES-MODIFIED.txt` records the source delta from `{baseline}`. The source's `docs/SIGNALS_BUILD_DELIVERY.md` documents canonical direct native publication; this combined workflow requires the normal jobs' downloadable Actions artifacts.
+Current MT5 and OANDA adapters lack verified account-specific commission, financing and total costs, so their Start remains blocked. MT5 Market/Exchange execution modes cannot provide the supported bounded-price submission. Real owner account/provider acceptance remains pending; fixtures do not remove these restrictions or establish profitability.
+
+The black chart workstation, broker clock review, efficient workspace polling, preserved V11 identities and unified Agents/War Room remain. No reference video or private runtime workspace is included. `FILES-MODIFIED.txt` records the source delta from `{baseline}`. See `docs/LIVE_WORKSPACE_RELEASE.md` for current scope; direct native publication avoids Actions artifact-storage dependence, while this combined workflow requires normal jobs' downloadable artifacts.
 
 ## Install and verify
 
@@ -128,7 +130,7 @@ The black chart workstation, independent quote/history delivery, broker clock re
 2. Install over the current Windows app while retaining its workspace path. The HFM MT5 terminal remains a separate prerequisite. Verify the source/build identifier and use read-only account/feed diagnostics on the intended terminal. Actual owner account and timestamp acceptance remains pending.
 3. Configure and test the AI provider privately. Validate real structured responses before using the scanner. Controlled CI responses do not establish valid owner quota, keys or live agent recommendations.
 4. The iPhone IPA is unsigned. Sign only with your compatible valid owner-controlled certificate/profile before installation. Connect over configured private authenticated HTTPS to the same awake backend. The phone does not run MT5 or collection. Physical-device biometric, reconnection and keyboard checks remain pending.
-5. Preserve original Research30 dates and records. Supervise paper evaluation using measured feeds and sourced economics. No tests here prove positive trading expectancy or authorize live trading.
+5. Preserve original Research30 dates, archived simulation records and matching encryption key. Check market data, research and readiness without pressing live Start. Missing economics remains a blocker; never guess costs to enable execution. These tests establish neither profitable expectancy nor owner-account acceptance.
 
 ## Recovery and limits
 

@@ -34,110 +34,129 @@ EVIDENCE_FILES = (
 # This release's added behavior must be exercised in BOTH the source window and
 # the installed executable. Keep the historical release verifier reusable; an
 # older successful native report cannot satisfy this newer delivery contract.
-UI_CHECKS = {
-    'stock_clock_review': (
-        'Stock future-time diagnostics show the active UTC basis and skew; contextual review opens the real clock dialog without an automatic policy write',
-        'An unconfirmed clock change is rejected without changing the policy or issuing replacement market requests',
-        'Confirmed stock clock changes reload quote and candles while the old requests are pending; late old-policy responses cannot overwrite the fresh chart or price',
-        'Reopening clock settings reads the explicitly saved market profile and preserves the separate UTC history interpretation',
-    ),
-    'agent_motion': (
-        'Real V11 canvas stops steady repaint work when the user pauses animation',
-        'Selecting a specialist repaints the paused worlds correctly and then returns to idle',
-        'OS reduced motion takes effect while the actual canvas is running, retaining specialist selection',
-    ),
-    'presentation_reuse': (
-        'Unchanged icon labels avoid repeated text-tree walks; replaced and changed labels still receive one real SVG icon',
-    ),
-    'workspace_refresh': (
-        'Identical workspace refresh preserves focused controls, six-agent cards and unchanged visible paper-history rows',
-        'Changed account equity and timestamps update immediately without rebuilding unrelated history or proposals',
-        'Unchanged table refresh preserves reading position and selected text',
-        'Paper journal pagination keeps all 1000 records reachable, retains the selected page across polls and clamps shortened results',
-        'Changed records and stale-account status render correctly; externally cleared sections rebuild despite identical payloads',
-        'A pending proposal action stays disabled across polling; one explicit fixture request updates the changed proposal',
-        'Unchanged council messages retain their DOM while new journal messages still appear',
-        'Retained council decisions still expire to STALE on the independent clock without losing focused explanations',
-        'Research refresh preserves comparison selection and focus while heartbeat and changed thesis evidence stay current',
-        'Research pagination bounds 1000 theses to 50 visible cards while preserving cross-page comparison and current-page focus',
-    ),
-    'chart_workstation': (
-        'Compact chart navigation retains all 21 timeframes, keyboard selection and the single native MT5 launcher',
-        'Black chart canvas and focus shortcut preserve provider candles and the selected viewport',
-        'Crosshair OHLC and source-price markers preserve tiny token values and high-price fractional changes',
-        'Quote-only updates preserve studies, RSI reference levels and candles; mismatched or stale observations cannot appear live',
-        'Study chips edit and remove real studies; shared cache avoids hover work and invalidates on provider corrections',
-        'Chart-only long and short plans validate geometry, support edit/undo/save and never imply orders or net profit',
-        'Private reset cancels pending price overlays and rejects late quote updates',
-    ),
-    'independent_market_delivery': (
-        'Fresh quote appears before delayed history; no candles are invented while the history request is held',
-        'Provider candles render before a delayed quote, with an explicit pending quote state',
-        'A slow last-observation fallback does not block the chart and remains explicitly historical and non-executable',
-        'History failure preserves a separately successful quote and shows no stale candle trace',
-        'A genuine tiny positive quote retains significant digits instead of being displayed as zero',
-        'Late independent quote and candle replies cannot overwrite a newer instrument selection',
-        'Account disconnect invalidates both pending delivery paths before an old response can restore private prices',
-        'A delayed stock catalog cannot populate or be mislabeled as the newly selected Forex instrument list',
-        'Selecting a Market Watch instrument retains the same-account catalog for the next selection',
-        'Account changes clear Market Watch and a delayed previous-account catalog cannot restore it',
-    ),
-    'signals_workspace': (
-        'Signals opens a real ninth workspace with Scout status and measured coverage while preserving six original council worlds',
-        'Scout start, pause and scan controls call authenticated backend operations and suppress duplicate pending scans',
-        'Scanner settings preserve unsaved input during polls and submit bounded market, timeframe and coverage configuration',
-        'Only complete seven-agent model-approved records render as signals; missing and duplicate votes are visibly withheld',
-        'Expandable signal evidence shows all seven recorded rationales safely and unchanged polling preserves focus and expanded cards',
-        'Published signals expire on the independent UI clock without requiring a new provider response',
-        'Signal history pagination and authenticated filters search stored records without inventing or discarding history',
-        'Signal feed outages retain explicitly cached records with expiry warnings and recover on a successful refresh',
-        'View on chart loads the exact signal instrument and timeframe and shows read-only levels before a delayed quote completes',
-        'A delayed earlier signal selection cannot replace a newer chart inspection or its exact timeframe',
-        'Signals polling pauses when its workspace is hidden without stopping the authoritative backend scanner',
-        'Account boundaries clear cached signal records and chart overlays before a new account can be inspected',
-    ),
-    'signals_chart': (
-        'Spectating an approved seven-agent signal adds read-only levels while preserving provider candles, studies and zoom',
-        'Signal overlay rejects mismatched instruments, malformed geometry and incomplete or fabricated approval sets',
-        'Approved levels cannot become editable saved drawings; real user drawing drag and layout save remain functional',
-        'Signal expiry changes the independent historical warning and line styling without recomputing candles or studies',
-        'Removing a signal preserves user objects; context changes and private reset reject late signal overlays',
-    ),
-    'signals_diagnostics': (
-        'Scanner diagnostics group repeated failures with readable reasons while preserving exact expandable records and safely rendered text',
-    ),
-}
-UI_SOURCE_FILES = {
-    'apps/desktop/test/electron-smoke.cjs',
-    'apps/desktop/test/market-clock-fixture.cjs',
-    'apps/desktop/test/agent-motion-fixture.cjs',
-    'apps/desktop/test/cinematic-fixture.cjs',
-    'apps/desktop/test/market-loading-fixture.cjs',
-    'apps/desktop/test/chart-workstation-fixture.cjs',
-    'apps/desktop/test/icon-reuse-fixture.cjs',
-    'apps/desktop/test/workspace-performance-fixture.cjs',
-    'apps/desktop/test/signals-fixture.cjs',
-    'apps/desktop/test/signal-chart-fixture.cjs',
-    'vtcore/signals.py',
-    'vtcore/signal_risk.py',
-    'public/assets/signals.js',
-    'public/assets/signals.css',
-    'apps/mobile/src/signals.ts',
-    'apps/mobile/src/signals.css',
-    'apps/mobile/tests/signals.test.ts',
-    'apps/mobile/src/signal-diagnostics.ts',
-    'apps/mobile/tests/signal-diagnostics.test.ts',
-    'apps/mobile/tests/browser-signal-diagnostics.py',
-    'public/assets/vt-pro-chart.js',
-    'public/assets/final.js',
-    'public/assets/vt-terminal.css',
-    'public/assets/cinematic.css',
-    'public/assets/cinematic.js',
-    'public/assets/council-decisions.js',
-    'public/assets/v11-worlds.js',
-    'docs/CHART_WORKSTATION.md',
-    'docs/WINDOWS_CHART_RELEASE.md',
-}
+UI_CHECKS = {'stock_clock_review': ('Stock future-time diagnostics show the active UTC basis and skew; contextual review opens the real clock dialog without an '
+                        'automatic policy write',
+                        'An unconfirmed clock change is rejected without changing the policy or issuing replacement market requests',
+                        'Confirmed stock clock changes reload quote and candles while the old requests are pending; late old-policy responses cannot '
+                        'overwrite the fresh chart or price',
+                        'Reopening clock settings reads the explicitly saved market profile and preserves the separate UTC history interpretation'),
+ 'agent_motion': ('Real V11 canvas stops steady repaint work when the user pauses animation',
+                  'Selecting a specialist repaints the paused worlds correctly and then returns to idle',
+                  'OS reduced motion takes effect while the actual canvas is running, retaining specialist selection'),
+ 'presentation_reuse': ('Unchanged icon labels avoid repeated text-tree walks; replaced and changed labels still receive one real SVG icon',),
+ 'workspace_refresh': ('Identical workspace refresh preserves focused controls, six-agent cards and unchanged visible execution-history rows',
+                       'Changed account equity and timestamps update immediately without rebuilding unrelated history or proposals',
+                       'Unchanged table refresh preserves reading position and selected text',
+                       'Broker execution history pagination keeps all 1000 fixture records reachable, retains the selected page across polls and '
+                       'clamps shortened results',
+                       'Changed records and stale-account status render correctly; externally cleared sections rebuild despite identical payloads',
+                       'A pending proposal action stays disabled across polling; one explicit fixture request updates the changed proposal',
+                       'Unchanged council messages retain their DOM while new journal messages still appear',
+                       'Retained council decisions still expire to STALE on the independent clock without losing focused explanations',
+                       'Research refresh preserves comparison selection and focus while heartbeat and changed thesis evidence stay current',
+                       'Research pagination bounds 1000 theses to 50 visible cards while preserving cross-page comparison and current-page focus'),
+ 'chart_workstation': ('Compact chart navigation retains all 21 timeframes, keyboard selection and the single native MT5 launcher',
+                       'Black chart canvas and focus shortcut preserve provider candles and the selected viewport',
+                       'Crosshair OHLC and source-price markers preserve tiny token values and high-price fractional changes',
+                       'Visible candles retain a readable price scale despite distant overlays; manual zoom and original price data remain intact',
+                       'Saved automatic and manual price modes survive reload; horizontal pan and logarithmic scale preserve the intended viewport',
+                       'Chart positions require the current broker account, symbol and source; simulated positions and cross-account quote updates '
+                       'remain excluded',
+                       'Quote-only updates preserve studies, RSI reference levels and candles; mismatched or stale observations cannot appear live',
+                       'Study chips edit and remove real studies; shared cache avoids hover work and invalidates on provider corrections',
+                       'Chart-only long and short plans validate geometry, support edit/undo/save and never imply orders or net profit',
+                       'Private reset cancels pending price overlays and rejects late quote updates'),
+ 'independent_market_delivery': ('Fresh quote appears before delayed history; no candles are invented while the history request is held',
+                                 'Provider candles render before a delayed quote, with an explicit pending quote state',
+                                 'A slow last-observation fallback does not block the chart and remains explicitly historical and non-executable',
+                                 'History failure preserves a separately successful quote and shows no stale candle trace',
+                                 'A genuine tiny positive quote retains significant digits instead of being displayed as zero',
+                                 'Late independent quote and candle replies cannot overwrite a newer instrument selection',
+                                 'Account disconnect invalidates both pending delivery paths before an old response can restore private prices',
+                                 'A delayed stock catalog cannot populate or be mislabeled as the newly selected Forex instrument list',
+                                 'Selecting a Market Watch instrument retains the same-account catalog for the next selection',
+                                 'Account changes clear Market Watch and a delayed previous-account catalog cannot restore it'),
+ 'signals_workspace': ('Signals opens a real ninth workspace with Scout status and measured coverage while preserving six original council worlds',
+                       'Scout start, pause and scan controls call authenticated backend operations and suppress duplicate pending scans',
+                       'Scanner settings preserve unsaved input during polls and submit bounded market, timeframe and coverage configuration',
+                       'Only complete seven-agent model-approved records render as signals; missing and duplicate votes are visibly withheld',
+                       'Expandable signal evidence shows all seven recorded rationales safely and unchanged polling preserves focus and expanded '
+                       'cards',
+                       'Published signals expire on the independent UI clock without requiring a new provider response',
+                       'Signal history pagination and authenticated filters search stored records without inventing or discarding history',
+                       'Signal feed outages retain explicitly cached records with expiry warnings and recover on a successful refresh',
+                       'View on chart loads the exact signal instrument and timeframe and shows read-only levels before a delayed quote completes',
+                       'A delayed earlier signal selection cannot replace a newer chart inspection or its exact timeframe',
+                       'Signals polling pauses when its workspace is hidden without stopping the authoritative backend scanner',
+                       'Account boundaries clear cached signal records and chart overlays before a new account can be inspected'),
+ 'signals_chart': ('Spectating an approved seven-agent signal adds read-only levels while preserving provider candles, studies and zoom',
+                   'Signal overlay rejects mismatched instruments, malformed geometry and incomplete or fabricated approval sets',
+                   'Signal inspection requires live research with execution disabled and refuses to relabel simulated historical records',
+                   'Approved levels cannot become editable saved drawings; real user drawing drag and layout save remain functional',
+                   'Signal expiry changes the independent historical warning and line styling without recomputing candles or studies',
+                   'Removing a signal preserves user objects; context changes and private reset reject late signal overlays'),
+ 'signals_diagnostics': ('Scanner diagnostics group repeated failures with readable reasons while preserving exact expandable records and safely '
+                         'rendered text',),
+ 'strategy_workspace': ('Strategy Lab carries the exact instrument into council review and retains unsaved rules across navigation without '
+                        'activating trading',
+                        'Guided strategy edits reach the shared backend and historical tests retain exact context with separate held-out results and '
+                        'live broker cost requirements',
+                        'Strategy chart and signal handoffs retain the same subject without issuing monitoring, live-authorization or order '
+                        'requests'),
+ 'live_controls': ('The live product removes simulated controls and balances while preserving explicit historical research and read-only navigation',
+                   'Unverified broker economics visibly block live authorization without inventing costs or rendering provider markup',
+                   'A matching fresh readiness response remains read-only and requires explicit acknowledgment of one bounded live order attempt',
+                   'A server-side live-start rejection remains visible, clears consent and never reports an authorized session',
+                   'Explicit live Start sends the exact instrument once and displays only the server-confirmed bounded session',
+                   'Stop remains available during pending Start, never liquidates positions and ignores a late authorization response',
+                   'Live authorization expires on the UI clock with no automatic restart or replayed consent',
+                   'Instrument and account boundaries discard stale readiness, revoke local consent and prevent delayed responses from enabling '
+                   'Start')}
+UI_SOURCE_FILES = {'apps/desktop/test/agent-motion-fixture.cjs',
+ 'apps/desktop/test/chart-workstation-fixture.cjs',
+ 'apps/desktop/test/cinematic-fixture.cjs',
+ 'apps/desktop/test/electron-smoke.cjs',
+ 'apps/desktop/test/icon-reuse-fixture.cjs',
+ 'apps/desktop/test/live-controls-fixture.cjs',
+ 'apps/desktop/test/market-clock-fixture.cjs',
+ 'apps/desktop/test/market-loading-fixture.cjs',
+ 'apps/desktop/test/signal-chart-fixture.cjs',
+ 'apps/desktop/test/signals-fixture.cjs',
+ 'apps/desktop/test/strategy-workspace-fixture.cjs',
+ 'apps/desktop/test/workspace-performance-fixture.cjs',
+ 'apps/mobile/src/signal-diagnostics.ts',
+ 'apps/mobile/src/signals.css',
+ 'apps/mobile/src/signals.ts',
+ 'apps/mobile/tests/browser-signal-diagnostics.py',
+ 'apps/mobile/tests/signal-diagnostics.test.ts',
+ 'apps/mobile/tests/signals.test.ts',
+ 'docs/CHART_WORKSTATION.md',
+ 'docs/LIVE_WORKSPACE_RELEASE.md',
+ 'docs/WINDOWS_CHART_RELEASE.md',
+ 'public/assets/cinematic.css',
+ 'public/assets/cinematic.js',
+ 'public/assets/council-decisions.js',
+ 'public/assets/final.js',
+ 'public/assets/signals.css',
+ 'public/assets/signals.js',
+ 'public/assets/strategy-workspace.css',
+ 'public/assets/strategy-workspace.js',
+ 'public/assets/v11-worlds.js',
+ 'public/assets/vt-pro-chart.js',
+ 'public/assets/vt-terminal.css',
+ 'public/assets/workflow.js',
+ 'tests/e2e_ecosystem.py',
+ 'tests/e2e_product.py',
+ 'tests/test_connected_workspace.py',
+ 'tests/test_live_gateway.py',
+ 'tests/test_live_product.py',
+ 'tests/test_live_risk.py',
+ 'vtcore/live.py',
+ 'vtcore/live_risk.py',
+ 'vtcore/paper.py',
+ 'vtcore/signal_risk.py',
+ 'vtcore/signals.py'}
+
 
 
 def module(name, path):
@@ -240,9 +259,9 @@ def assemble(checkout: Path, output: Path, commit: str, run_id: int) -> dict:
     # This is the same strict native-payload gate used for the combined release:
     # PE/checksum, exact frozen inputs, SDK import, three process lifecycles,
     # DPAPI, real install/reinstall/uninstall/upgrade and zero skipped tests.
-    windows = gate.verify_windows_payload(evidence, commit, checkout, minimum=935,
+    windows = gate.verify_windows_payload(evidence, commit, checkout, minimum=1655,
                                          final_commit=commit, backend_summary=summary)
-    release_tests = gate.verify_junit(evidence / 'windows-release-gates.xml', minimum=329)
+    release_tests = gate.verify_junit(evidence / 'windows-release-gates.xml', minimum=374)
     installed = gate.read_json(gate.unique(evidence, 'WINDOWS_INSTALLED_E2E.json'))
     native = gate.read_json(gate.unique(evidence, 'DESKTOP_NATIVE_E2E.json'))
     ui_scope = verify_ui_scope(native, installed)
@@ -257,7 +276,7 @@ def assemble(checkout: Path, output: Path, commit: str, run_id: int) -> dict:
     run_url = f'https://github.com/{REPOSITORY}/actions/runs/{run_id}'
     report = {
         'verified': True, 'scope': 'Windows CI evaluation candidate',
-        'release_tag': 'windows-21.1.1-' + commit[:7],
+        'release_tag': 'windows-21.2.0-' + commit[:7],
         'repository': REPOSITORY, 'source_commit': commit,
         'workflow_run_id': run_id, 'workflow_run': run_url,
         'windows': windows, 'source': source, 'release_gate_tests': release_tests,
@@ -279,15 +298,17 @@ def assemble(checkout: Path, output: Path, commit: str, run_id: int) -> dict:
 
 Source: `{commit}`. [Actual Windows build and acceptance]({run_url}).
 
-This installer contains the tested frozen backend, desktop interface and current bundled mobile web assets. Its application version is 21.1.1; the exact source/build identifier distinguishes this build. Review the source changes and the included verification report for its implemented scope. It is an evaluation candidate, not a claim of real-provider or physical-device acceptance.
+This installer contains the tested frozen backend, desktop interface and current bundled mobile web assets. Its application version is 21.2.0; the exact source/build identifier distinguishes this build. Review the source changes and the included verification report for its implemented scope. It is an evaluation candidate, not a claim of real-provider or physical-device acceptance.
 
-This repair distinguishes unavailable or invalid MT5 market timestamps from valid observations and gives actionable feed diagnostics. It does not manufacture a timestamp, price or candle to make an unavailable feed look connected. Provider access and the owner's terminal still require read-only verification.
+This connected workspace shares the exact chart instrument, timeframe and source with Council, Strategy Lab and Signals. Strategy edits remain drafts until explicitly saved; historical tests retain their subject and separate held-out results. Research30 dates and observations, saved credentials, broker settings and archived simulation records remain intact. Active paper controls, simulated account figures and paper notifications have been retired; archived records are not relabeled as broker results.
 
-Signals now keeps candidate-specific rejections and data gaps with the affected instrument instead of presenting each candidate outcome as a scanner-wide emergency. Repeated diagnostics are grouped with readable reasons, counts and expandable exact records. Genuine scanner-wide failures remain visible. Desktop and mobile preserve the same classification, safe text rendering and seven-agent publication requirement.
+Live research uses verified account exposure, instrument specifications and broker preflight estimates. A published signal requires the Scout and all six council roles to approve the same evidence, followed by deterministic freshness, strategy and account-risk checks. Shared evidence does not become seven independent sources. Signals carry `execution_authorized=false`; chart inspection cannot authorize an order. Missing economics, dissent or a provider outage withhold eligibility rather than inventing approvals or prices.
 
-The ninth Signals workspace and seventh Signal Scout remain. The scout surveys configured, provider-supported instruments and routes eligible setups through the existing six specialists. A published signal requires seven recorded model approvals plus deterministic evidence and risk validation. Missing, stale or rejected evidence remains unavailable; provider outages cannot approve a signal. Approval is a research/paper-evaluation result, not an order or a profitability claim.
+Only the desktop offers live Start. It requires fresh password/2FA authentication, a current server-bound readiness revision and explicit consent for one selected instrument/timeframe. A grant expires no later than five minutes after that authentication and permits at most one order attempt. Every attempt revalidates seven approvals, account, exposure, prices and costs. Stop invalidates queued Start requests and prevents new submissions; it does not liquidate positions or undo an already-submitted broker request. Restart, logout, expiration or changed account/settings cannot silently resume execution. The phone can observe and Stop an existing session; it cannot Start or submit an order.
 
-Each signal includes its source, timestamp, expiry, entry/stop/target, cost assumptions and recorded reasoning. View on chart loads the exact instrument and timeframe, then adds read-only levels without altering provider candles, studies, saved drawings or the chart viewport. Historical signals remain marked expired. Outages retain explicitly cached history; pending replies cannot cross account or instrument boundaries. The same backend exposes Signals to the current mobile interface.
+**Current execution availability:** the MT5 and OANDA adapters do not establish verified account-specific commission, financing and total costs. Their live Start remains blocked. MT5 Market/Exchange execution modes also cannot satisfy the supported price-deviation bound; only Request/Instant modes are eligible for that separate check. No owner broker, AI-provider or physical-device acceptance is claimed. All financial paths in these tests use isolated fixtures and no real transaction was sent.
+
+Signals preserve grouped, instrument-specific diagnostics, readable reasons and exact expandable records. View on chart opens the exact instrument/timeframe with read-only levels. Its automatic/manual price range remains useful even with distant overlays; horizontal pan, logarithmic scales and saved viewport preferences are tested. Positions require the current account, instrument and provider; simulated or cross-account overlays remain excluded.
 
 The desktop retains the coherent dark blue background, black chart and original six-agent identities. Pausing agent motion or enabling the operating system's reduced-motion preference stops continuous canvas repainting while preserving specialist selection.
 
@@ -295,7 +316,7 @@ Stock timestamp errors expose the selected broker clock interpretation and a con
 
 The chart workstation has a black plotting surface, a Focus control and F10 shortcut, crosshair OHLC values, adaptive price precision, editable study chips and chart-only long/short risk-reward plans. Plans validate price geometry and retain edit/undo/save support; they are not sized orders or net-profit estimates. Quote-only updates preserve candle traces and study calculations. Seven common timeframe buttons and the More menu retain all 21 timeframes, with keyboard selection. The native MT5 launcher has one location in Tools. [Chart controls and limits](https://github.com/{REPOSITORY}/blob/{commit}/docs/CHART_WORKSTATION.md).
 
-Dashboard polling now preserves unchanged controls, rows, agent cards and council messages, retaining keyboard focus, reading position and selection. Changed account values and research evidence still update; council verdicts still expire to STALE. Paper history and research theses use 50-record pages, retaining access to every loaded record and comparisons across thesis pages. Repeated icon decoration reuses unchanged labels. These changes reduce unnecessary rendering; provider and network delays remain visible.
+Dashboard polling now preserves unchanged controls, rows, agent cards and council messages, retaining keyboard focus, reading position and selection. Changed account values and research evidence still update; council verdicts still expire to STALE. Broker execution history and research theses use 50-record pages, retaining access to every loaded record and comparisons across thesis pages. Repeated icon decoration reuses unchanged labels. These changes reduce unnecessary rendering; provider and network delays remain visible.
 
 | Check | Verified result |
 |---|---|
@@ -309,6 +330,7 @@ Dashboard polling now preserves unchanged controls, rows, agent cards and counci
 | Workspace refresh, pagination, focus and icon reuse | Required feature assertions passed in both native windows; controlled fixtures |
 | Signals workspace, all-seven display validation, expiry and chart inspection | Required feature assertions passed in both native windows; controlled fixtures, not real AI approvals |
 | Scoped scanner diagnostics and grouped readable records | Required assertions passed in both native windows; controlled missing-data and rejected-candidate fixtures |
+| Connected Strategy Lab, live readiness, bounded Start, urgent Stop and expiry | Required assertions passed in both native windows; isolated fixtures, no real order |
 | Install, shortcut launch, reinstall, uninstall and upgrade | Passed with isolated database/key/Research30/session preservation |
 | Full desktop and mobile dependency audits | Zero vulnerabilities |
 | Publisher signature | {windows['authenticode_status']} |
@@ -317,7 +339,7 @@ Dashboard polling now preserves unchanged controls, rows, agent cards and counci
 
 Installer SHA-256: `{windows['installer_sha256']}`. Full asset checksums are in SHA256SUMS.txt. The evidence ZIP contains only explicitly selected test reports, build metadata, captured backend test output and an isolated native preview; no private runtime database or signing key is included.
 
-Close VILLAINTRADE before updating. Keep a protected backup of the existing Windows workspace and its matching master.key, plus the original Research30 journal. Install over the existing app and retain its workspace path. The installer does not include HFM's separate MT5 terminal. After launch, confirm the source/build identifier, then check the intended terminal/account and quote/candle timestamps using read-only diagnostics. Do not enable real-money execution for verification.
+Close VILLAINTRADE before updating. Keep a protected backup of the existing Windows workspace and its matching master.key, plus the original Research30 journal. Install over the existing app and retain its workspace path. The installer does not include HFM's separate MT5 terminal. After launch, confirm the source/build identifier, then check the intended terminal/account and quote/candle timestamps using read-only diagnostics. Keep live Start unused during this read-only verification. An unavailable readiness check must remain a blocker; do not replace missing economics with guesses.
 
 The timestamp interpretation must match the actual broker feed. A supported, explicitly selected HFM clock profile is not automatic clock correction; it does not relax future/stale-data checks. The exact stock feed and owner PC still require validation.
 

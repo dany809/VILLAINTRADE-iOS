@@ -116,7 +116,7 @@ def checkout(tmp_path, monkeypatch):
         (package / 'package.json').write_text(json.dumps({'version': release.VERSION}))
     (mobile / 'package-lock.json').write_text('{}')
     project = mobile / 'ios/App/App.xcodeproj/project.pbxproj'; project.parent.mkdir(parents=True)
-    project.write_text('CURRENT_PROJECT_VERSION = 26;')
+    project.write_text('CURRENT_PROJECT_VERSION = 27;')
     dist = mobile / 'dist'; (dist / 'assets').mkdir(parents=True); (dist / 'cinematic').mkdir()
     (dist / 'index.html').write_text('<link rel="stylesheet" href="./assets/ui.css"><script type="module" src="./assets/app.js"></script>')
     (dist / 'assets/ui.css').write_text('.cinematic-mobile{background:url(/cinematic/penthouse-dusk.webp)}')
@@ -131,7 +131,7 @@ def checkout(tmp_path, monkeypatch):
         app = build / 'DerivedData/Build/Products' / folder / 'App.app'; app.mkdir(parents=True)
         info = {'CFBundlePackageType': 'APPL', 'DTPlatformName': dt, 'CFBundleSupportedPlatforms': [supported],
                 'CFBundleExecutable': 'App', 'CFBundleIdentifier': 'com.villaintrade.fixture',
-                'CFBundleVersion': '26', 'CFBundleShortVersionString': release.VERSION}
+                'CFBundleVersion': '27', 'CFBundleShortVersionString': release.VERSION}
         (app / 'Info.plist').write_bytes(plistlib.dumps(info)); (app / 'App').write_bytes(binary(platform))
         shutil.copytree(dist, app / 'public')
     ipa = build / 'VILLAINTRADE-iOS-UNSIGNED.ipa'
@@ -140,7 +140,7 @@ def checkout(tmp_path, monkeypatch):
         simulator = build / 'DerivedData/Build/Products/Debug-iphonesimulator/App.app'
         for path in simulator.rglob('*'):
             if path.is_file(): archive.write(path, 'App.app/' + path.relative_to(simulator).as_posix())
-    junit(build / 'ios-mobile-unit-tests.xml', 102); junit(build / 'ios-release-gates.xml', 329)
+    junit(build / 'ios-mobile-unit-tests.xml', 111); junit(build / 'ios-release-gates.xml', 374)
     (build / 'ios-npm-audit.json').write_text(json.dumps({'metadata': {'vulnerabilities': {key: 0 for key in ('info', 'low', 'moderate', 'high', 'critical', 'total')}}}))
     (build / 'ios-xctest-summary.json').write_text(json.dumps(summary()))
     for name in ('ios-simulator-build.log', 'ios-device-build.log'):
@@ -162,7 +162,7 @@ def test_complete_fixture_assembles_unsigned_artifacts_without_private_data(chec
     assert report['source_commit'] == head and report['verified'] is True
     assert report['device']['signed'] is False and report['physical_iphone_verified'] is False
     assert report['native_xctest']['passedTests'] == 5
-    assert report['web_tests']['tests'] == 102
+    assert report['web_tests']['tests'] == 111
     names = {path.name for path in (root / 'release/new').iterdir()}
     assert names == {'VILLAINTRADE-iOS-UNSIGNED.ipa', 'VILLAINTRADE-iOS-UNSIGNED.ipa.json',
                      'VILLAINTRADE-iOS-Simulator.zip', 'IOS-VERIFICATION.json', 'VILLAINTRADE-IOS-VERIFICATION.zip',

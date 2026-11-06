@@ -360,6 +360,26 @@ def _order(order):
     if not re.fullmatch(r'[A-Za-z0-9_.:-]{1,64}',client):raise BrokerError('Valid execution identity required')
     return symbol,side,size,stop,take,client
 
+
+def _execution_authorized(check):
+    """Recheck a controller grant at the actual provider-send boundary.
+
+    No callback is sent to a provider or persisted. MT5 invokes this on its
+    dedicated worker, so it must be synchronous and thread-safe/read-only.
+    """
+    if check is None:
+        return
+    import inspect
+    from .execution import GatewayError
+    if not callable(check):
+        raise GatewayError('Live authorization check is unavailable.')
+    result = check()
+    if inspect.isawaitable(result):
+        if inspect.iscoroutine(result): result.close()
+        raise GatewayError('Live authorization check must be synchronous and read-only.')
+    if result is not True:
+        raise GatewayError('Live authorization expired or stopped before provider submission.')
+
 class OandaBroker:
     """OANDA live v20 account. Token stays inside this adapter only."""
     base='https://api-fxtrade.oanda.com/v3'
@@ -372,7 +392,8 @@ class OandaBroker:
         payload=await self._get('/accounts/'+self.account_id+'/summary');a=payload.get('account',{})
         if not isinstance(a,dict) or a.get('id') != self.account_id or not isinstance(a.get('currency'),str) or not a['currency']:
             raise BrokerError('Provider account identity is missing or inconsistent')
-        return {'account_id':str(a.get('id',self.account_id)),'currency':a.get('currency'),'balance':finite(a.get('balance'),'balance'),'equity':finite(a.get('NAV'),'equity'),'available_margin':finite(a.get('marginAvailable'),'available_margin'),'free_margin':finite(a.get('marginAvailable'),'available_margin'),'margin_used':finite(a.get('marginUsed'),'margin_used',nonnegative=True),'unrealized_pnl':finite(a.get('unrealizedPL'),'unrealized_pnl'),'unrealized_pnl_verified':True,'source':self.source,'timestamp':time.time(),'positions_verified':False,'open_risk_amount':None}
+        scope=hashlib.sha256(json.dumps([self.source,self.base,self.account_id,a['currency']],separators=(',',':')).encode()).hexdigest()
+        return {'account_id':str(a.get('id',self.account_id)),'account_scope':scope,'currency':a.get('currency'),'balance':finite(a.get('balance'),'balance'),'equity':finite(a.get('NAV'),'equity'),'available_margin':finite(a.get('marginAvailable'),'available_margin'),'free_margin':finite(a.get('marginAvailable'),'available_margin'),'margin_used':finite(a.get('marginUsed'),'margin_used',nonnegative=True),'unrealized_pnl':finite(a.get('unrealizedPL'),'unrealized_pnl'),'unrealized_pnl_verified':True,'source':self.source,'timestamp':time.time(),'positions_verified':False,'open_risk_amount':None}
     async def positions(self):
         p=await self._get('/accounts/'+self.account_id+'/openPositions')
         if not isinstance(p.get('positions'),list):raise BrokerError('Provider position synchronization is incomplete')
@@ -416,11 +437,14 @@ class OandaBroker:
         # Provider commission schedules can include minimum/unitsTraded. OANDA
         # financing, minimum commission and account-specific costs are not inferred.
         return {**spec,'costs_verified':False,'expected_cost':None,'margin_verified':same,'margin_required':size*quote['ask']*spec['margin_rate'] if same else None,'quote_to_account_rate':1.0 if same else None,'reason':'Account-specific commission/financing and transaction costs require verified schedule; execution blocked','timestamp':time.time()}
-    async def execute(self,order):
+    async def execute(self,order,*,authorization_check=None):
+        _execution_authorized(authorization_check)
         symbol,side,size,stop,take,client=_order(order);symbol=symbol.replace('/','_')
         quote=await self.quote(order.get('market','forex'),symbol)
+        _execution_authorized(authorization_check)
         if time.time()-quote['timestamp']>15:raise BrokerError('Stale broker quote')
         spec=await self.instrument(symbol)
+        _execution_authorized(authorization_check)
         if size<spec['min_units'] or size>spec['max_units'] or abs(size/spec['unit_step']-round(size/spec['unit_step']))>1e-7:raise BrokerError('OANDA quantity outside instrument limits')
         precision=spec['digits']
         if precision<0 or precision>12:raise BrokerError('Invalid provider price precision')
@@ -435,6 +459,7 @@ class OandaBroker:
         bound=(math.floor(raw_bound*scale) if side=='buy' else math.ceil(raw_bound*scale))/scale
         if (side=='buy' and quote['ask']>bound) or (side=='sell' and quote['bid']<bound):raise BrokerError('Current quote exceeds approved price bound')
         payload={'order':{'type':'MARKET','instrument':symbol,'units':str(size if side=='buy' else -size),'timeInForce':'FOK','positionFill':'DEFAULT','priceBound':format(bound,'.'+str(precision)+'f'),'clientExtensions':{'id':client},'stopLossOnFill':{'price':format(stop,'.'+str(precision)+'f'),'timeInForce':'GTC'},'takeProfitOnFill':{'price':format(take,'.'+str(precision)+'f'),'timeInForce':'GTC'}}}
+        _execution_authorized(authorization_check)
         p=await self.http.request('POST',self.base+'/accounts/'+self.account_id+'/orders',safe=False,json=payload)
         if 'orderFillTransaction' in p:
             f=p['orderFillTransaction'];return {'status':'filled','broker_order_id':str(f.get('orderID',f.get('id'))),'client_id':client,'filled_units':abs(finite(f.get('units'),'units')),'filled_price':finite(f.get('price'),'price',positive=True),'timestamp':timestamp(f.get('time')),'source':self.source,'fees':None,'commission':finite(f['commission'],'commission') if f.get('commission') is not None else None,'realized_pnl':finite(f['pl'],'pl') if f.get('pl') is not None else None,'pnl_verified':False,'costs_verified':False}
@@ -709,7 +734,7 @@ class MT5Broker:
         self._retry_at = 0.0
         self._last_failure = None
 
-    def _worker_call(self, name, args, kwargs):
+    def _worker_call(self, name, args, kwargs, authorization_check=None):
         module = self._worker_module()
         self._worker_initialize(module)
         # The terminal normally reconnects itself. Do not repeatedly shut down
@@ -733,6 +758,10 @@ class MT5Broker:
         # account poll does not authorize reading another account's positions.
         if name != 'account_info':
             self._worker_check_identity(module)
+        if name == 'order_send':
+            # Queue time and native initialization may outlive an ephemeral
+            # grant. Recheck on this owning worker immediately before the send.
+            _execution_authorized(authorization_check)
         try:
             result = fn(*args, **kwargs)
         except Exception:
@@ -760,12 +789,12 @@ class MT5Broker:
             raise BrokerError('MT5 account changed', code='MT5_ACCOUNT_CHANGED', diagnostic_stage='account_info', retryable=False)
         self._account_identity = identity
 
-    async def _call(self, name, *args, **kwargs):
+    async def _call(self, name, *args, authorization_check=None, **kwargs):
         async with self._lock:
             if self._inflight is not None and not self._inflight.done():
                 raise BrokerError('MT5 previous native request is still running', code='MT5_SDK_COMMUNICATION_FAILED',
                                   diagnostic_stage='sdk_call', retryable=True, retry_after=2.0)
-            task = asyncio.create_task(_mt5_sdk_call(self._worker_call, name, args, kwargs))
+            task = asyncio.create_task(_mt5_sdk_call(self._worker_call, name, args, kwargs, authorization_check))
             task.add_done_callback(lambda done: done.exception() if not done.cancelled() else None)
             self._inflight = task
             try:
@@ -832,7 +861,10 @@ class MT5Broker:
 
     async def account(self):
         a=await self._call('account_info')
-        return {'account_id':str(a.login),'currency':a.currency,'balance':finite(a.balance,'balance'),'equity':finite(a.equity,'equity'),'available_margin':finite(a.margin_free,'available_margin'),'free_margin':finite(a.margin_free,'free_margin'),'margin_used':finite(a.margin,'margin_used',nonnegative=True),'unrealized_pnl':finite(a.profit,'profit'),'unrealized_pnl_verified':True,'source':self.source,'timestamp':time.time(),'positions_verified':False,'open_risk_amount':None}
+        # Numeric logins are not globally unique across MT5 broker servers.
+        # Bind the official SDK account identity without exposing server names.
+        scope=hashlib.sha256(json.dumps([self.source,str(a.login),a.currency,str(getattr(a,'server',''))],separators=(',',':')).encode()).hexdigest()
+        return {'account_id':str(a.login),'account_scope':scope,'currency':a.currency,'balance':finite(a.balance,'balance'),'equity':finite(a.equity,'equity'),'available_margin':finite(a.margin_free,'available_margin'),'free_margin':finite(a.margin_free,'free_margin'),'margin_used':finite(a.margin,'margin_used',nonnegative=True),'unrealized_pnl':finite(a.profit,'profit'),'unrealized_pnl_verified':True,'source':self.source,'timestamp':time.time(),'positions_verified':False,'open_risk_amount':None}
     async def positions(self):
         rows=await self._call('positions_get')
         if rows is None:raise BrokerError('MT5 positions unavailable')
@@ -1039,10 +1071,14 @@ class MT5Broker:
                     economics[key]=sign*finite(value,'SDK account-currency profit')
                     economics['profit_calculation_source']='MetaTrader5.order_calc_profit'
         return {**spec,**economics,'costs_verified':False,'expected_cost':None,'margin_verified':margin is not None,'margin_required':finite(margin,'margin_required',nonnegative=True) if margin is not None else None,'quote_to_account_rate':1.0 if same else None,'reason':'Native contract, margin and gross PnL calculations exclude account-specific commission/financing; verified total transaction cost is unavailable','timestamp':time.time()}
-    async def execute(self,order):
+    async def execute(self,order,*,authorization_check=None):
+        _execution_authorized(authorization_check)
         symbol,side,size,stop,take,client=_order(order)
         if len(client)>31:raise BrokerError('MT5 client identity must fit 31-character terminal comment')
-        spec=await self.instrument(symbol);quote=await self.quote(order.get('market','forex'),symbol)
+        spec=await self.instrument(symbol)
+        _execution_authorized(authorization_check)
+        quote=await self.quote(order.get('market','forex'),symbol)
+        _execution_authorized(authorization_check)
         if order.get('provider_symbol') and order['provider_symbol']!=spec['provider_symbol']:raise BrokerError('Instrument mapping changed after approval')
         if time.time()-quote['timestamp']>15:raise BrokerError('Stale broker quote')
         if size<spec['min_units'] or size>spec['max_units'] or abs(size/spec['unit_step']-round(size/spec['unit_step']))>1e-7:raise BrokerError('MT5 volume outside instrument limits')
@@ -1062,7 +1098,8 @@ class MT5Broker:
         mt5=self._module
         request={'action':getattr(mt5,'TRADE_ACTION_DEAL',1),'symbol':spec['provider_symbol'],'volume':size,'type':getattr(mt5,'ORDER_TYPE_BUY',0) if side=='buy' else getattr(mt5,'ORDER_TYPE_SELL',1),'price':quote['ask'] if side=='buy' else quote['bid'],'sl':round(stop,spec['digits']),'tp':round(take,spec['digits']),'deviation':deviation,'type_time':getattr(mt5,'ORDER_TIME_GTC',0),'comment':client[:31]}
         # No automatic retry and no fallback to unprotected orders.
-        try:result=await self._call('order_send',request)
+        _execution_authorized(authorization_check)
+        try:result=await self._call('order_send',request,authorization_check=authorization_check)
         except BrokerError:raise ExecutionUnknown('MT5 submission failed ambiguously; reconcile terminal history') from None
         if result is None:raise ExecutionUnknown('MT5 returned no submission result; reconciliation required')
         code=result.retcode

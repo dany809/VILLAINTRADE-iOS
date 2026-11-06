@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import inspect
 import json
 import math
 import secrets
@@ -146,7 +147,7 @@ class Gateway:
         engaged = enabled and bool(intervention and intervention['kind'] == 'emergency_stop')
         return {'emergency_stop': enabled, 'emergency_engaged': engaged,
                 'execution_locked': not self.execution_enabled,
-                'execution_lock_reason': 'Real-money execution is disabled in this paper-evaluation release' if not self.execution_enabled else None,
+                'execution_lock_reason': 'Real-money execution is locked. A fresh authorized live session is required.' if not self.execution_enabled else None,
                 'emergency_reason': 'Explicit safety intervention is preserved. Authenticate with fresh password and 2FA to resume.' if engaged else None,
                 'bootstrap_order_lock': enabled and not engaged,
                 'pending_proposals': pending, 'unreconciled_orders': unknown,
@@ -181,15 +182,56 @@ class Gateway:
         if not isinstance(decisions, list) or len(decisions) != 6:
             raise GatewayError('Exactly six agent approvals are required.')
         approved = set()
+        council_runs = set()
+        evidence_fields = {'strategy', 'quote', 'account', 'positions', 'preflight', 'risk_limits',
+                           'historical_research', 'research30', 'health', 'proposed_order',
+                           'recommendation_checks', 'asset_research'}
         for decision in decisions:
             if not isinstance(decision, dict):
                 raise GatewayError('Invalid agent decision.')
-            agent = str(decision.get('agent_id', ''))
-            if agent not in {str(n) for n in range(1, 7)} or agent in approved:
+            agent = decision.get('agent_id')
+            if type(agent) is not int or agent not in range(1, 7) or agent in approved:
                 raise GatewayError('Each of the six specialized agents must approve once.')
-            if (decision.get('approved') is not True and decision.get('decision') != 'approve') or ('decision' in decision and decision['decision'] != 'approve'):
-                raise GatewayError('Unanimous agent approval is required.')
+            if (decision.get('approved') is not True or decision.get('decision') != 'approve'
+                    or decision.get('model_generated') is not True):
+                raise GatewayError('Six explicit model-generated approvals are required.')
+            if not isinstance(decision.get('reason'), str) or not 1 <= len(decision['reason'].strip()) <= 4000:
+                raise GatewayError('Each specialist approval needs its recorded explanation.')
+            refs = decision.get('evidence_keys')
+            if (not isinstance(refs, list) or not 1 <= len(refs) <= len(evidence_fields)
+                    or any(not isinstance(ref, str) or ref not in evidence_fields for ref in refs)
+                    or len(set(refs)) != len(refs)):
+                raise GatewayError('Each specialist must cite valid supplied evidence fields.')
+            council_run = decision.get('council_run_id')
+            if council_run is not None:
+                if not isinstance(council_run, str) or len(council_run) != 32 or any(c not in '0123456789abcdef' for c in council_run):
+                    raise GatewayError('Invalid source council identity.')
+                council_runs.add(council_run)
             approved.add(agent)
+        if council_runs and (len(council_runs) != 1 or any(decision.get('council_run_id') not in council_runs for decision in decisions)):
+            raise GatewayError('Specialist approvals must belong to the same source council.')
+
+    def _submission_authorized(self, authorization_check=None):
+        """Synchronous authorization boundary: safe inside a DB reservation.
+
+        The optional controller callback must be read-only, must not await or
+        write through another database connection, and must return exactly True.
+        Authenticated session validity is checked separately in the transaction.
+        """
+        if not self.execution_enabled:
+            raise GatewayError('Live execution is locked. Start a freshly authorized live session before submitting orders.')
+        if authorization_check is not None:
+            if not callable(authorization_check):
+                raise GatewayError('Live authorization check must be callable.')
+            result = authorization_check()
+            if inspect.isawaitable(result):
+                if inspect.iscoroutine(result):
+                    result.close()
+                raise GatewayError('Live authorization check must be synchronous and read-only.')
+            if result is not True:
+                raise GatewayError('Live authorization expired, changed, or was stopped.')
+        if not self.execution_enabled:
+            raise GatewayError('Live execution was stopped before broker submission.')
 
     def _fresh(self, record, max_age, kind):
         if not isinstance(record, dict) or not record.get('source'):
@@ -207,7 +249,7 @@ class Gateway:
         """
         now = time.time()
         day = time.strftime('%Y-%m-%d', time.gmtime(now))
-        identity = hashlib.sha256(_json([account['source'], account['account_id'], account['currency']]).encode()).hexdigest()
+        identity = hashlib.sha256(_json(self._account_identity(account)).encode()).hexdigest()
         with _connect(self.db_path) as db:
             db.execute('BEGIN IMMEDIATE')
             row = db.execute('SELECT * FROM gate_account_equity WHERE identity=?', (identity,)).fetchone()
@@ -223,6 +265,25 @@ class Gateway:
         return {'observed_drawdown_fraction': drawdown, 'observed_daily_loss_fraction': daily_loss}
 
     def _risk(self, order, quote, account, positions=None):
+        live_bound = order.get('execution_basis') == 'live-account-v1'
+        if order.get('execution_basis') not in (None, 'live-account-v1'):
+            raise GatewayError('Unsupported execution risk basis.')
+        risk_fraction = self.limits['max_risk_fraction']
+        aggregate_fraction = self.limits['max_total_risk_fraction']
+        leverage = self.limits['max_notional_leverage']
+        if live_bound:
+            required_bounds = ('risk_fraction_limit', 'max_total_risk_fraction', 'max_notional_leverage', 'min_net_rr', 'max_slippage_bps')
+            if any(key not in order for key in required_bounds):
+                raise GatewayError('Recorded live-account risk bounds are incomplete.')
+            risk_fraction = min(risk_fraction, .005)
+            if not isinstance(positions, list):
+                raise GatewayError('Verified positions are required for live-account exposure.')
+        if 'risk_fraction_limit' in order:
+            risk_fraction = min(risk_fraction, _number(order['risk_fraction_limit'], 'Approved risk fraction', positive=True))
+        if 'max_total_risk_fraction' in order:
+            aggregate_fraction = min(aggregate_fraction, _number(order['max_total_risk_fraction'], 'Approved total risk fraction', positive=True))
+        if 'max_notional_leverage' in order:
+            leverage = min(leverage, _number(order['max_notional_leverage'], 'Approved notional leverage', positive=True))
         for field in ('analysis_timestamp', 'strategy_timestamp'):
             if field in order:
                 timestamp = _number(order[field], field, positive=True)
@@ -239,9 +300,33 @@ class Gateway:
         self._fresh(account, self.limits['max_account_age'], 'Account')
         if quote.get('executable') is not True:
             raise GatewayError('An executable broker quote is required.')
+        if live_bound and (quote.get('timestamp_verified') is not True or quote.get('source') != account.get('source')
+                           or order.get('source') != account.get('source') or quote.get('market') != order.get('market')):
+            raise GatewayError('Live quote and order must match the verified account source and market.')
+        if live_bound:
+            from .mt5_time import MT5MarketClock, MT5TimeError
+            original = order.get('prepared_observation')
+            if not isinstance(original, dict) or quote.get('symbol') != order.get('symbol'):
+                raise GatewayError('The approved quote observation and exact instrument are required.')
+            clocks = []
+            for observation in (original, quote):
+                try:
+                    clock = MT5MarketClock(observation.get('timestamp_basis', 'utc'))
+                    if observation.get('timestamp_policy', clock.policy) != clock.policy:
+                        raise MT5TimeError('timestamp_policy_invalid')
+                    if clock.basis != 'utc' or 'provider_timestamp_raw' in observation or 'timestamp_offset_seconds' in observation:
+                        metadata = clock.metadata(observation.get('provider_timestamp_raw'), observation['timestamp'])
+                        offset = observation.get('timestamp_offset_seconds')
+                        if isinstance(offset, bool) or offset != metadata['timestamp_offset_seconds']:
+                            raise MT5TimeError('timestamp_normalization_mismatch')
+                    clocks.append((clock.basis, clock.policy))
+                except (MT5TimeError, KeyError, TypeError):
+                    raise GatewayError('Market timestamp interpretation is unverified.') from None
+            if clocks[0] != clocks[1] or quote['timestamp'] < _number(original.get('timestamp'), 'Approved quote timestamp', positive=True):
+                raise GatewayError('Market clock policy or quote chronology changed after approval.')
         if not account.get('account_id') or not account.get('currency'):
             raise GatewayError('Verified account identity and currency are required.')
-        if order.get('side') not in ('buy', 'sell') or order.get('market') not in ('forex', 'gold', 'crypto'):
+        if order.get('side') not in ('buy', 'sell') or order.get('market') not in ('forex', 'gold', 'crypto', 'stocks'):
             raise GatewayError('Unsupported order direction or market.')
         if not isinstance(order.get('symbol'), str) or not order['symbol'] or len(order['symbol']) > 80:
             raise GatewayError('Instrument is required.')
@@ -261,6 +346,8 @@ class Gateway:
             raise GatewayError('Buy stop and target must surround executable price.')
         if order['side'] == 'sell' and not take < price < stop:
             raise GatewayError('Sell stop and target must surround executable price.')
+        if live_bound and not (stop < bid <= ask < take if order['side'] == 'buy' else take < bid <= ask < stop):
+            raise GatewayError('Broker spread breached the approved stop or target.')
         if abs(price - entry) / entry * 10_000 > self.limits['max_entry_deviation_bps']:
             raise GatewayError('Executable price moved beyond approved entry tolerance.')
         if order.get('costs_verified') is not True:
@@ -271,17 +358,50 @@ class Gateway:
             raise GatewayError('Instrument quote currency is not verified.')
         if quote_currency == account['currency']:
             conversion = 1.0
+            if live_bound and _number(order.get('quote_to_account_rate', 1.), 'Same-currency conversion', positive=True) != 1.:
+                raise GatewayError('Same-currency conversion is inconsistent.')
         else:
             conversion = _number(order.get('quote_to_account_rate'), 'Quote-to-account conversion', positive=True)
             self._fresh(order.get('conversion_quote'), self.limits['max_price_age'], 'Currency conversion')
+            if live_bound:
+                conversion_quote = order['conversion_quote']
+                if (conversion_quote.get('timestamp_verified') is not True or not conversion_quote.get('source')
+                        or conversion_quote.get('from_currency') != quote_currency or conversion_quote.get('to_currency') != account['currency']
+                        or _number(conversion_quote.get('rate'), 'Observed conversion rate', positive=True) != conversion):
+                    raise GatewayError('Currency conversion provenance is unverified or inconsistent.')
         equity = _number(account.get('equity'), 'Equity', positive=True)
         free_margin = _number(account.get('free_margin', account.get('available_margin')), 'Available margin', nonnegative=True)
         drawdown = self._drawdown(account, equity)
-        risk = abs(price - stop) * units * unit_size * conversion + cost
-        notional = price * units * unit_size * conversion
-        if risk > equity * self.limits['max_risk_fraction']:
+        scale = units * unit_size * conversion
+        gross_risk = abs(price-stop)*scale
+        gross_reward = abs(take-price)*scale
+        worst_fill = price
+        if live_bound:
+            slippage = _number(order['max_slippage_bps'], 'Approved slippage bound', nonnegative=True)
+            if slippage > min(20., self.limits['max_entry_deviation_bps']):
+                raise GatewayError('Approved slippage exceeds the execution bound.')
+            worst_fill = entry*(1+slippage/10000*(1 if order['side']=='buy' else -1))
+            if not (stop < worst_fill < take if order['side']=='buy' else take < worst_fill < stop):
+                raise GatewayError('Worst permitted fill breached the approved stop or target.')
+            if (order['side']=='buy' and price>worst_fill+1e-12) or (order['side']=='sell' and price<worst_fill-1e-12):
+                raise GatewayError('Executable price moved beyond the approved fill bound.')
+            gross_risk = max(abs(entry-stop), abs(price-stop), abs(worst_fill-stop))*scale
+            gross_reward = min(abs(take-entry), abs(take-price), abs(take-worst_fill))*scale
+            if 'gross_stop_loss_account' in order or 'gross_target_profit_account' in order:
+                if not isinstance(order.get('profit_calculation_source'), str) or not order['profit_calculation_source'].strip():
+                    raise GatewayError('Provider stop/target calculation source is unverified.')
+                provider_loss = _number(order.get('gross_stop_loss_account'), 'Provider stop-path loss', nonnegative=True)
+                provider_reward = _number(order.get('gross_target_profit_account'), 'Provider target-path profit', nonnegative=True)
+                adverse_move = abs(worst_fill-entry)*scale
+                gross_risk = max(gross_risk, provider_loss+adverse_move)
+                gross_reward = min(gross_reward, provider_reward-adverse_move)
+        risk, reward = gross_risk+cost, gross_reward-cost
+        notional = (max(entry, price, worst_fill) if live_bound else price)*scale
+        if risk > equity * risk_fraction + 1e-8:
             raise GatewayError('Per-order risk limit exceeded.')
-        if notional > equity * self.limits['max_notional_leverage']:
+        if live_bound and reward/risk < _number(order['min_net_rr'], 'Approved minimum net reward/risk', positive=True):
+            raise GatewayError('Verified costs or price invalidate the approved minimum net reward/risk.')
+        if notional > equity * leverage:
             raise GatewayError('Maximum account notional leverage exceeded.')
         # A provider-computed margin requirement is required for leveraged
         # accounts; the gateway does not guess contract leverage or lot value.
@@ -290,7 +410,7 @@ class Gateway:
             raise GatewayError('Verified margin requirement is unavailable.')
         if margin + cost > free_margin:
             raise GatewayError('Insufficient available margin.')
-        open_risk = 0.0
+        open_risk, open_notional = 0.0, 0.0
         if positions is not None:
             if not isinstance(positions, list):
                 raise GatewayError('Position reconciliation is unavailable.')
@@ -298,23 +418,36 @@ class Gateway:
                 if not isinstance(pos, dict) or pos.get('risk_verified') is not True:
                     raise GatewayError('Existing position risk is unverified; cannot add exposure.')
                 open_risk += _number(pos.get('risk_amount'), 'Open position risk', nonnegative=True)
+                if live_bound:
+                    if (pos.get('notional_verified') is not True or pos.get('source') != account.get('source')
+                            or pos.get('currency') != account['currency']):
+                        raise GatewayError('Existing position account-currency notional or source is unverified.')
+                    if ((pos.get('account_id') is not None and str(pos['account_id']) != str(account['account_id']))
+                            or (pos.get('account_scope') is not None and pos['account_scope'] != order.get('account_scope'))):
+                        raise GatewayError('Existing position belongs to another account.')
+                    self._fresh(pos, self.limits['max_account_age'], 'Existing position')
+                    open_notional += _number(pos.get('notional_account'), 'Open position notional', nonnegative=True)
         else:
             if account.get('positions_verified') is not True:
                 raise GatewayError('Account position exposure is unverified.')
             open_risk = _number(account.get('open_risk_amount'), 'Open risk', nonnegative=True)
-        if open_risk + risk > equity * self.limits['max_total_risk_fraction']:
+        if open_risk + risk > equity * aggregate_fraction:
             raise GatewayError('Aggregate account exposure limit exceeded.')
+        if live_bound and open_notional+notional > equity*leverage:
+            raise GatewayError('Aggregate account notional leverage limit exceeded.')
         return {'risk_amount': risk, 'notional': notional, 'margin_required': margin,
-                'expected_cost': cost, 'price': price, 'spread': ask - bid, 'open_risk': open_risk, **drawdown}
+                'expected_cost': cost, 'price': price, 'spread': ask - bid, 'open_risk': open_risk,
+                **({'open_notional': open_notional, 'net_rr': reward/risk, 'risk_fraction_limit': risk_fraction,
+                    'worst_permitted_fill': worst_fill} if live_bound else {}), **drawdown}
 
-    def create_proposal(self, order, agent_decisions, quote, account):
+    def create_proposal(self, order, agent_decisions, quote, account, *, positions=None):
         self._decisions(agent_decisions)
         if not self.verify_audit():
             raise GatewayError('Execution audit integrity check failed.')
         # Canonical JSON rejects NaNs and detaches caller-owned mutable objects.
         order = json.loads(_json(order))
         decisions = json.loads(_json(agent_decisions))
-        assessment = self._risk(order, quote, account)
+        assessment = self._risk(order, quote, account, positions)
         now = time.time()
         immutable = _json([order, decisions, quote, account])
         fingerprint = hashlib.sha256(_json([self._account_identity(account), order]).encode()).hexdigest()
@@ -386,18 +519,21 @@ class Gateway:
 
     def approve(self, proposal_id, token):
         if not self.execution_enabled:
-            raise GatewayError('Live execution is locked in this paper-evaluation release.')
+            raise GatewayError('Live execution is locked. A fresh authorized live session is required.')
         session = self.security.verify(token, require_2fa=True, require_fresh=True)
         now = time.time()
         with _connect(self.db_path) as db:
             db.execute('BEGIN IMMEDIATE')
+            self._submission_authorized()
             session = self.security._verify_in(db, token, require_2fa=True, require_fresh=True)
+            now = time.time()
             if self._emergency_value(db):
                 raise GatewayError('Emergency stop is active.')
             row = db.execute('SELECT * FROM gate_proposals WHERE id=?', (proposal_id,)).fetchone()
             if not row or row['state'] not in ('pending', 'approved') or row['expires'] <= now:
                 raise GatewayError('Proposal is expired or no longer approvable.')
-            self._validated_proposal(row)
+            _, decisions, _, _ = self._validated_proposal(row)
+            self._decisions(decisions)
             if not self._proposal_data_valid(db):
                 raise GatewayError('Stored proposal data is unreadable; resolve the system fault before authorization.')
             db.execute("UPDATE gate_proposals SET state='approved',approved_by=?,approved_at=?,updated=? WHERE id=?",
@@ -434,7 +570,15 @@ class Gateway:
     @staticmethod
     def _account_identity(account):
         # Account numbers are not globally unique across providers/currencies.
-        return (account.get('source'), str(account.get('account_id')), account.get('currency'))
+        identity = (account.get('source'), str(account.get('account_id')), account.get('currency'))
+        scope = account.get('account_scope')
+        if scope is not None:
+            if not isinstance(scope, str) or len(scope) != 64 or any(c not in '0123456789abcdef' for c in scope):
+                raise GatewayError('Provider account scope is invalid.')
+            # Old records remain under their original identity. New scoped
+            # observations never borrow another MT5 server's equity baseline.
+            return (*identity, scope)
+        return identity
 
     def _confirmation(self, result, order, proposal_id, earliest, account=None):
         """Validate provider confirmations before they can finalize submission.
@@ -671,9 +815,13 @@ class Gateway:
         else:
             self._audit(db, 'late_submission_response_preserved_reconciliation', proposal_id, {'response_status':safe['status']})
 
-    async def execute(self, proposal_id, token, broker):
-        if not self.execution_enabled:
-            raise GatewayError('Live execution is locked in this paper-evaluation release.')
+    async def execute(self, proposal_id, token, broker, *, authorization_check=None):
+        self._submission_authorized(authorization_check)
+        if authorization_check is not None:
+            try:
+                inspect.signature(broker.execute).bind({}, authorization_check=authorization_check)
+            except (AttributeError, TypeError, ValueError):
+                raise GatewayError('Connected broker adapter does not support the required live authorization boundary.') from None
         session = self.security.verify(token, require_2fa=True)
         if not self.verify_audit():
             raise GatewayError('Execution audit integrity check failed.')
@@ -689,21 +837,43 @@ class Gateway:
         # Fresh read-only broker calls happen before the durable submission claim.
         # Any failure here leaves the proposal approved without sending an order.
         quote = await broker.quote(order['market'], order['symbol'])
+        self._submission_authorized(authorization_check)
         account = await broker.account()
+        self._submission_authorized(authorization_check)
         positions = await broker.positions()
+        self._submission_authorized(authorization_check)
         if self._account_identity(account) != self._account_identity(original_account):
             raise GatewayError('Connected broker account changed after proposal creation.')
         if not hasattr(broker, 'preflight'):
             raise GatewayError('Fresh broker trade economics are unavailable.')
         fresh_economics = await broker.preflight(dict(order))
+        self._submission_authorized(authorization_check)
         if not isinstance(fresh_economics, dict):
             raise GatewayError('Fresh broker trade economics are invalid.')
+        if order.get('execution_basis') == 'live-account-v1' and fresh_economics.get('source') != account.get('source'):
+            raise GatewayError('Fresh broker economics belong to another account provider.')
+        if order.get('execution_basis') == 'live-account-v1':
+            if fresh_economics.get('commission_verified') is False or fresh_economics.get('financing_verified') is False:
+                raise GatewayError('Fresh broker commission or financing is explicitly unverified.')
+            if order.get('quote_currency') != account.get('currency') and not isinstance(fresh_economics.get('conversion_quote'), dict):
+                raise GatewayError('Fresh broker currency conversion evidence is required.')
+            expected_contract = {**order.get('instrument_limits', {}), 'unit_size': order.get('unit_size'),
+                                 'quote_currency': order.get('quote_currency'), 'account_currency': account.get('currency')}
+            if any(fresh_economics.get(key) != expected_contract.get(key) or expected_contract.get(key) is None
+                   for key in ('unit_size', 'unit_step', 'min_units', 'max_units', 'quote_currency', 'account_currency')):
+                raise GatewayError('Fresh broker contract differs from the approved instrument economics.')
+            if 'gross_stop_loss_account' in fresh_economics or 'gross_target_profit_account' in fresh_economics:
+                if (not all(key in fresh_economics for key in ('gross_stop_loss_account', 'gross_target_profit_account'))
+                        or not isinstance(fresh_economics.get('profit_calculation_source'), str)
+                        or not fresh_economics['profit_calculation_source'].strip()):
+                    raise GatewayError('Fresh broker stop/target calculations are incomplete or unverified.')
         required_economics = {'expected_cost', 'costs_verified', 'margin_required', 'margin_verified', 'quote_currency'}
         if not required_economics.issubset(fresh_economics):
             raise GatewayError('Fresh broker trade economics are incomplete.')
         self._fresh(fresh_economics, self.limits['max_price_age'], 'Trade economics')
         economic_fields = {'expected_cost', 'costs_verified', 'margin_required', 'margin_verified',
-                           'quote_currency', 'quote_to_account_rate', 'conversion_quote', 'unit_size'}
+                           'quote_currency', 'quote_to_account_rate', 'conversion_quote', 'unit_size',
+                           'gross_stop_loss_account', 'gross_target_profit_account', 'profit_calculation_source'}
         current_order = {**order, **{key: value for key, value in fresh_economics.items() if key in economic_fields}}
         # A preflight may veto an approved order but cannot expand its scope or
         # silently increase the transaction cost/margin authorized by the user.
@@ -717,6 +887,7 @@ class Gateway:
         now = time.time()
         with _connect(self.db_path) as db:
             db.execute('BEGIN IMMEDIATE')
+            self._submission_authorized(authorization_check)
             self.security._verify_in(db, token, require_2fa=True)
             # A queue/SQLite wait must not turn old evidence into a fresh claim.
             self._fresh(quote, self.limits['max_price_age'], 'Quote')
@@ -724,6 +895,14 @@ class Gateway:
             self._fresh(fresh_economics, self.limits['max_price_age'], 'Trade economics')
             now = time.time()
             current = db.execute('SELECT * FROM gate_proposals WHERE id=?', (proposal_id,)).fetchone()
+            if not current:
+                raise GatewayError('Proposal no longer exists; no order was submitted.')
+            _, current_decisions, _, _ = self._validated_proposal(current)
+            self._decisions(current_decisions)
+            if not hmac.compare_digest(current['integrity'], row['integrity']):
+                raise GatewayError('Proposal changed during broker verification; fresh approval is required.')
+            if not self.verify_audit():
+                raise GatewayError('Execution audit integrity changed during broker verification.')
             if not self._proposal_data_valid(db):
                 raise GatewayError('Stored proposal data is unreadable; execution remains blocked.')
             current_generation = db.execute("SELECT COALESCE(MAX(seq),0) FROM gate_events WHERE kind='submission_claimed'").fetchone()[0]
@@ -748,7 +927,38 @@ class Gateway:
             self._audit(db, 'submission_claimed', proposal_id, {'risk': assessment, 'client_id': proposal_id})
         outbound = {**current_order, 'client_id': proposal_id, 'idempotency_key': proposal_id}
         try:
-            result = await broker.execute(outbound)
+            # No await separates the durable claim, this final check and adapter
+            # invocation. A stop observed here is positively pre-submission;
+            # after invocation, uncertain outcomes keep their existing UNKNOWN
+            # semantics and may only be resolved with provider evidence.
+            self._submission_authorized(authorization_check)
+        except BaseException:
+            with _connect(self.db_path) as db:
+                db.execute('BEGIN IMMEDIATE')
+                withheld = {'status': 'cancelled', 'reason': 'Authorization stopped before broker invocation; no order request was sent.'}
+                changed = db.execute("UPDATE gate_proposals SET state='cancelled',result_json=?,updated=? WHERE id=? AND state='submitting'",
+                                     (_json(withheld), time.time(), proposal_id)).rowcount
+                if changed:
+                    self._audit(db, 'submission_withheld_before_send', proposal_id, withheld)
+            raise
+        try:
+            if authorization_check is None:
+                result = await broker.execute(outbound)
+            else:
+                def provider_authorization_check():
+                    self._submission_authorized(authorization_check)
+                    # Adapters can await more reads or queue native SDK work
+                    # after the durable claim. Session revocation and a real
+                    # emergency must still win at their actual send boundary.
+                    # This callback can run on the MT5 worker: reads only, no
+                    # last_used update or nested write reservation.
+                    with _connect(self.db_path) as authorization_db:
+                        self.security._verify_in(authorization_db, token, require_2fa=True, require_fresh=True)
+                        if self._emergency_value(authorization_db):
+                            raise GatewayError('Emergency stop engaged before broker submission.')
+                    self._submission_authorized(authorization_check)
+                    return True
+                result = await broker.execute(outbound, authorization_check=provider_authorization_check)
             result = self._confirmation(result, order, proposal_id, now, original_account)
             # Store only explicit safe result fields. Raw provider errors can
             # contain credentials or order request bodies.

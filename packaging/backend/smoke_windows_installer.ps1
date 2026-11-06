@@ -238,14 +238,14 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Version upgrade changed original database, key, research, protected session or settings before application launch.' }
         Push-Location (Join-Path $vtRoot 'apps/desktop')
         try {
-            & node test/upgrade-smoke.cjs --phase verify --exe $vtInstalledExe --workspace $vtUpgradeWorkspace --expected-version '21.1.1' --report $vtNewReport
+            & node test/upgrade-smoke.cjs --phase verify --exe $vtInstalledExe --workspace $vtUpgradeWorkspace --expected-version '21.2.0' --report $vtNewReport
             if ($LASTEXITCODE -ne 0) { throw 'The upgraded installed app did not restore its original authenticated workspace and journal.' }
         } finally { Pop-Location }
         $vtNewIdentity=Get-Content -Raw -LiteralPath $vtNewReport | ConvertFrom-Json
         $vtRecovered=& python $vtFixtureScript recovered --workspace $vtUpgradeWorkspace
         if ($LASTEXITCODE -ne 0) { throw 'The upgraded app lost or rewrote original journal/research/settings/encrypted fixture state.' }
-        $vtReport.version_upgrade=[ordered]@{performed=$true;previous_installer_sha256=$vtPreviousHash;from_version='20.0.0';to_version='21.1.1';old_application=$vtOldIdentity;new_application=$vtNewIdentity;before_launch=($vtBeforeLaunch | ConvertFrom-Json);recovered=($vtRecovered | ConvertFrom-Json);private_fixture_data_uploaded=$false}
-        $vtReport.checks+=@('Actual immutable20.0.0 installer and packaged app create an isolated authenticated DPAPI/journal workspace','Actual21.1.1 installer upgrades20.0.0 without changing database, key, Research30, DPAPI credential or preferences before launch','Upgraded native app restores original remembered authentication and journal; encrypted fixture, Research30 dates/observations and original rows remain intact')
+        $vtReport.version_upgrade=[ordered]@{performed=$true;previous_installer_sha256=$vtPreviousHash;from_version='20.0.0';to_version='21.2.0';old_application=$vtOldIdentity;new_application=$vtNewIdentity;before_launch=($vtBeforeLaunch | ConvertFrom-Json);recovered=($vtRecovered | ConvertFrom-Json);private_fixture_data_uploaded=$false}
+        $vtReport.checks+=@('Actual immutable20.0.0 installer and packaged app create an isolated authenticated DPAPI/journal workspace','Actual21.2.0 installer upgrades20.0.0 without changing database, key, Research30, DPAPI credential or preferences before launch','Upgraded native app restores original remembered authentication and journal; encrypted fixture, Research30 dates/observations and original rows remain intact')
         Invoke-VtSilentUninstaller
         if (@(Get-VtRegisteredInstallations).Count) { throw 'Upgrade acceptance teardown left a registered application.' }
         & python $vtFixtureScript recovered --workspace $vtUpgradeWorkspace | Out-Null

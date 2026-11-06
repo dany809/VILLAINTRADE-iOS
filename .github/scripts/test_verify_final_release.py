@@ -212,7 +212,7 @@ def payload(tmp_path):
     for name in ('backend_host.py','final_app.py','vtcore/runtime.py','vtcore/brokers.py'):
         path=checkout/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text('# engineering fixture only\n')
         inputs[name]=gate.file_sha(path)
-    identity={'application_version':'21.1.1','source_commit':HEAD,
+    identity={'application_version':'21.2.0','source_commit':HEAD,
               'source_tree_sha256':gate.sha256(json.dumps(inputs,sort_keys=True,separators=(',',':')).encode())}
     identity['build_id']=gate.sha256(json.dumps(identity,sort_keys=True,separators=(',',':')).encode())[:24]
     build={'platform':'Windows','windows_compiled':True,'source_unchanged_during_build':True,
@@ -228,7 +228,7 @@ def payload(tmp_path):
              'verified_backup_after_restart':True,'crash_recovery_verified':True,
              'checks':cycles+[{'backend_stopped_serving':True,'passed':True}],
              'financial_transactions':0,'real_broker_authentication':False,'private_model_credentials_used':False}
-    native={'version':'21.1.1','metrics':{'crash_recovery_instance_changed':True},'platform':'win32','native_windows_verified':True,'packaged':False,
+    native={'version':'21.2.0','metrics':{'crash_recovery_instance_changed':True},'platform':'win32','native_windows_verified':True,'packaged':False,
             'user_data_isolated':True,'chromium_no_sandbox_test_override':False,
             'provider_credentials_used':False,'financial_transactions':0,'page_errors':[],
             'backend_files_sha256':{'villaintrade.sqlite':'b'*64,'master.key':'c'*64},
@@ -245,11 +245,11 @@ def payload(tmp_path):
                 'real_broker_authentication':False,'private_model_credentials_used':False}
     upgraded_apps={key:{'passed':True,'packaged':True,'real_windows':True,'original_journal_verified':True,'remembered_session_preserved':key=='new_application','remembered_credential_saved':True,'private_workspace':True,'graceful_shutdown_verified':True,'backend_process_exited':True,'live_execution_disabled':True,
                        'application_version':version,'source_commit':commit,'page_errors':[],'provider_credentials_used':False,'financial_transactions':0,'build_identity':identity}
-                   for key,version,commit in [('old_application','20.0.0','3bb38979b3213430f6accdc2f721f0bcdf250974'),('new_application','21.1.1',HEAD)]}
+                   for key,version,commit in [('old_application','20.0.0','3bb38979b3213430f6accdc2f721f0bcdf250974'),('new_application','21.2.0',HEAD)]}
     preserved={'passed':True,'byte_preservation_before_launch':True,'encrypted_fixture_decrypted':True,'synthetic_research_only':True,
                'backend_preferences_preserved':True,'preserved_preference_keys':['research19_path','watchlist'],
                'original_database_sha256':'b'*64,'master_key_sha256':'c'*64,'research30_sha256':'e'*64}
-    acceptance['version_upgrade']={'performed':True,'from_version':'20.0.0','to_version':'21.1.1',
+    acceptance['version_upgrade']={'performed':True,'from_version':'20.0.0','to_version':'21.2.0',
         'previous_installer_sha256':'42c6761c22a525b5f1f8834fa495fca55e40b2d175989fa1839c317c69037092','private_fixture_data_uploaded':False,
         **upgraded_apps,'before_launch':dict(preserved),'recovered':dict(preserved)}
     for name,value in [('BUILD-MANIFEST.json',build),('WINDOWS_SIDECAR_SMOKE.json',sidecar),
@@ -262,16 +262,16 @@ def payload(tmp_path):
     header=bytearray(68);header[:2]=b'MZ';struct.pack_into('<I',header,60,64);header[64:]=b'PE\0\0'
     (root/gate.INSTALLER).write_bytes(header)
     (root/'SHA256SUMS.txt').write_text(gate.file_sha(root/gate.INSTALLER)+'  '+gate.INSTALLER+'\n')
-    junit(root/'windows-backend-tests.xml')
-    junit(root/'desktop-unit-tests.xml',count=33)
-    junit(root/'mobile-unit-tests.xml',count=49)
+    junit(root/'windows-backend-tests.xml',count=1655)
+    junit(root/'desktop-unit-tests.xml',count=50)
+    junit(root/'mobile-unit-tests.xml',count=111)
     return root,checkout
 
 
 def test_payload_schema_accepts_consistent_isolated_fixtures_without_claiming_real_providers(payload):
     root,checkout=payload
     result=gate.verify_windows_payload(root,HEAD,checkout)
-    assert result['backend']['tests']==772 and result['financial_transactions']==0
+    assert result['backend']['tests']==1655 and result['financial_transactions']==0
     assert result['authenticode_status']=='NotSigned'
 
 

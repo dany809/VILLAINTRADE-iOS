@@ -13,8 +13,7 @@ async function workspacePerformanceFixture(page,{logout=false}={}){
  fixture.account={source:prefix,account_id:prefix,currency:'USD',equity:120,balance:120,available_margin:100,margin_used:20,timestamp:now,stale:false};
  fixture.connection={provider:'ENGINEERING_FIXTURE',health:'fixture'};
  fixture.proposals=[{id:prefix+'_PROPOSAL',state:'pending',created:now,order:{symbol:prefix,side:'buy',units:1,entry:100,stop_loss:99,take_profit:102}}];
- fixture.paper.history=Array.from({length:1000},(_,i)=>({id:prefix+'_'+i,closed:now-i,order:{symbol:prefix,side:'buy'},entry:100,exit:101,net_pnl:0,reason:'Synthetic display fixture '+i+'; not an execution'}));
- fixture.paper.positions=[];fixture.paper.statistics.trades=1000;
+ fixture.executions=Array.from({length:1000},(_,i)=>({id:prefix+'_'+i,created:now-i,state:'filled',order:{symbol:prefix,side:'buy'},result:{broker_order_id:prefix+'ORDER'+i,message:'Synthetic display fixture '+i+'; not an execution'}}));
  fixture.warroom=[{kind:'user_message',timestamp:now,payload:{message:prefix+' recorded UI fixture message'}}];
  const research={available:true,phase:'ISOLATED_FIXTURE',heartbeat_age_seconds:1,collector_running_verified:false,metadata:{start_utc:'2026-01-01T00:00:00Z',end_utc:'2026-01-31T00:00:00Z',observations:1,candidates:1000},gaps:[],assessments:[],theses:Array.from({length:1000},(_,i)=>({mint:prefix+'_MINT_'+i,scored_utc:'2026-01-02T00:00:00Z',stance:'UNAVAILABLE',score:i,detail:{classification:'ENGINEERING FIXTURE',thesis:'Synthetic UI data, not a market thesis',strengths:[],concerns:[],unknowns:['No provider evidence']}}))};
  const add=async(pattern,handler)=>{routes.push([pattern,handler]);await page.route(pattern,handler);};
@@ -27,38 +26,38 @@ async function workspacePerformanceFixture(page,{logout=false}={}){
  try{
   await refresh();await page.locator('.nav[data-page=accounts]').click();
   const reject=page.locator('#proposals button').filter({hasText:'Reject'});await reject.focus();
-  await page.evaluate(()=>{window.__workspaceRefs={proposal:document.activeElement,history:document.querySelector('#paper-history tbody tr'),agents:document.querySelector('#agent-details .agent-card'),metric:document.getElementById('metric-agents').firstChild,account:document.querySelector('#account-detail .account-list')};});
+  await page.evaluate(()=>{window.__workspaceRefs={proposal:document.activeElement,history:document.querySelector('#execution-history tbody tr'),agents:document.querySelector('#agent-details .agent-card'),metric:document.getElementById('metric-agents').firstChild,account:document.querySelector('#account-detail .account-list')};});
   await refresh();
-  assert.deepEqual(await page.evaluate(()=>({focus:document.activeElement===window.__workspaceRefs.proposal,proposal:window.__workspaceRefs.proposal.isConnected,history:window.__workspaceRefs.history===document.querySelector('#paper-history tbody tr'),agents:window.__workspaceRefs.agents===document.querySelector('#agent-details .agent-card'),metric:window.__workspaceRefs.metric===document.getElementById('metric-agents').firstChild})),{focus:true,proposal:true,history:true,agents:true,metric:true});
-  assert.equal(await page.locator('#paper-history tbody tr').count(),50);
-  checks.push('Identical workspace refresh preserves focused controls, six-agent cards and unchanged visible paper-history rows');
+  assert.deepEqual(await page.evaluate(()=>({focus:document.activeElement===window.__workspaceRefs.proposal,proposal:window.__workspaceRefs.proposal.isConnected,history:window.__workspaceRefs.history===document.querySelector('#execution-history tbody tr'),agents:window.__workspaceRefs.agents===document.querySelector('#agent-details .agent-card'),metric:window.__workspaceRefs.metric===document.getElementById('metric-agents').firstChild})),{focus:true,proposal:true,history:true,agents:true,metric:true});
+  assert.equal(await page.locator('#execution-history tbody tr').count(),50);
+  checks.push('Identical workspace refresh preserves focused controls, six-agent cards and unchanged visible execution-history rows');
 
-  fixture.account.equity=121;fixture.account.timestamp=now+1;fixture.health.last_cycle=now+1;fixture.paper.equity+=1;
+  fixture.account.equity=121;fixture.account.timestamp=now+1;fixture.health.last_cycle=now+1;
   await refresh();assert.match(await page.locator('#metric-equity').innerText(),/121/);assert.match(await page.locator('#footer-status').innerText(),/Last analysis/);
   assert.equal(await page.evaluate(()=>window.__workspaceRefs.account===document.querySelector('#account-detail .account-list')),false);
-  assert.equal(await page.evaluate(()=>window.__workspaceRefs.history===document.querySelector('#paper-history tbody tr')),true);
+  assert.equal(await page.evaluate(()=>window.__workspaceRefs.history===document.querySelector('#execution-history tbody tr')),true);
   assert.equal(await page.evaluate(()=>document.activeElement===window.__workspaceRefs.proposal),true);
   checks.push('Changed account equity and timestamps update immediately without rebuilding unrelated history or proposals');
 
   await page.locator('.nav[data-page=performance]').click();
-  await page.evaluate(()=>{const wrap=document.querySelector('#paper-history .table-wrap');wrap.style.maxHeight='180px';wrap.style.overflow='auto';wrap.scrollTop=300;window.__workspaceRefs.scroll=wrap.scrollTop;const cell=wrap.querySelector('tbody tr td:nth-child(2)'),range=document.createRange();range.selectNodeContents(cell);const selection=getSelection();selection.removeAllRanges();selection.addRange(range);window.__workspaceRefs.selected=selection.toString();});
+  await page.evaluate(()=>{const wrap=document.querySelector('#execution-history .table-wrap');wrap.style.maxHeight='180px';wrap.style.overflow='auto';wrap.scrollTop=300;window.__workspaceRefs.scroll=wrap.scrollTop;const cell=wrap.querySelector('tbody tr td:nth-child(2)'),range=document.createRange();range.selectNodeContents(cell);const selection=getSelection();selection.removeAllRanges();selection.addRange(range);window.__workspaceRefs.selected=selection.toString();});
   await refresh();assert.equal(await page.evaluate(()=>getSelection().toString()),prefix);
-  assert.equal(await page.locator('#paper-history .table-wrap').evaluate(e=>e.scrollTop),await page.evaluate(()=>window.__workspaceRefs.scroll));
+  assert.equal(await page.locator('#execution-history .table-wrap').evaluate(e=>e.scrollTop),await page.evaluate(()=>window.__workspaceRefs.scroll));
   checks.push('Unchanged table refresh preserves reading position and selected text');
 
-  const journalPage=page.getByLabel('Simulated journal page',{exact:true});
-  assert.equal(await journalPage.locator('option').count(),20);assert.match(await page.locator('#paper-history-page-summary').innerText(),/1–50 of 1000/);
-  await journalPage.selectOption('19');assert.equal(await page.locator('#paper-history tbody tr').count(),50);assert.match(await page.locator('#paper-history tbody tr').last().innerText(),/fixture 999;/);assert.match(await page.locator('#paper-history-page-summary').innerText(),/951–1000 of 1000/);assert.equal(await page.getByLabel('Next Simulated journal page',{exact:true}).isDisabled(),true);
-  await journalPage.focus();await page.evaluate(()=>{window.__workspaceRefs.lastPage=document.querySelector('#paper-history tbody tr');});fixture.account.timestamp++;await refresh();assert.equal(await journalPage.inputValue(),'19');assert.equal(await page.evaluate(()=>document.activeElement===document.querySelector('#paper-history-pager select')&&window.__workspaceRefs.lastPage===document.querySelector('#paper-history tbody tr')),true);
-  const fullHistory=fixture.paper.history;fixture.paper.history=fullHistory.slice(0,60);await refresh();assert.equal(await journalPage.inputValue(),'1');assert.equal(await page.locator('#paper-history tbody tr').count(),10);assert.match(await page.locator('#paper-history-page-summary').innerText(),/51–60 of 60/);
-  fixture.paper.history=fullHistory;await refresh();await journalPage.selectOption('0');assert.equal(await page.getByLabel('Previous Simulated journal page',{exact:true}).isDisabled(),true);
-  checks.push('Paper journal pagination keeps all 1000 records reachable, retains the selected page across polls and clamps shortened results');
+  const journalPage=page.getByLabel('Execution history page',{exact:true});
+  assert.equal(await journalPage.locator('option').count(),20);assert.match(await page.locator('#execution-history-page-summary').innerText(),/1–50 of 1000/);
+  await journalPage.selectOption('19');assert.equal(await page.locator('#execution-history tbody tr').count(),50);assert.match(await page.locator('#execution-history tbody tr').last().innerText(),/fixture 999;/);assert.match(await page.locator('#execution-history-page-summary').innerText(),/951–1000 of 1000/);assert.equal(await page.getByLabel('Next Execution history page',{exact:true}).isDisabled(),true);
+  await journalPage.focus();await page.evaluate(()=>{window.__workspaceRefs.lastPage=document.querySelector('#execution-history tbody tr');});fixture.account.timestamp++;await refresh();assert.equal(await journalPage.inputValue(),'19');assert.equal(await page.evaluate(()=>document.activeElement===document.querySelector('#execution-history-pager select')&&window.__workspaceRefs.lastPage===document.querySelector('#execution-history tbody tr')),true);
+  const fullHistory=fixture.executions;fixture.executions=fullHistory.slice(0,60);await refresh();assert.equal(await journalPage.inputValue(),'1');assert.equal(await page.locator('#execution-history tbody tr').count(),10);assert.match(await page.locator('#execution-history-page-summary').innerText(),/51–60 of 60/);
+  fixture.executions=fullHistory;await refresh();await journalPage.selectOption('0');assert.equal(await page.getByLabel('Previous Execution history page',{exact:true}).isDisabled(),true);
+  checks.push('Broker execution history pagination keeps all 1000 fixture records reachable, retains the selected page across polls and clamps shortened results');
 
-  fixture.paper.history[0].net_pnl=42;fixture.account.stale=true;
-  await refresh();assert.match(await page.locator('#paper-history tbody tr').first().innerText(),/42\.00/);assert.equal(await page.locator('#metric-equity').innerText(),'—');
-  assert.equal(await page.evaluate(()=>window.__workspaceRefs.history===document.querySelector('#paper-history tbody tr')),false);
-  await page.evaluate(()=>{document.getElementById('paper-history').replaceChildren();document.getElementById('agent-details').replaceChildren();});
-  await refresh();assert.equal(await page.locator('#paper-history tbody tr').count(),50);assert.equal(await page.locator('#agent-details .agent-card').count(),6);
+  fixture.executions[0].result.message='42.00 synthetic engineering result';fixture.account.stale=true;
+  await refresh();assert.match(await page.locator('#execution-history tbody tr').first().innerText(),/42\.00/);assert.equal(await page.locator('#metric-equity').innerText(),'—');
+  assert.equal(await page.evaluate(()=>window.__workspaceRefs.history===document.querySelector('#execution-history tbody tr')),false);
+  await page.evaluate(()=>{document.getElementById('execution-history').replaceChildren();document.getElementById('agent-details').replaceChildren();});
+  await refresh();assert.equal(await page.locator('#execution-history tbody tr').count(),50);assert.equal(await page.locator('#agent-details .agent-card').count(),6);
   checks.push('Changed records and stale-account status render correctly; externally cleared sections rebuild despite identical payloads');
 
   let rejectRequests=0;
@@ -100,7 +99,7 @@ async function workspacePerformanceFixture(page,{logout=false}={}){
   await lastComparison.uncheck();comparisonPages.delete('19');await researchPage.selectOption('0');assert.equal(await comparison.isChecked(),true);await comparison.uncheck();comparisonPages.delete('0');
   checks.push('Research pagination bounds 1000 theses to 50 visible cards while preserving cross-page comparison and current-page focus');
 
-  if(logout){await page.locator('#logout').click();await page.locator('#auth-dialog').waitFor({state:'visible'});assert.equal(await page.evaluate(()=>sessionStorage.getItem('vt_session')),null);assert.equal(await page.locator('#paper-history tbody tr').count(),0);assert.equal(await page.locator('#research-theses input').count(),0);assert.equal(await page.locator('#research-theses-pager').innerText(),'');assert.equal(await page.locator('#paper-history-pager').isVisible(),false);assert.equal(await page.locator('#proposals').innerText().then(text=>text.includes(prefix)),false);assert.equal(await page.locator('#account-detail').innerText().then(text=>text.includes(prefix)),false);checks.push('Logout clears cached private tables, research controls, proposals and account information');}
+  if(logout){await page.locator('#logout').click();await page.locator('#auth-dialog').waitFor({state:'visible'});assert.equal(await page.evaluate(()=>sessionStorage.getItem('vt_session')),null);assert.equal(await page.locator('#execution-history tbody tr').count(),0);assert.equal(await page.locator('#research-theses input').count(),0);assert.equal(await page.locator('#research-theses-pager').innerText(),'');assert.equal(await page.locator('#execution-history-pager').isVisible(),false);assert.equal(await page.locator('#proposals').innerText().then(text=>text.includes(prefix)),false);assert.equal(await page.locator('#account-detail').innerText().then(text=>text.includes(prefix)),false);checks.push('Logout clears cached private tables, research controls, proposals and account information');}
   return checks;
  }finally{
   await page.evaluate(pages=>{if(window.__workspaceRefs?.dateNow)Date.now=window.__workspaceRefs.dateNow;const select=document.querySelector('#research-theses-pager select');if(select)for(const page of pages){select.value=page;select.dispatchEvent(new Event('change'));document.querySelectorAll('#research-theses input[type=checkbox]').forEach(input=>{if(input.getAttribute('aria-label')?.includes('VT_WORKSPACE_FIXTURE')){input.checked=false;input.dispatchEvent(new Event('change'));}});}},[...comparisonPages]);

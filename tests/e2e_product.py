@@ -94,15 +94,20 @@ def run():
                 expect(page.locator('#toast')).to_contain_text('invalid response')
                 checks.append('HTTP200 HTML fixture is rejected and shown as invalid backend response')
                 page.unroute('**/api/final/settings/ai/models')
-                # Populate private paper/research/conversation DOM through real
+                # Populate private broker/research/conversation DOM through real
                 # controls and controlled authenticated API responses before logout.
                 original=page.evaluate("async()=>await(await fetch('/api/final/state',{headers:{Authorization:'Bearer '+sessionStorage.getItem('vt_session')}})).json()")
                 private_snapshot=json.loads(json.dumps(original))
-                private_snapshot['paper']['positions']=[{'id':'fixture','order':{'symbol':'PRIVATE-PAPER-FIXTURE','side':'buy'},'units':1,'entry':1}]
+                assert 'paper' not in private_snapshot
+                private_snapshot['account']={'account_id':'PRIVATE-ACCOUNT-FIXTURE','source':'ENGINEERING_FIXTURE','currency':'USD','equity':123456,'balance':123455,'free_margin':123450,'timestamp':time.time()}
+                private_snapshot['positions']=[{'id':'fixture','symbol':'PRIVATE-POSITION-FIXTURE','side':'buy','units':1,'entry':1,'unrealized_pnl':0,'source':'ENGINEERING_FIXTURE'}]
+                private_snapshot['executions']=[{'id':'fixture','symbol':'PRIVATE-EXECUTION-FIXTURE','state':'confirmed','timestamp':time.time(),'source':'ENGINEERING_FIXTURE'}]
                 private_snapshot['warroom']=[{'kind':'user_message','timestamp':time.time(),'payload':{'message':'PRIVATE-WARROOM-FIXTURE'}}]
                 page.route('**/api/final/state',lambda route:route.fulfill(json=private_snapshot))
                 page.locator('#refresh').click()
-                expect(page.locator('#paper-open')).to_contain_text('PRIVATE-PAPER-FIXTURE')
+                expect(page.locator('#account-detail')).to_contain_text('PRIVATE-ACCOUNT-FIXTURE')
+                expect(page.locator('#open-positions')).to_contain_text('PRIVATE-POSITION-FIXTURE')
+                expect(page.locator('#execution-history')).to_contain_text('PRIVATE-EXECUTION-FIXTURE')
                 page.route('**/api/final/warroom',lambda route:route.fulfill(json={'messages':private_snapshot['warroom']}))
                 page.locator('.nav[data-page="agents"]').click();expect(page.locator('#warroom-feed')).to_contain_text('PRIVATE-WARROOM-FIXTURE')
                 page.route('**/api/final/research30/state',lambda route:route.fulfill(json={'phase':'FIXTURE_ONLY','theses':[{'mint':'PRIVATE-RESEARCH-FIXTURE','score':1,'detail':{'classification':'FIXTURE_ONLY'}}]}))
@@ -122,11 +127,14 @@ def run():
                 expect(page.locator('#metric-equity')).to_have_text('—')
                 assert page.evaluate("sessionStorage.getItem('vt_session')") is None
                 checks.append('Delayed authenticated state fixture cannot repopulate account data after logout')
-                assert 'PRIVATE-PAPER-FIXTURE' not in page.locator('#paper-open').text_content()
+                assert 'PRIVATE-ACCOUNT-FIXTURE' not in page.locator('#account-detail').text_content()
+                assert 'PRIVATE-POSITION-FIXTURE' not in page.locator('#open-positions').text_content()
+                assert 'PRIVATE-EXECUTION-FIXTURE' not in page.locator('#execution-history').text_content()
                 assert 'PRIVATE-WARROOM-FIXTURE' not in page.locator('#warroom-feed').text_content()
                 assert 'PRIVATE-RESEARCH-FIXTURE' not in page.locator('#research-theses').text_content()
-                expect(page.locator('#paper-config')).to_have_value('')
-                checks.append('Logout clears private paper, War Room, research and configuration DOM, including hidden pages')
+                expect(page.locator('#live-readiness-evidence')).to_have_text('No readiness check recorded.')
+                assert page.locator('#paper-open, #paper-config').count()==0
+                checks.append('Logout clears private broker account, positions, executions, War Room, research and readiness DOM, including hidden pages')
                 assert not errors,errors
                 browser.close()
         finally:
@@ -134,7 +142,8 @@ def run():
             try:process.wait(timeout=10)
             except subprocess.TimeoutExpired:process.kill();process.wait(timeout=5)
     report={'tests':checks,'passed':len(checks),'page_errors':errors,'evidence':'Real Chromium/FastAPI; controlled market, malformed proxy and delayed-state fixtures; no external execution'}
-    (ROOT/'docs'/'PRODUCT_BROWSER_REPORT.json').write_text(json.dumps(report,indent=2))
+    output=Path(os.environ.get('VT_E2E_OUTPUT',str(ROOT/'docs')));output.mkdir(parents=True,exist_ok=True)
+    (output/'PRODUCT_BROWSER_REPORT.json').write_text(json.dumps(report,indent=2))
     print(json.dumps(report,indent=2))
 
 if __name__=='__main__':run()

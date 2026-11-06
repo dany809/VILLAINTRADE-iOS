@@ -98,7 +98,7 @@ jobs:
             --ios-run release/evidence/ios-run.json \
             --ios-jobs release/evidence/ios-jobs.json \
             --source-zip release/VILLAINTRADE-FINAL-SOURCE.zip \
-            --git-root . --minimum-backend-tests 935 \
+            --git-root . --minimum-backend-tests 1655 \
             --output release/VERIFIED-ENGINEERING-REPORT.json
       - name: Assemble exact verified release files and checksums
         run: python .github/scripts/assemble_final_release.py

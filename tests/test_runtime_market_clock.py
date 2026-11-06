@@ -99,14 +99,14 @@ async def test_default_is_utc_and_setting_is_explicit_and_persists_encrypted(run
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('active', ['monitoring', 'paper_position', 'uncertain_order'])
+@pytest.mark.parametrize('active', ['monitoring', 'broker_position', 'uncertain_order'])
 async def test_policy_change_rejected_before_native_initialization_and_without_data_reset(runtime, monkeypatch, active):
     await runtime.connect('mt5', {})
     old = runtime.broker
     if active == 'monitoring':
         runtime.store.set('monitor_enabled', True)
-    elif active == 'paper_position':
-        open_position(runtime)
+    elif active == 'broker_position':
+        runtime.store.set('positions',[{'id':'LIVE-FIXTURE','symbol':'EURUSD'}])
     else:
         original_status = runtime.gateway.status
         monkeypatch.setattr(runtime.gateway, 'status', lambda: {**original_status(), 'unreconciled_orders': 1})
@@ -122,15 +122,13 @@ async def test_policy_change_rejected_before_native_initialization_and_without_d
 
 
 @pytest.mark.asyncio
-async def test_disconnect_cannot_bypass_policy_guard_and_same_policy_can_reconnect(runtime):
+async def test_disconnected_archived_positions_are_not_reinterpreted_by_new_live_clock(runtime):
     await runtime.connect('mt5', {'market_timestamp_basis': 'hfm_server'})
     open_position(runtime, 'hfm_server')
     before = runtime.paper.state()
     await runtime.disconnect()
-    with pytest.raises(brokers.BrokerError) as error:
-        await runtime.connect('mt5', {})
-    assert error.value.code == 'MT5_TIMESTAMP_POLICY_CHANGE_BLOCKED'
-    assert len(BrokerFixture.instances) == 1
+    await runtime.connect('mt5', {})
+    assert len(BrokerFixture.instances) == 2
     assert runtime.paper.state() == before
     await runtime.connect('mt5', {'market_timestamp_basis': 'hfm_server'})
     assert runtime.paper.state() == before
@@ -149,14 +147,15 @@ async def test_invalid_basis_never_initializes_sdk_or_persists(runtime):
 
 
 @pytest.mark.asyncio
-async def test_recorded_position_policy_protects_reconnect_even_if_saved_setting_differs(runtime):
+async def test_archived_position_policy_survives_different_live_connection_policy(runtime):
     open_position(runtime, 'hfm_server')
-    # The ledger is authoritative even if settings are restored separately.
+    before=runtime.paper.state()
     runtime.store.set('mt5_market_timestamp_basis', 'utc')
-    with pytest.raises(brokers.BrokerError) as error:
-        await runtime.connect('mt5', {})
-    assert error.value.code == 'MT5_TIMESTAMP_POLICY_CHANGE_BLOCKED'
-    assert not BrokerFixture.instances
+    await runtime.connect('mt5', {})
+    assert runtime.mt5_timestamp_basis()=='utc'
+    assert runtime.paper.state()==before
+    assert before['positions'][0]['order']['fill_observation']['timestamp_basis']=='hfm_server'
+
 
 
 @pytest.mark.asyncio
@@ -232,35 +231,21 @@ async def test_monitor_start_cannot_interleave_with_connection_policy_validation
 
 
 @pytest.mark.asyncio
-async def test_background_mark_discards_quote_from_replaced_connection(runtime, monkeypatch):
+async def test_legacy_quote_read_discards_replaced_account_without_mutating_archive(runtime, monkeypatch):
     open_position(runtime)
-    before = runtime.paper.state()
-    entered, release = asyncio.Event(), asyncio.Event()
-    runtime.broker = object()
-
-    async def no_sync():
-        pass
-
+    before=runtime.paper.state()
+    entered,release=asyncio.Event(),asyncio.Event()
+    runtime.broker=object()
+    runtime.store.set('account',{'source':'CONTROLLED_FIXTURE','account_id':'fixture-account','currency':'USD'})
     class Feed:
-        async def quote(self, *args):
-            entered.set()
-            await release.wait()
-            return quote(price=94)  # Would trigger a simulated stop if consumed.
-
-    monkeypatch.setattr(runtime, 'sync_account', no_sync)
-    monkeypatch.setattr(runtime, 'sync_phantom', no_sync)
-    monkeypatch.setattr(runtime, 'market_service', lambda: Feed())
-    monitor = asyncio.create_task(runtime._account_loop())
-    try:
-        await asyncio.wait_for(entered.wait(), 2)
-        runtime.broker = object()
-        release.set()
-        await asyncio.sleep(.01)
-        assert runtime.paper.state() == before
-    finally:
-        release.set()
-        monitor.cancel()
-        await asyncio.gather(monitor, return_exceptions=True)
+        async def quote(self,*args):entered.set();await release.wait();return quote(price=94)
+    monkeypatch.setattr(runtime,'market_service',lambda:Feed())
+    task=asyncio.create_task(runtime.paper_quote('forex','EURUSD'))
+    await asyncio.wait_for(entered.wait(),2)
+    runtime.broker=object();release.set()
+    with pytest.raises(PaperError,match='account changed'):
+        await task
+    assert runtime.paper.state()==before
 
 
 def test_paper_provenance_survives_restart_and_policy_change_cannot_mark_or_close(runtime, tmp_path):

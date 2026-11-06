@@ -1,4 +1,4 @@
-"""Monitoring/paper/live/emergency mode boundaries, isolated broker fixtures."""
+"""Monitoring, explicit live grants and emergency boundaries; isolated fixtures."""
 import importlib
 import time
 import uuid
@@ -89,10 +89,10 @@ async def test_bootstrap_lock_is_distinct_from_emergency_and_live_environment_ca
     assert gate['emergency_engaged'] is False
     assert gate['emergency_reason'] is None
     assert explicit_stops(app.state.runtime)==[]
-    # The release API cannot reach a broker submission even when the process
-    # environment requests the former live mode.
+    # Neither an environment flag nor the old raw-proposal endpoint grants
+    # authorization for a seven-agent live session.
     response=await client.post('/api/final/proposals/fixture/approve',headers=headers)
-    assert response.status_code==409 and 'disabled' in response.text
+    assert response.status_code==409 and 'seven-agent' in response.text
     class ForbiddenBroker:
         def __getattr__(self,name):raise AssertionError('Live broker methods must not be called')
     with pytest.raises(GatewayError,match='locked'):
@@ -158,28 +158,38 @@ async def test_genuine_stop_survives_success_failed_connect_disconnect_and_resta
 
 
 @pytest.mark.asyncio
-async def test_paper_start_requires_emergency_reset_on_desktop_and_mobile(client,app):
+async def test_live_start_requires_emergency_reset_and_separate_readiness_while_mobile_only_stops(client,app):
     headers=await auth(client)
+    watch={'market':'stocks','symbol':'#Intel','timeframe':'5m'}
     assert (await client.post('/api/final/emergency',headers=headers,json={'enabled':True})).status_code==200
-    local=await client.put('/api/final/paper/config',headers=headers,json={'enabled':True})
-    assert local.status_code==409
+    readiness=await client.get('/api/final/live/readiness',headers=headers,params=watch)
+    assert readiness.status_code==200 and not readiness.json()['ready']
+    assert 'LIVE_EMERGENCY_STOP' in {b['code'] for b in readiness.json()['blockers']}
+    local=await client.post('/api/final/live/start',headers=headers,json={**watch,'acknowledge_live':True,
+            'readiness_revision':readiness.json()['readiness_revision']})
+    assert local.status_code==409 and not local.json()['started']
+    assert 'LIVE_EMERGENCY_STOP' in {b['code'] for b in local.json()['blockers']}
     snapshot=await client.get('/api/v1/sync/snapshot',headers=headers)
     assert snapshot.status_code==200
     mobile=await client.post('/api/v1/sync/commands',headers={**headers,'Idempotency-Key':str(uuid.uuid4())},
-                             json={'operation':'paper.configure','payload':{'config':{'enabled':True}},
+                             json={'operation':'live.start','payload':{**watch,'acknowledge_live':True},
                                    'expected_version':snapshot.json()['version']})
-    assert mobile.status_code==409
-    assert app.state.runtime.paper.config()['enabled'] is False
+    assert mobile.status_code==422  # Mobile has no command that enables money.
+    # Removed simulation endpoints cannot provide an alternate activation path.
+    assert (await client.put('/api/final/paper/config',headers=headers,json={'enabled':True})).status_code==410
     assert app.state.runtime.gateway.status()['emergency_engaged'] is True
+    assert app.state.runtime.gateway.execution_enabled is False
     reset=await client.post('/api/final/emergency',headers=headers,json={'enabled':False})
     assert reset.status_code==200 and reset.json()['emergency_engaged'] is False
-    # Use no-op background routines here: this test verifies authorization and
-    # mode transitions without contacting market or model providers.
-    async def start_without_network(watch=None):return {'monitoring':True}
-    app.state.runtime.start=start_without_network
-    started=await client.put('/api/final/paper/config',headers=headers,json={'enabled':True})
-    assert started.status_code==200 and started.json()['enabled'] is True
+    # Reset only clears the explicit intervention. Unconfigured providers and
+    # a missing broker still block Start; no fake readiness or background work.
+    readiness=(await client.get('/api/final/live/readiness',headers=headers,params=watch)).json()
+    started=await client.post('/api/final/live/start',headers=headers,json={**watch,'acknowledge_live':True,
+            'readiness_revision':readiness['readiness_revision']})
+    assert started.status_code==409 and not started.json()['started']
+    assert {'LIVE_AI_TEST_REQUIRED','LIVE_BROKER_REQUIRED'} <= {b['code'] for b in started.json()['blockers']}
     assert app.state.runtime.gateway.execution_enabled is False
+    assert app.state.runtime.live.task is None
 
 
 @pytest.mark.asyncio
@@ -195,6 +205,8 @@ async def test_remembered_session_cannot_reset_emergency_or_connect_sensitive_ac
     assert (await client.post('/api/final/emergency',headers=remembered,json={'enabled':False})).status_code==401
     assert (await client.post('/api/final/accounts/connect',headers=remembered,
                               json={'provider':'mt5','credentials':{}})).status_code==401
+    assert (await client.post('/api/final/live/start',headers=remembered,
+                              json={'market':'forex','symbol':'EURUSD','timeframe':'5m','acknowledge_live':True})).status_code==401
     assert app.state.runtime.gateway.status()['emergency_engaged'] is True
     assert (await client.post('/api/final/auth/logout',headers=remembered)).status_code==200
     assert (await client.post('/api/final/auth/device/unlock',json={'device_token':enrollment.json()['device_token']})).status_code==401

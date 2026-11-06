@@ -13,7 +13,7 @@ function diagnosticSummary(value){
  return (symbol?symbol+' · ':'')+detail;
 }
 function approved(record){
- if(!record||typeof record.id!=='string'||!record.id.trim()||record.id.length>128||typeof record.provider!=='string'||!record.provider.trim()||record.provider.length>200||!markets[record.market]||typeof record.symbol!=='string'||!record.symbol.trim()||!['1m','5m','15m'].includes(record.timeframe)||record.mode!=='PAPER_EVALUATION')return false;
+ if(!record||typeof record.id!=='string'||!record.id.trim()||record.id.length>128||typeof record.provider!=='string'||!record.provider.trim()||record.provider.length>200||!markets[record.market]||typeof record.symbol!=='string'||!record.symbol.trim()||!['1m','5m','15m'].includes(record.timeframe)||(record.mode!=='LIVE_RESEARCH'||record.execution_authorized!==false))return false;
  if(record.required_approvals!==7||record.approval_count!==7||!Array.isArray(record.votes)||record.votes.length!==7)return false;
  if(!record.votes.every(v=>v&&typeof v==='object'&&!Array.isArray(v)))return false;const ids=record.votes.map(v=>v.agent_id);if(new Set(ids).size!==7||!ids.every(id=>Number.isInteger(id)&&id>=1&&id<=7))return false;
  if(!record.votes.every(v=>v.approved===true&&v.model_generated===true&&v.decision==='approve'&&Array.isArray(v.evidence_keys)&&v.evidence_keys.length>0&&v.evidence_keys.every(key=>typeof key==='string'&&key.trim().length>0)))return false;
@@ -34,7 +34,7 @@ function create({api,toast,openChart,isActive,isAuthenticated}){
   if(limited){health('Provider cooldown'+(typeof delay==='object'&&Number.isFinite(delay.remaining_seconds)?': '+Math.ceil(delay.remaining_seconds)+' seconds':typeof delay==='number'?': '+Math.ceil(delay)+' seconds':' active')+' · previously published records remain historical evidence.');return;}
   if(scout.provider_configured===false){health('AI provider is not configured. Open Security to configure and test genuine model responses before scanning.');return;}
   if(candidate){health('Last withheld candidate: '+diagnosticSummary(candidate)+(typeof candidate.hint==='string'?'\n'+readable(candidate.hint):'')+'\nThis candidate was not published. Other instruments remain eligible for scanning.');return;}
-  health('Seven approvals are required for publication. Paper evaluation only; viewing a signal never submits an order.');
+  health('Seven approvals are required for publication. Research signals are not authorization; viewing a signal never submits an order.');
  }
  function renderDiagnostics(){
   const root=$('signals-diagnostics'),rows=Array.isArray(snapshot.diagnostics)?snapshot.diagnostics:[],key=JSON.stringify(rows);if(key===diagnosticSignature)return;diagnosticSignature=key;

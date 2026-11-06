@@ -67,13 +67,14 @@ def test_real_trusted_https_proxy_mobile_auth_sync_and_dedup(tmp_path,monkeypatc
                 response=phone.get('/api/v1/sync/snapshot');assert response.status_code==200
                 assert response.headers['Access-Control-Allow-Origin']=='capacitor://localhost'
                 snapshot=response.json();assert snapshot['state']['account'] is None
-                payload={'operation':'notifications.configure','payload':{'preferences':{'paper':False}},'expected_version':snapshot['version']}
+                payload={'operation':'notifications.configure','payload':{'preferences':{'system':False}},'expected_version':snapshot['version']}
                 import uuid
                 duplicate={'Idempotency-Key':str(uuid.uuid4())}
                 first=phone.post('/api/v1/sync/commands',json=payload,headers=duplicate);assert first.status_code==200
                 again=phone.post('/api/v1/sync/commands',json=payload,headers=duplicate);assert again.status_code==200 and again.json()['replayed'] is True
                 assert first.json()['version']==again.json()['version']
-                assert not phone.get('/api/v1/notifications').json()['preferences']['paper']
+                preferences=phone.get('/api/v1/notifications').json()['preferences']
+                assert preferences['system'] is False and 'paper' not in preferences
                 assert phone.post('/api/v1/proposals/example/approve',json={}).status_code==404
                 assert not (tmp_path/'missing-study.sqlite').exists()
         finally:

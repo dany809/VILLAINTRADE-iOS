@@ -39,14 +39,19 @@ def run(dist: Path, output: Path):
                    for i in range(6)], 'gaps': [], 'assessments': [],
     }
     state = {
-        'health': {'execution_locked': True, 'emergency_engaged': False, 'provider_configured': False, 'paper_enabled': False},
-        'account': {}, 'positions': [], 'connection': {'health': 'disconnected'},
+        'health': {'execution_locked': True, 'emergency_engaged': False, 'provider_configured': False, 'live_execution_enabled': False},
+        'account': {'balance': 123.45, 'equity': 124.5, 'currency': 'USD', 'source': 'ISOLATED ENGINEERING FIXTURE', 'timestamp': now},
+        'positions': [{'symbol': 'EURUSD.FIXTURE', 'entry': 1.1, 'side': 'buy', 'units': 1, 'profit': 1.05}],
+        'connection': {'health': 'connected', 'provider': 'FIXTURE'},
+        'live': {'mode': 'LIVE', 'active': True, 'expires_at': now + 300, 'reason': 'Isolated desktop-authorization fixture', 'blockers': [], 'requires_fresh_auth': True},
+        'performance': {'realized_net_pnl': 17.25, 'verified_realized_events': 2, 'message': 'ISOLATED fixture provider window'},
+        'executions': [{'id': 'fixture-execution', 'state': 'unknown', 'order': {'symbol': 'EURUSD.FIXTURE', 'side': 'buy', 'units': 1}, 'created': now}],
         'agents': [{'status': 'unavailable'} for _ in range(6)], 'research30': research,
-        'warroom': [], 'paper': {'config': {'enabled': False}, 'positions': [], 'history': [], 'statistics': {}},
+        'warroom': [], 'paper': {'config': {'enabled': True}, 'balance': 998888, 'positions': [], 'history': [], 'statistics': {'realized_net_pnl': 777777}},
     }
 
     signal = {
-        'mode': 'PAPER_EVALUATION', 'execution_authorized': False,
+        'mode': 'LIVE_RESEARCH', 'execution_authorized': False,
         'id': 'a' * 32, 'market': 'stocks', 'symbol': '#Intel.FIXTURE', 'provider': 'ISOLATED ENGINEERING FIXTURE',
         'timeframe': '5m', 'side': 'buy', 'entry': 105, 'stop': 98, 'target': 115,
         'created_at': now - 30, 'expires_at': now + 3600, 'status': 'active',
@@ -123,6 +128,9 @@ def run(dist: Path, output: Path):
                         assert body['payload'] == {}, 'Scout controls cannot carry order instructions'
                         signal_state['scout'].update({'enabled': body['operation'] == 'signals.start',
                                                       'status': 'waiting' if body['operation'] == 'signals.start' else 'paused'})
+                    if body.get('operation') == 'live.stop':
+                        assert body['payload'] == {}
+                        state['live'].update({'active': False, 'reason': 'Stopped by fixture operator'})
                     if body.get('operation') == 'warroom.message':
                         state['warroom'].append({'kind': 'user_message', 'timestamp': time.time(),
                                                  'payload': {'message': body['payload']['message']}})
@@ -187,7 +195,7 @@ def run(dist: Path, output: Path):
                     page.locator(f'#content [data-page={section}]').click()
                 page.wait_for_timeout(80)
 
-            sections = ('home', 'agents', 'warroom', 'markets', 'research', 'paper', 'account', 'performance', 'notifications', 'settings', 'signals', 'more')
+            sections = ('home', 'agents', 'warroom', 'markets', 'research', 'account', 'performance', 'notifications', 'settings', 'signals', 'more')
             for width, height in ((320, 844), (390, 844), (430, 932), (844, 390)):
                 page.set_viewport_size({'width': width, 'height': height})
                 for section in sections:
@@ -204,7 +212,7 @@ def run(dist: Path, output: Path):
                     if width == 390:
                         page.screenshot(path=str(output / f'{section}.png'))
                         page.screenshot(path=str(output / f'{section}-full.png'), full_page=True)
-            checks.append('All 12 workspaces fit 320/390/430 portrait and 844 landscape; every form field retains 16px text')
+            checks.append('All 11 navigation destinations fit 320/390/430 portrait and 844 landscape; every form field retains 16px text')
             page.set_viewport_size({'width': 390, 'height': 844})
             go('agents')
             assert page.locator('.agent-card .planet').count() == 6
@@ -276,14 +284,27 @@ def run(dist: Path, output: Path):
             assert page.locator('#market-chart .boxlayer path').count() == 0
             expect(page.locator('.quote-card h2')).to_have_text('—')
             checks.append('Failed feed requests clear old chart/price and show explicit unavailable data')
-            go('paper')
-            expect(page.locator('#content')).to_contain_text('PAPER SIMULATION')
+            go('performance')
+            expect(page.locator('#content')).to_contain_text('17.25')
+            expect(page.locator('#content')).not_to_contain_text('777777')
+            expect(page.locator('[data-page=paper],[data-scope=paper],[data-action=paper-toggle]')).to_have_count(0)
+            checks.append('Performance uses the provider fixture window and never relabels archived simulated values as actual returns')
+            go('account')
+            expect(page.locator('#content')).to_contain_text('Desktop authorization active')
+            expect(page.locator('#content')).to_contain_text('EURUSD.FIXTURE')
+            expect(page.locator('#content')).to_contain_text('unknown')
+            expect(page.locator('[data-action=live-start]')).to_have_count(0)
             before = len(commands)
-            page.locator('[data-action=paper-toggle]').click()
+            page.locator('[data-action=live-stop]').click()
             expect(page.locator('#confirm-dialog')).to_be_visible()
             page.locator('#confirm-dialog [value=cancel]').click()
             assert len(commands) == before
-            checks.append('Paper toggle cancellation preserves the confirmation boundary without a command')
+            page.locator('[data-action=live-stop]').click()
+            page.locator('#confirm-dialog [value=confirm]').click()
+            expect(page.locator('#content')).to_contain_text('Live session stopped')
+            assert commands[-1]['operation'] == 'live.stop' and commands[-1]['payload'] == {}
+            assert all(command['operation'] != 'live.start' and not command['operation'].startswith('paper.') for command in commands)
+            checks.append('Phone observes desktop live status and can only stop after confirmation; cancellation sends nothing and no order or start permission is exported')
             go('home')
             for ws in sockets:
                 ws.close(code=1001)

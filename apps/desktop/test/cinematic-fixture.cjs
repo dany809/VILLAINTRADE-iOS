@@ -181,8 +181,10 @@ async function main(){
    ...await require('./market-loading-fixture.cjs').marketLoadingFixture(page),
    ...await require('./workspace-performance-fixture.cjs').workspacePerformanceFixture(page),
    ...await require('./signals-fixture.cjs').signalsFixture(page),
+   ...await require('./strategy-workspace-fixture.cjs').strategyWorkspaceFixture(page),
+   ...await require('./live-controls-fixture.cjs').liveControlsFixture(page),
   ];
-  // These seven responses deliberately exercise rejection/recovery paths. Check
+  // These eight responses deliberately exercise rejection/recovery paths. Check
   // their exact URLs and statuses; never suppress arbitrary browser errors.
   const expectedRejections=[
    '/api/final/accounts/connect 400',
@@ -192,6 +194,7 @@ async function main(){
    '/api/final/markets/stocks/quote?symbol=VT_DELIVERY_FALLBACK&timeframe=5m 503',
    '/api/final/markets/stocks/chart-candles?symbol=VT_DELIVERY_HISTORY_ERROR&timeframe=5m 503',
    '/api/final/signals/state?limit=25&offset=0 503',
+   '/api/final/live/start 409',
   ].sort();
   const actualRejections=consoleErrors.map(error=>{
    const status=/^Failed to load resource: the server responded with a status of (\d{3}) \([^)]+\)$/.exec(error.message);

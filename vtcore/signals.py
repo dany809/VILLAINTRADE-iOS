@@ -2,7 +2,7 @@
 
 The existing six-member council and execution contracts remain unchanged. The
 seventh specialist independently reviews the same bounded evidence. Publication
-is an immutable journal operation, not a broker or paper-ledger submission.
+is an immutable journal operation, not a broker submission.
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ PERIODS = {'1m': 60, '5m': 300, '15m': 900}
 DEFAULTS = {'markets': list(MARKETS), 'timeframe': '5m', 'batch_size': 4,
             'interval_seconds': 60, 'max_universe': 500}
 SCOUT_ROLE = ('Signal Scout. Independently review this measured candidate for an '
-              'informational paper-evaluation signal. Verify the exact instrument, '
+              'informational live-account signal. Verify the exact instrument, '
               'source, completed strategy, entry/stop/target and documented costs. '
               'Approve only if all supplied deterministic checks pass. Missing '
               'evidence requires abstention. An approval cannot place an order. '
@@ -123,7 +123,7 @@ class SignalScanner:
                         'clock': self.runtime.mt5_timestamp_basis(),
                         'history_clock': self.runtime.mt5_history_time_policy(),
                         'strategy': self.store.get('strategy', {}),
-                        'paper': self.runtime.paper.config(),
+                        'execution_basis': 'live-account-v1', 'risk_limits': self.runtime.gateway.limits,
                         'scout': self.config(),
                         'model': _digest({k: provider.get(k) for k in ('provider', 'model', 'api_key')})})
 
@@ -159,7 +159,7 @@ class SignalScanner:
                          'current': copy.deepcopy(self._current), 'provider_configured': provider.configured},
                 'coverage': progress['coverage'], 'config': self.config(),
                 'diagnostics': self.store.get('signals:diagnostics', []),
-                'mode': 'PAPER_EVALUATION', 'execution_authorized': False}
+                'mode': 'LIVE_RESEARCH', 'execution_authorized': False}
 
     def _public_record(self, record, binding=None, now=None):
         value = copy.deepcopy(record)
@@ -223,11 +223,13 @@ class SignalScanner:
                 # Compact indexes avoid parsing seven votes/full strategy and
                 # evidence for every historical signal on each UI refresh.
                 # Retain readability of an earlier index containing only ID.
-                if not {'market', 'symbol', 'binding', 'created_at', 'expires_at'} <= metadata.keys():
+                if not {'market', 'symbol', 'binding', 'created_at', 'expires_at', 'mode'} <= metadata.keys():
                     stored = db.execute('SELECT value FROM final_state WHERE key=?', ('signals:record:'+metadata['id'],)).fetchone()
                     if not stored:
                         continue
                     metadata = json.loads(stored[0])
+                if metadata.get('mode') != 'LIVE_RESEARCH':
+                    continue  # Legacy simulation records remain untouched in the journal.
                 selected = self._public_record(metadata, binding, now)
                 if market and selected['market'] != market or status and selected['status'] != status:
                     continue
@@ -322,16 +324,16 @@ class SignalScanner:
         if isinstance(exc, (BrokerError, ModelUnavailable)):
             value = exc.public()
             return _safe_evidence(value[1] if isinstance(value, tuple) else value)
-        from .signal_risk import SignalRiskError
-        if isinstance(exc, (SignalError, SignalRiskError)):
+        from .live_risk import LiveRiskError
+        if isinstance(exc, (SignalError, LiveRiskError)):
             return {'code': getattr(exc, 'code', 'SIGNAL_RISK_REJECTED'), 'detail': str(exc)[:500]}
         return {'code': 'SIGNAL_SCAN_UNAVAILABLE', 'detail': 'Signal analysis unavailable; no signal or order was created.',
                 'error_type': type(exc).__name__}
 
     def _diagnostic(self, watch, exc):
-        from .signal_risk import SignalRiskError
+        from .live_risk import LiveRiskError
         scope = ('provider' if isinstance(exc, ModelUnavailable) else
-                 'candidate' if watch and isinstance(exc, (BrokerError, SignalError, SignalRiskError)) else 'worker')
+                 'candidate' if watch and isinstance(exc, (BrokerError, SignalError, LiveRiskError)) else 'worker')
         diagnostic = _safe_evidence({'checked_at': time.time(), **(watch or {}),
                                     **self._error(exc), 'scope': scope})
         prior = self.store.get('signals:diagnostics', [])
@@ -590,22 +592,24 @@ class SignalScanner:
         return record
 
     async def _evaluate(self, watch, allow_review=True):
-        from .signal_risk import prepare_signal, validate_signal
+        from .live_risk import prepare_signal, refresh_signal
         market, symbol, timeframe = watch['market'], watch['symbol'], watch['timeframe']
         binding, broker = self._binding(), self.runtime.broker
         quote, strategy = await self._measure(watch)
         self._check_setup(strategy, timeframe)
+        if self.runtime.broker is not None:
+            await self.runtime.sync_account()
         spec = await self._instrument(market, symbol)
-        prepared = prepare_signal(self.runtime, strategy, quote, market, symbol, spec)
+        prepared = await prepare_signal(self.runtime, strategy, quote, market, symbol, spec, timeframe=timeframe)
         fingerprint = _digest([binding, market, symbol, timeframe, strategy['setup_id']])
         if self.store.get('signals:dedup:'+fingerprint):
-            return {'published': False, 'reviewed': False, 'code': 'SIGNAL_ALREADY_RECORDED', 'reason': 'This exact setup and evaluation context already has a recorded signal.'}
+            return {'published': False, 'reviewed': False, 'id': self.store.get('signals:dedup:'+fingerprint), '_prepared': prepared, 'code': 'SIGNAL_ALREADY_RECORDED', 'reason': 'This exact setup and evaluation context already has a recorded signal.'}
         if not allow_review:
             return {'published': False, 'reviewed': False, 'code': 'SIGNAL_REVIEW_DEFERRED', 'reason': 'One candidate council per scan batch conserves shared model quota; this setup will be checked again.'}
         if self._binding() != binding or self.runtime.broker is not broker:
             raise SignalError('Evidence context changed before review.', 'SIGNAL_CONTEXT_CHANGED')
         preflight = {key: prepared['risk'].get(key) for key in ('passed', 'basis', 'costs_modeled',
-                     'risk_amount', 'risk_fraction', 'net_rr', 'expected_cost', 'open_risk', 'same_market_open_risk')}
+                     'risk_amount', 'risk_fraction', 'net_rr', 'expected_cost', 'open_risk', 'open_notional')}
         preflight.update({key: prepared['order'].get(key) for key in ('entry', 'stop_loss', 'take_profit', 'units', 'unit_size')})
         research = self.store.get('backtest:'+market+':'+symbol)
         research_evidence = None
@@ -621,9 +625,9 @@ class SignalScanner:
         # observation in the council's 100-leaf / 22-per-specialist budget.
         positions = [{'summary_only': True, 'count': len(prepared['positions']),
                       'open_risk': prepared['risk']['open_risk'],
-                      'same_market_open_risk': prepared['risk']['same_market_open_risk']}]
+                      'open_notional': prepared['risk']['open_notional']}]
         account = {k: prepared['account'].get(k) for k in ('source', 'currency', 'equity', 'simulated')}
-        context = {'market': market, 'symbol': symbol, 'execution_mode': 'PAPER_SIMULATION',
+        context = {'market': market, 'symbol': symbol, 'execution_mode': 'LIVE_RESEARCH',
                    'publication_only': True, 'quote': quote, 'strategy': _strategy_evidence(strategy),
                    'account': account, 'positions': positions,
                    'proposed_order': prepared['order'], 'preflight': preflight,
@@ -667,8 +671,10 @@ class SignalScanner:
             raise SignalError('The completed strategy changed during deliberation.', 'SIGNAL_CONTEXT_CHANGED')
         if self._binding() != binding or self.runtime.broker is not broker:
             raise SignalError('Account, clock or configuration changed during deliberation.', 'SIGNAL_CONTEXT_CHANGED')
+        if self.runtime.broker is not None:
+            await self.runtime.sync_account()
         fresh_spec = await self._instrument(market, symbol)
-        refreshed = validate_signal(self.runtime, prepared, fresh_quote, fresh_spec)
+        refreshed = await refresh_signal(self.runtime, prepared, fresh_quote, fresh_spec)
         if self._binding() != binding or self.runtime.broker is not broker:
             raise SignalError('Signal context changed during final verification.', 'SIGNAL_CONTEXT_CHANGED')
         order, risk, result = prepared['order'], prepared['risk'], council['result']
@@ -684,26 +690,26 @@ class SignalScanner:
                   'created_at': now, 'expires_at': expires, 'status': 'active', 'reason': result['reason'],
                   'evidence': _safe_evidence(council['snapshot']['evidence']), 'votes': votes,
                   'approval_count': 7, 'required_approvals': 7, 'council_run_id': result['run_id'],
-                  'mode': 'PAPER_EVALUATION', 'execution_authorized': False,
+                  'mode': 'LIVE_RESEARCH', 'execution_authorized': False,
                   'quote': _safe_evidence(quote), 'verified_quote': _safe_evidence(fresh_quote),
                   'strategy': _safe_evidence(strategy), 'risk': _safe_evidence(risk),
-                  'publication_risk': _safe_evidence(refreshed['risk']), 'binding': binding,
-                  'limitations': ['Informational paper-evaluation signal; no order or simulated fill was submitted.',
+                  'publication_risk': _safe_evidence(refreshed['risk']), 'binding': binding, 'order': prepared['order'],
+                  'limitations': ['Live-account research signal; publication alone does not submit an order.',
                                   'Seven roles share model infrastructure; agreement does not establish profitability.']}
-        published = self._publish(record, fingerprint, binding, prepared, fresh_quote, fresh_spec)
+        published = self._publish(record, fingerprint, binding, refreshed, fresh_quote, fresh_spec)
         if published:
             await self.runtime.publish({'type': 'signal_published', 'signal_id': record['id'], 'timestamp': now})
-        return {'published': published, 'reviewed': True, 'id': record['id']}
+        return {'published': published, 'reviewed': True, 'id': record['id'], '_prepared': refreshed}
 
     def _publish(self, record, fingerprint, binding, prepared, fresh_quote, spec):
-        from .signal_risk import validate_signal
+        from .live_risk import validate_signal
         if self._binding() != binding or time.time() >= record['expires_at']:
             raise SignalError('Approval context changed before storage.', 'SIGNAL_APPROVAL_EXPIRED')
         if not self.store.verify_journal() or not self.runtime.gateway.verify_audit():
             raise SignalError('Audit integrity prevents signal publication.', 'SIGNAL_AUDIT_BLOCKED')
         payload = {'id': record['id'], 'market': record['market'], 'symbol': record['symbol'],
                    'timeframe': record['timeframe'], 'side': record['side'], 'expires_at': record['expires_at'],
-                   'approval_count': 7, 'council_run_id': record['council_run_id'], 'mode': 'PAPER_EVALUATION'}
+                   'approval_count': 7, 'council_run_id': record['council_run_id'], 'mode': 'LIVE_RESEARCH'}
         with self.store.db() as db:
             db.execute('BEGIN IMMEDIATE')
             if self._binding() != binding:
@@ -728,7 +734,7 @@ class SignalScanner:
             digest = hashlib.sha256(encode([stamp, 'signal_published', serialized, previous]).encode()).hexdigest()
             journal = db.execute('INSERT INTO final_journal(timestamp,kind,payload,previous_hash,hash) VALUES(?,?,?,?,?)',
                                  (stamp, 'signal_published', serialized, previous, digest))
-            metadata = {k: record[k] for k in ('id', 'market', 'symbol', 'binding', 'created_at', 'expires_at')}
+            metadata = {k: record[k] for k in ('id', 'market', 'symbol', 'binding', 'created_at', 'expires_at', 'mode')}
             metadata['journal_id'] = journal.lastrowid
             db.execute('INSERT INTO final_state(key,value) VALUES(?,?)',
                        ('signals:published:'+str(int(record['created_at']*1000000)).zfill(20)+':'+record['id'], encode(metadata)))

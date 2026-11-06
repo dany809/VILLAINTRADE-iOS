@@ -47,14 +47,14 @@ def _round_units(units, step):
 def _public_account(account):
     if not account:
         return None
-    fields = {"account_id", "source", "timestamp", "currency", "balance", "equity", "free_margin", "available_margin",
+    fields = {"account_id", "account_scope", "source", "timestamp", "currency", "balance", "equity", "free_margin", "available_margin",
               "used_margin", "margin_used", "unrealized_pnl", "unrealized_pnl_verified", "positions_verified", "open_risk_amount", "stale"}
     return {key: value for key, value in account.items() if key in fields}
 
 
 def _public_positions(positions):
     fields = {"id", "position_id", "broker_position_id", "trade_id", "symbol", "side", "units", "volume", "entry", "entry_price", "current_price",
-              "stop_loss", "take_profit", "unrealized_pnl", "swap", "risk_amount", "risk_verified", "source", "timestamp", "currency"}
+              "stop_loss", "take_profit", "unrealized_pnl", "swap", "risk_amount", "risk_verified", "notional_verified", "notional_account", "source", "timestamp", "currency"}
     return [{key: value for key, value in p.items() if key in fields} for p in positions if isinstance(p, dict)]
 
 
@@ -81,8 +81,7 @@ class Runtime:
         self.store = Store(self.db_path)
         self.security = Security(self.db_path, self.data_dir)
         self.gateway = Gateway(self.db_path, self.security, execution_enabled=False)
-        from .paper import PaperEngine
-        self.paper=PaperEngine(self.db_path)
+        self._legacy_paper = None  # Historical compatibility only; never activated by the product.
         self.network = AgentNetwork(self.store, ModelProvider(self.ai_config()))
         self.broker = None
         self.task = None
@@ -99,6 +98,16 @@ class Runtime:
         self.research19=Research19(self)
         from .signals import SignalScanner
         self.signals = SignalScanner(self)
+        from .live import LiveSession
+        self.live = LiveSession(self)
+
+    @property
+    def paper(self):
+        """Read historical ledgers for migration/testing, never a product mode."""
+        if self._legacy_paper is None:
+            from .paper import PaperEngine
+            self._legacy_paper = PaperEngine(self.db_path)
+        return self._legacy_paper
 
     def ai_config(self):
         saved=self.security.credentials.get('ai')
@@ -113,6 +122,24 @@ class Runtime:
             self._market_service=MarketService(broker=self.broker)
         self._market_service.broker=self.broker
         return self._market_service
+
+    def paper_feed_scope(self, market, symbol):
+        from .paper import PaperError
+        if market == 'crypto' and not symbol.startswith('#'):
+            return 'public-market-data'
+        account = self.store.get('account') or {}
+        if self.broker is None or self.account_error or not account.get('account_id') or not account.get('source'):
+            raise PaperError('Verified broker account ownership is required for simulated broker instruments')
+        identity = [account['source'], str(account['account_id']), account.get('currency')]
+        return hashlib.sha256(json.dumps(identity, separators=(',', ':')).encode()).hexdigest()
+
+    async def paper_quote(self, market, symbol):
+        from .paper import PaperError
+        broker, scope = self.broker, self.paper_feed_scope(market, symbol)
+        quote = await self.market_service().quote(market, symbol)
+        if broker is not self.broker or scope != self.paper_feed_scope(market, symbol):
+            raise PaperError('Paper feed account changed during observation')
+        return dict(quote, paper_feed_scope=scope)
 
     async def publish(self, event):
         for ws in tuple(self.clients):
@@ -133,7 +160,7 @@ class Runtime:
                     self.account_error = "Saved broker connection unavailable; reconnect required"
         if self.store.get("monitor_enabled", False):
             await self.start()
-        elif self.broker or self.paper.state()['positions'] or self.paper.config()['enabled']:
+        elif self.broker:
             self.ensure_account_monitor()
         await self.signals.startup()
 
@@ -142,6 +169,8 @@ class Runtime:
             self.account_task = asyncio.create_task(self._account_loop(), name="account-reconciliation")
 
     async def shutdown(self):
+        self.live.stop(reason="Application shutdown; start again explicitly after restart")
+        await self.live.drain()
         await self.signals.shutdown()
         await self.research19.close()
         for task in tuple(self.message_tasks):
@@ -177,6 +206,7 @@ class Runtime:
         return True
 
     async def connect(self, provider, credentials, persist=True):
+        self.live.stop(reason="Broker connection changing")
         # A scan includes candle reads, contract sizing and the council round.
         # Do not replace its broker (or market clock interpretation) halfway
         # through that evidence. The lock order is scan, then connection.
@@ -213,13 +243,7 @@ class Runtime:
         except MT5TimeError:
             raise BrokerError('Invalid market timestamp interpretation',
                               code='MT5_CLOCK_POLICY_INVALID', retryable=False) from None
-        positions = self.paper.state()['positions']
-        incompatible = any(
-            p['order'].get('source') in ('metatrader5-terminal', 'mt5') and
-            self.paper.timestamp_policy(p['order'].get('fill_observation') or
-                                        p['order'].get('prepared_observation') or {})[0] != basis
-            for p in positions)
-        active = self._mt5_timestamp_active(positions)
+        active = self._mt5_timestamp_active()
         current = getattr(self.broker, 'market_timestamp_basis', self.mt5_timestamp_basis())
         current_history = getattr(self.broker, 'history_time_policy', self.mt5_history_time_policy())
         if restored_previous is not None and self.broker is None:
@@ -232,16 +256,16 @@ class Runtime:
             if self.store.get('mt5_history_time_policy') is None and 'history_time_policy' not in saved:
                 current_history = restored_previous[1]
         history_changed = history is not None and history != current_history
-        if incompatible or ((basis != current or history_changed) and active):
+        if (basis != current or history_changed) and active:
             raise BrokerError('MT5 timestamp policy cannot change with active evidence',
                               code='MT5_TIMESTAMP_POLICY_CHANGE_BLOCKED')
 
     def _mt5_timestamp_active(self, positions=None):
         if positions is None:
-            positions = self.paper.state()['positions']
+            positions = self.store.get('positions', [])
         return bool(self.store.get('monitor_enabled', False) or
                     (self.task and not self.task.done()) or positions or
-                    self.gateway.status()['unreconciled_orders'])
+                    self.live.state()['active'] or self.gateway.status()['unreconciled_orders'])
 
     async def set_mt5_time_policies(self, market, history, token):
         self.security.verify(token, require_fresh=True, require_2fa=True)
@@ -445,10 +469,21 @@ class Runtime:
         return _public_account(account)
 
     def _account_snapshot(self, account, positions):
-        # Existing positions without verified stops/currency conversion prevent new risk.
+        # Account exposure and its positions must be one atomic observation.
         account = self._checked_account(account, positions)
-        self.store.set("account", account)
-        self.store.set("positions", _public_positions(positions))
+        from .store import encode
+        with self.store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            for key, value in (("account", account), ("positions", _public_positions(positions))):
+                db.execute('INSERT INTO final_state VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', (key, encode(value)))
+        # Record observed equity history without treating a breached risk limit
+        # as a failed account connection. The live risk gate enforces the limit.
+        equity = account.get('equity')
+        if isinstance(equity, (int, float)) and not isinstance(equity, bool) and equity > 0 and -2 <= time.time()-account['timestamp'] <= 30 and account.get('currency'):
+            try:
+                self.gateway._drawdown(account, equity)
+            except GatewayError:
+                pass
         self.account_error = None
         self.account_diagnostic = None
 
@@ -513,6 +548,7 @@ class Runtime:
             self.store.event("readonly_wallet_sync_failed", {"error_type": type(exc).__name__})
 
     async def disconnect(self):
+        self.live.stop(reason="Broker disconnected")
         reads = tuple(self.sync_tasks)
         for task in reads:
             task.cancel()
@@ -559,7 +595,7 @@ class Runtime:
         if self.task:
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
-        if not (self.broker or self.paper.config()['enabled'] or self.paper.state()['positions']):
+        if not self.broker:
             if self.account_task:
                 self.account_task.cancel()
                 await asyncio.gather(self.account_task, return_exceptions=True)
@@ -570,17 +606,6 @@ class Runtime:
     async def _account_loop(self):
         while True:
             await asyncio.gather(self.sync_account(), self.sync_phantom())
-            positions = self.paper.state()['positions']
-            instruments = {(p['order']['market'], p['order']['symbol']) for p in positions}
-            for market, symbol in sorted(instruments):
-                try:
-                    broker = self.broker
-                    quote=await self.market_service().quote(market,symbol)
-                    if self.broker is not broker:
-                        continue  # Discard an observation from the replaced connection.
-                    self.paper.mark(market,symbol,quote)
-                except Exception as exc:
-                    self.store.event('paper_mark_unavailable',{'market':market,'symbol':symbol,'error_type':type(exc).__name__})
             await asyncio.sleep(10)
 
     async def _loop(self):
@@ -607,11 +632,10 @@ class Runtime:
             if timeframe not in {"1m", "5m", "15m"}:
                 raise ValueError("Scanning lower timeframe must be 1m, 5m or 15m")
             service = self.market_service()
+            observed_broker = self.broker
             quote, high, low = await asyncio.gather(service.quote(market, symbol), service.candles(market, symbol, "1h", count=100), service.candles(market, symbol, timeframe, count=300))
             cfg = configuration(dict(self.store.get("strategy", {}), market=market, higher_interval_seconds=3600, lower_interval_seconds=INTERVALS[timeframe]))
             result = analyze_strategy(_latest_contiguous(high, 3600), _latest_contiguous(low, INTERVALS[timeframe]), cfg)
-            if self.paper.config()['enabled']:
-                return await self.paper_scan(watch,quote,result,service,cfg)
             self.store.set("desk:" + market, {"quote": quote, "strategy": result, "symbol": symbol, "timestamp": time.time()})
             account = self.store.get("account")
             reasons = []
@@ -766,11 +790,18 @@ class Runtime:
                  'execution_ready':True,'risk_limits':state['config'],'blockers':[]}
         self.network.provider=ModelProvider(self.ai_config())
         self.network.on_event=lambda msg:self.publish({'type':'agent_message','data':msg})
+        approved_strategy = configuration(dict(cfg, market=market, higher_interval_seconds=3600, lower_interval_seconds=INTERVALS[timeframe]))
         votes=await self.network.analyze(context)
+        current_strategy = configuration(dict(self.store.get('strategy', {}), market=market,
+                                              higher_interval_seconds=3600, lower_interval_seconds=INTERVALS[timeframe]))
+        if current_strategy != approved_strategy:
+            raise PaperError('Strategy configuration changed during paper consensus; request a fresh review')
         if len(votes)==6 and all(v.get('approved') is True for v in votes):
             if paper_broker is not None and self.broker is not paper_broker:
                 raise PaperError('Connected broker changed during paper consensus; request fresh evidence')
             fresh,high,low=await asyncio.gather(service.quote(market,symbol),service.candles(market,symbol,'1h',100),service.candles(market,symbol,timeframe,300))
+            if 'paper_feed_scope' in quote:
+                fresh = dict(fresh, paper_feed_scope=self.paper_feed_scope(market, symbol))
             check=analyze_strategy(_latest_contiguous(high,3600),_latest_contiguous(low,INTERVALS[timeframe]),cfg)
             fields=('setup_id','side','entry','stop_loss','take_profit','timestamp')
             if paper_broker is not None and self.broker is not paper_broker:
@@ -778,15 +809,24 @@ class Runtime:
             if not self.store.verify_journal() or not self.gateway.verify_audit() or self.gateway.status().get('system_fault'):
                 raise PaperError('Audit integrity or execution state changed during paper consensus')
             if self.gateway.status().get('emergency_engaged') or time.time()-started>120 or not -2 <= time.time()-float(check.get('timestamp',0)) <= 2*INTERVALS[timeframe] or check.get('valid') is not True or any(check.get(k)!=result.get(k) for k in fields):raise PaperError('Paper setup changed during consensus')
+            current_strategy = configuration(dict(self.store.get('strategy', {}), market=market,
+                                                  higher_interval_seconds=3600, lower_interval_seconds=INTERVALS[timeframe]))
+            if current_strategy != approved_strategy:
+                raise PaperError('Strategy configuration changed during paper confirmation; request a fresh review')
+            order['strategy_timeframe'] = timeframe
+            order['strategy_configuration_sha256'] = hashlib.sha256(json.dumps(approved_strategy, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
             self.store.event('paper_order_recorded',self.paper.submit(order,votes,fresh))
         return {'strategy':result,'agents':votes,'paper':True}
 
     def state(self):
         gate = self.gateway.status()
+        live = self.live.state()
+        gate["execution_locked"] = not live["active"]
+        if not live["active"]:
+            gate["execution_lock_reason"] = live["reason"]
         operational_audit = self.store.verify_journal()
         proposals = self.gateway.list_proposals()
         provider = ModelProvider(self.ai_config())
-        paper = self.paper.state()
         history = self.store.get("position_history", [])
         account = self.store.get("account")
         connected = self.broker is not None
@@ -795,9 +835,9 @@ class Runtime:
         return {"agents": self.network.statuses, "account": account, "positions": self.store.get("positions", []),
                 "position_history": history, "proposals": proposals,
                 "executions": [p for p in proposals if p["state"] in {"filled", "submitted", "rejected", "unknown", "submitting"}],
-                "health": {**gate, "monitoring": bool(self.task and not self.task.done()), "account_monitoring": bool(self.account_task and not self.account_task.done()), "paper_enabled": paper["config"]["enabled"], "system_fault": gate.get("system_fault", False) or not operational_audit or bool(self.account_error), "monitoring_operational": not bool(self.account_error), "live_execution_enabled": False, "provider_configured": provider.configured, "ai_cooldown":getattr(provider,"cooldown_info",lambda:{"active":False})(), "last_cycle": self.store.get("last_cycle"), "error": self.last_error, "audit_integrity": gate["audit_integrity"] and operational_audit},
+                "health": {**gate, "monitoring": bool(self.task and not self.task.done()), "account_monitoring": bool(self.account_task and not self.account_task.done()), "system_fault": gate.get("system_fault", False) or not operational_audit or bool(self.account_error), "monitoring_operational": not bool(self.account_error), "live_execution_enabled": live["active"], "provider_configured": provider.configured, "ai_cooldown":getattr(provider,"cooldown_info",lambda:{"active":False})(), "last_cycle": self.store.get("last_cycle"), "error": self.last_error, "audit_integrity": gate["audit_integrity"] and operational_audit},
                 "warroom": self.store.events(100), "connection": {"provider": self.store.get("connected_provider"), "market_timestamp_basis": self.mt5_timestamp_basis(), "health": "disconnected" if not connected else "error" if self.account_error else "connected", "error": self.account_error, "diagnostic": self.account_diagnostic},
-                "markets": {m: self.store.get("desk:" + m) for m in ("crypto", "forex", "gold")},
-                "performance": compute_performance(history, account),"paper":paper,
+                "markets": {m: self.store.get("desk:" + m) for m in ("crypto", "forex", "gold", "stocks")},
+                "performance": compute_performance(history, account), "live": live,
                 "research30":self.research19.status(),"strategy": configuration(self.store.get("strategy", {})), "watchlist": self.store.get("watchlist", DEFAULT_WATCH), "phantom": self.store.get("phantom"),
                 "signals": self.signals.summary()}
