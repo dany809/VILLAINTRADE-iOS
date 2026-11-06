@@ -56,13 +56,15 @@ def commit(checkout):
 
 def test_manual_macos_identity_and_unchanged_inputs_are_required(tmp_path):
     for name in ('apps/mobile/src/main.ts', 'apps/mobile/package-lock.json', 'apps/mobile/src/signals.ts',
-                 'apps/mobile/src/signals.css', 'apps/mobile/tests/signals.test.ts'):
+                 'apps/mobile/src/signals.css', 'apps/mobile/tests/signals.test.ts',
+                 'apps/mobile/src/signal-diagnostics.ts', 'apps/mobile/tests/signal-diagnostics.test.ts',
+                 'apps/mobile/tests/browser-signal-diagnostics.py'):
         p = tmp_path / name; p.parent.mkdir(parents=True, exist_ok=True); p.write_text('ENGINEERING_FIXTURE')
     head = commit(tmp_path)
     env = {'GITHUB_ACTIONS': 'true', 'GITHUB_EVENT_NAME': 'workflow_dispatch', 'GITHUB_REPOSITORY': release.REPOSITORY,
            'RUNNER_OS': 'macOS', 'GITHUB_SHA': head, 'GITHUB_RUN_ID': '7'}
     assert release.ci_identity(env, tmp_path) == (head, 7)
-    assert len(release.source_inputs(tmp_path, head)) == 5
+    assert len(release.source_inputs(tmp_path, head)) == 8
     for key, value in [('GITHUB_ACTIONS', 'false'), ('GITHUB_EVENT_NAME', 'push'), ('RUNNER_OS', 'Linux'),
                        ('GITHUB_REPOSITORY', 'foreign/repo'), ('GITHUB_SHA', 'b' * 40), ('GITHUB_RUN_ID', '0')]:
         with pytest.raises(ValueError):
@@ -105,14 +107,16 @@ def checkout(tmp_path, monkeypatch):
     root = tmp_path / 'checkout'; root.mkdir()
     mobile = root / 'apps/mobile'; build = mobile / 'build'; build.mkdir(parents=True)
     source = mobile / 'src/main.ts'; source.parent.mkdir(); source.write_text('EXPLICIT_SYNTHETIC_SOURCE')
-    for name in ('src/signals.ts', 'src/signals.css', 'tests/signals.test.ts'):
+    for name in ('src/signals.ts', 'src/signals.css', 'tests/signals.test.ts',
+                 'src/signal-diagnostics.ts', 'tests/signal-diagnostics.test.ts',
+                 'tests/browser-signal-diagnostics.py'):
         path = mobile / name; path.parent.mkdir(exist_ok=True); path.write_text('EXPLICIT_SYNTHETIC_SOURCE')
     for package in (mobile, root / 'apps/desktop'):
         package.mkdir(parents=True, exist_ok=True)
         (package / 'package.json').write_text(json.dumps({'version': release.VERSION}))
     (mobile / 'package-lock.json').write_text('{}')
     project = mobile / 'ios/App/App.xcodeproj/project.pbxproj'; project.parent.mkdir(parents=True)
-    project.write_text('CURRENT_PROJECT_VERSION = 25;')
+    project.write_text('CURRENT_PROJECT_VERSION = 26;')
     dist = mobile / 'dist'; (dist / 'assets').mkdir(parents=True); (dist / 'cinematic').mkdir()
     (dist / 'index.html').write_text('<link rel="stylesheet" href="./assets/ui.css"><script type="module" src="./assets/app.js"></script>')
     (dist / 'assets/ui.css').write_text('.cinematic-mobile{background:url(/cinematic/penthouse-dusk.webp)}')
@@ -127,7 +131,7 @@ def checkout(tmp_path, monkeypatch):
         app = build / 'DerivedData/Build/Products' / folder / 'App.app'; app.mkdir(parents=True)
         info = {'CFBundlePackageType': 'APPL', 'DTPlatformName': dt, 'CFBundleSupportedPlatforms': [supported],
                 'CFBundleExecutable': 'App', 'CFBundleIdentifier': 'com.villaintrade.fixture',
-                'CFBundleVersion': '25', 'CFBundleShortVersionString': release.VERSION}
+                'CFBundleVersion': '26', 'CFBundleShortVersionString': release.VERSION}
         (app / 'Info.plist').write_bytes(plistlib.dumps(info)); (app / 'App').write_bytes(binary(platform))
         shutil.copytree(dist, app / 'public')
     ipa = build / 'VILLAINTRADE-iOS-UNSIGNED.ipa'
@@ -136,7 +140,7 @@ def checkout(tmp_path, monkeypatch):
         simulator = build / 'DerivedData/Build/Products/Debug-iphonesimulator/App.app'
         for path in simulator.rglob('*'):
             if path.is_file(): archive.write(path, 'App.app/' + path.relative_to(simulator).as_posix())
-    junit(build / 'ios-mobile-unit-tests.xml', 96); junit(build / 'ios-release-gates.xml', 324)
+    junit(build / 'ios-mobile-unit-tests.xml', 102); junit(build / 'ios-release-gates.xml', 329)
     (build / 'ios-npm-audit.json').write_text(json.dumps({'metadata': {'vulnerabilities': {key: 0 for key in ('info', 'low', 'moderate', 'high', 'critical', 'total')}}}))
     (build / 'ios-xctest-summary.json').write_text(json.dumps(summary()))
     for name in ('ios-simulator-build.log', 'ios-device-build.log'):
@@ -158,7 +162,7 @@ def test_complete_fixture_assembles_unsigned_artifacts_without_private_data(chec
     assert report['source_commit'] == head and report['verified'] is True
     assert report['device']['signed'] is False and report['physical_iphone_verified'] is False
     assert report['native_xctest']['passedTests'] == 5
-    assert report['web_tests']['tests'] == 96
+    assert report['web_tests']['tests'] == 102
     names = {path.name for path in (root / 'release/new').iterdir()}
     assert names == {'VILLAINTRADE-iOS-UNSIGNED.ipa', 'VILLAINTRADE-iOS-UNSIGNED.ipa.json',
                      'VILLAINTRADE-iOS-Simulator.zip', 'IOS-VERIFICATION.json', 'VILLAINTRADE-IOS-VERIFICATION.zip',

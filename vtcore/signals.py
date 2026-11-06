@@ -15,7 +15,7 @@ import re
 import time
 import uuid
 
-from .agents import ModelProvider, ModelUnavailable, _safe_evidence
+from .agents import AI_ERROR_HINTS, ModelProvider, ModelUnavailable, _safe_evidence
 from .brokers import BrokerError
 from .council import account_scope, make_snapshot, read_run
 from .council_protocol import NAMES
@@ -128,9 +128,22 @@ class SignalScanner:
                         'model': _digest({k: provider.get(k) for k in ('provider', 'model', 'api_key')})})
 
     def _progress(self):
-        return self.store.get('signals:progress', {'last_scan': None, 'last_error': None, 'cursor': 0,
+        progress = self.store.get('signals:progress', {'last_scan': None, 'last_error': None, 'last_candidate': None, 'cursor': 0,
             'coverage': {'eligible': 0, 'scanned': 0, 'blocked': 0, 'published': 0,
                          'discovered': 0, 'omitted': 0, 'cycle': 0, 'per_market': {}}})
+        # Older releases used one field for ordinary withheld candidates and
+        # worker faults. Reclassify the view without erasing diagnostic history.
+        error = progress.get('last_error')
+        if isinstance(error, dict) and not error.get('scope'):
+            error = dict(error)
+            error['scope'] = ('provider' if str(error.get('code', '')).startswith('AI_') else
+                              'candidate' if error.get('symbol') and not error.get('error_type') else 'worker')
+            progress['last_error'] = error
+        if isinstance(error, dict) and error.get('scope') == 'candidate':
+            if not progress.get('last_candidate'):
+                progress['last_candidate'] = error
+            progress['last_error'] = None
+        return progress
 
     def summary(self):
         progress = self._progress()
@@ -142,7 +155,7 @@ class SignalScanner:
         return {'scout': {'agent_id': 7, 'name': 'Signal Scout', 'role': 'Cross-market opportunity discovery',
                          'status': status, 'enabled': enabled, 'running': running,
                          'last_scan': progress.get('last_scan'), 'next_scan': self._next_scan,
-                         'last_error': progress.get('last_error'), 'cooldown': cooldown,
+                         'last_error': progress.get('last_error'), 'last_candidate': progress.get('last_candidate'), 'cooldown': cooldown,
                          'current': copy.deepcopy(self._current), 'provider_configured': provider.configured},
                 'coverage': progress['coverage'], 'config': self.config(),
                 'diagnostics': self.store.get('signals:diagnostics', []),
@@ -316,21 +329,33 @@ class SignalScanner:
                 'error_type': type(exc).__name__}
 
     def _diagnostic(self, watch, exc):
-        diagnostic = _safe_evidence({'checked_at': time.time(), **(watch or {}), **self._error(exc)})
+        from .signal_risk import SignalRiskError
+        scope = ('provider' if isinstance(exc, ModelUnavailable) else
+                 'candidate' if watch and isinstance(exc, (BrokerError, SignalError, SignalRiskError)) else 'worker')
+        diagnostic = _safe_evidence({'checked_at': time.time(), **(watch or {}),
+                                    **self._error(exc), 'scope': scope})
         prior = self.store.get('signals:diagnostics', [])
         self.store.set('signals:diagnostics', (prior + [diagnostic])[-50:])
         progress = self._progress()
-        progress['last_error'] = diagnostic
+        progress['last_candidate' if scope == 'candidate' else 'last_error'] = diagnostic
         self.store.set('signals:progress', progress)
         return diagnostic
+
+    def _clear_fault(self, scope):
+        progress = self._progress()
+        if isinstance(progress.get('last_error'), dict) and progress['last_error'].get('scope') == scope:
+            progress['last_error'] = None
+            self.store.set('signals:progress', progress)
 
     async def _universe(self):
         config, binding = self.config(), self._binding()
         cached = self.store.get('signals:catalog')
-        if cached and cached.get('binding') == binding and 0 <= time.time()-cached['fetched_at'] < 300:
+        if cached and cached.get('format_version') == 2 and cached.get('binding') == binding and 0 <= time.time()-cached['fetched_at'] < 300:
             return cached
         buckets = {market: {} for market in config['markets']}
         unavailable = []
+        excluded = {}
+        excluded_pairs = set()
 
         def add(market, symbol, source):
             if market in buckets and _symbol(symbol):
@@ -356,6 +381,11 @@ class SignalScanner:
                         # Existing public-crypto routing only delegates # broker
                         # symbols. Other contracts are unavailable, not remapped.
                         if market != 'crypto' or str(row.get('symbol', '')).startswith('#'):
+                            mode = row.get('trade_mode')
+                            if type(mode) is int and mode in (0, 3) and _symbol(row.get('symbol')):
+                                excluded.setdefault((market, mode), set()).add(row['symbol'])
+                                excluded_pairs.add((market, row['symbol']))
+                                continue
                             add(market, row.get('symbol'), 'connected-broker')
             except Exception as exc:
                 unavailable.append({'market': 'broker', **self._error(exc)})
@@ -383,11 +413,19 @@ class SignalScanner:
                 add(market, symbol, 'configured-public-crypto-watchlist')
             elif symbol in buckets[market]:
                 add(market, symbol, 'verified-broker-watchlist')
+            elif (market, symbol) in excluded_pairs:
+                continue  # The explicit provider restriction is reported below.
             else:
                 unavailable.append({'market': market, 'symbol': symbol, 'code': 'SIGNAL_CATALOG_MISMATCH',
                                     'detail': 'Configured instrument does not match this market in the provider catalog.'})
         if self.runtime.broker is not broker or self._binding() != binding:
             raise SignalError('Connection or settings changed during discovery.', 'SIGNAL_CONTEXT_CHANGED')
+        for (market, mode), symbols in sorted(excluded.items()):
+            unavailable.append({'market': market, 'code': 'SIGNAL_INSTRUMENT_DISABLED' if mode == 0 else 'SIGNAL_INSTRUMENT_CLOSE_ONLY',
+                                'trade_mode': mode, 'count': len(symbols), 'symbols': sorted(symbols)[:20],
+                                'omitted_symbols': max(0, len(symbols)-20),
+                                'detail': 'Broker explicitly disables this contract.' if mode == 0 else
+                                          'Broker permits closing existing positions only; new signal entries are unavailable.'})
         lists = {market: sorted(rows.values(), key=lambda row: row['symbol']) for market, rows in buckets.items()}
         rows, index = [], 0
         while len(rows) < config['max_universe']:
@@ -396,10 +434,13 @@ class SignalScanner:
                 break
             rows.extend(additions[:config['max_universe']-len(rows)])
             index += 1
-        discovered_count = sum(map(len, lists.values()))
-        catalog = {'rows': rows, 'binding': binding, 'fetched_at': time.time(),
-                   'fingerprint': _digest(rows), 'discovered': discovered_count,
-                   'omitted': max(0, discovered_count-len(rows)), 'unavailable': unavailable}
+        eligible_count = sum(map(len, lists.values()))
+        excluded_count = len(excluded_pairs)
+        catalog = {'format_version': 2, 'rows': rows, 'binding': binding, 'fetched_at': time.time(),
+                   'fingerprint': _digest(rows), 'discovered': eligible_count+excluded_count,
+                   'omitted': max(0, eligible_count-len(rows)), 'excluded': excluded_count,
+                   'excluded_per_market': {market: sum(1 for m, _ in excluded_pairs if m == market) for market in buckets},
+                   'unavailable': unavailable}
         self.store.set('signals:catalog', catalog)
         return catalog
 
@@ -418,9 +459,13 @@ class SignalScanner:
                                        for m in config['markets']}}
             progress.update(cursor=0, catalog=catalog['fingerprint'])
         coverage['unavailable'] = catalog['unavailable']
+        coverage.update(discovered=catalog['discovered'], omitted=catalog['omitted'], excluded=catalog.get('excluded', 0))
+        for market, counts in coverage['per_market'].items():
+            counts['excluded'] = catalog.get('excluded_per_market', {}).get(market, 0)
         progress['coverage'] = coverage
         self.store.set('signals:progress', progress)
         reviewed = False
+        worker_failed = False
         self._review_started = False
         start = min(progress.get('cursor', 0), len(rows))
         for index in range(start, min(len(rows), start+config['batch_size'])):
@@ -443,7 +488,8 @@ class SignalScanner:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                self._diagnostic(watch, exc)
+                diagnostic = self._diagnostic(watch, exc)
+                worker_failed = worker_failed or diagnostic['scope'] == 'worker'
                 coverage['blocked'] += 1
                 coverage['per_market'][watch['market']]['blocked'] += 1
             reviewed = reviewed or self._review_started
@@ -453,9 +499,12 @@ class SignalScanner:
             progress.update(last_scan=time.time(), cursor=0 if index+1 == len(rows) else index+1, coverage=coverage)
             if outcome and outcome.get('published'):
                 progress['last_error'] = None
+                progress['last_candidate'] = None
             self.store.set('signals:progress', progress)
             await asyncio.sleep(0)
         self._current = None
+        if not worker_failed:
+            self._clear_fault('worker')
         await self.runtime.publish({'type': 'signals_changed', 'timestamp': time.time()})
         return self.summary()
 
@@ -465,12 +514,24 @@ class SignalScanner:
 
     async def _measure(self, watch):
         from .runtime import _latest_contiguous
+        from .signal_risk import _observation as validate_signal_observation
         service = self.runtime.market_service()
         market, symbol, timeframe = watch['market'], watch['symbol'], watch['timeframe']
         async with asyncio.timeout(35):
-            quote, high, low = await asyncio.gather(self._quote(service, market, symbol),
-                service.candles(market, symbol, '1h', count=100),
-                service.candles(market, symbol, timeframe, count=300))
+            quote = await self._quote(service, market, symbol)
+            validate_signal_observation(quote, market, symbol)
+            # Unquoted instruments must not launch unused historical requests.
+            # Once history begins, cancel and drain its peer on every failure or
+            # cancellation before the scanner advances to another instrument.
+            tasks = [asyncio.create_task(service.candles(market, symbol, '1h', count=100)),
+                     asyncio.create_task(service.candles(market, symbol, timeframe, count=300))]
+            try:
+                high, low = await asyncio.gather(*tasks)
+            except BaseException:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                raise
         cfg = configuration({**self.store.get('strategy', {}), 'market': market,
                              'higher_interval_seconds': 3600, 'lower_interval_seconds': PERIODS[timeframe]})
         strategy = analyze_strategy(_latest_contiguous(high, 3600), _latest_contiguous(low, PERIODS[timeframe]), cfg)
@@ -576,6 +637,7 @@ class SignalScanner:
         self._review_started = True
         async with asyncio.timeout(40):
             finding = await provider.infer(SCOUT_ROLE, context)
+        self._clear_fault('provider')
         scout = {'agent_id': 7, 'name': 'Signal Scout', 'role': 'Cross-market opportunity discovery',
                  'approved': finding.get('decision') == 'approve', 'model_generated': True,
                  'decision': finding.get('decision'), 'reason': finding.get('reason'),
@@ -584,6 +646,18 @@ class SignalScanner:
             raise SignalError('Signal Scout withheld approval or supplied no valid evidence.', 'SIGNAL_SCOUT_ABSTAINED')
         self.runtime.network.provider = provider
         findings = await self.runtime.network.analyze(context)
+        # Council safely converts unavailable specialist responses into failed
+        # votes. Preserve the actual provider cause before the unanimity check:
+        # an HTTP/quota failure is not an agent's evidence-based disagreement.
+        run_ids = {finding.get('council_run_id') for finding in findings if isinstance(finding, dict)} if isinstance(findings, list) else set()
+        if len(run_ids) == 1:
+            recorded = read_run(self.store, next(iter(run_ids))) or {}
+            for name, failure in recorded.get('failures', {}).items():
+                if failure.get('code') in AI_ERROR_HINTS:
+                    diagnostic = {**failure.get('diagnostic', {}), 'council_agent': name,
+                                  'council_run_id': recorded.get('run_id')}
+                    self._diagnostic(watch, ModelUnavailable('Council provider unavailable', failure['code'], diagnostic))
+                    break
         votes = self._votes(findings, scout)
         council = self._council(findings, context)
         fresh_quote, fresh_strategy = await self._measure(watch)

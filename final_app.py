@@ -109,7 +109,7 @@ def create_app(data_dir=None):
         yield
         await runtime.shutdown()
 
-    app = FastAPI(title="VILLAINTRADE Integrated Desktop", version="21.1.0", lifespan=lifespan)
+    app = FastAPI(title="VILLAINTRADE Integrated Desktop", version="21.1.1", lifespan=lifespan)
     app.state.runtime = runtime
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver", "[::1]"])
 
@@ -198,7 +198,7 @@ def create_app(data_dir=None):
     @app.get(api + "/health")
     async def health():
         status = runtime.security.status()
-        return {"status": "running", "app": "VILLAINTRADE", "version": "21.1.0", "research30_integrated":True, "timestamp": time.time(), "setup_required": not status["configured"], "auth_configured": status["configured"], "live_execution_enabled": False, "production_certified": False}
+        return {"status": "running", "app": "VILLAINTRADE", "version": "21.1.1", "research30_integrated":True, "timestamp": time.time(), "setup_required": not status["configured"], "auth_configured": status["configured"], "live_execution_enabled": False, "production_certified": False}
 
     @app.get(api + "/auth/status")
     async def auth_status():

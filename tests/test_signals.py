@@ -8,6 +8,7 @@ import time
 import pytest
 
 from vtcore.agents import ModelUnavailable
+from vtcore.brokers import BrokerError
 from vtcore.runtime import Runtime
 from vtcore.signals import SignalError, SignalScanner, _strategy_evidence
 from test_council_intelligence import model_reply
@@ -458,3 +459,202 @@ async def test_full_strategy_all_eight_gates_and_risk_reach_actual_specialists(s
     assert json.loads(next(e['value'] for e in delta['evidence'] if e['path'] == 'positions.0.count')) == 19
     assert paper_dump(runtime) == before
     assert scanner.state()['signals'][0]['strategy'] == full
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('failure', ['missing_tick', 'unverified', 'stale', 'future', 'wrong_symbol'])
+async def test_unusable_quote_never_launches_historical_requests(setup, failure):
+    runtime, scanner, model = setup
+    calls = []
+    class Market:
+        async def quote(self, market, symbol):
+            calls.append('quote')
+            if failure == 'missing_tick':
+                raise BrokerError('Fixture has no tick', code='MT5_MARKET_DATA_UNAVAILABLE')
+            result = quote(WATCH)
+            if failure == 'unverified': result['timestamp_verified'] = False
+            elif failure == 'stale': result['timestamp'] -= 30
+            elif failure == 'future': result['timestamp'] += 30
+            elif failure == 'wrong_symbol': result['symbol'] = '#Different'
+            return result
+        async def candles(self, *args, **kwargs):
+            calls.append('candles')
+            pytest.fail('Unusable quote launched a historical request')
+    runtime.market_service = lambda: Market()
+    with pytest.raises((ValueError, BrokerError)):
+        await SignalScanner._measure(scanner, WATCH)
+    assert calls == ['quote'] and model.calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('cancel', [False, True])
+async def test_history_fetches_start_after_quote_and_are_drained_on_failure(setup, cancel):
+    runtime, scanner, model = setup
+    quote_entered, quote_release, both_started = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    active = set()
+    finished = set()
+    class Market:
+        async def quote(self, market, symbol):
+            quote_entered.set()
+            await quote_release.wait()
+            return quote(WATCH)
+        async def candles(self, market, symbol, timeframe, count):
+            active.add(timeframe)
+            if len(active) == 2: both_started.set()
+            try:
+                await both_started.wait()
+                if not cancel and timeframe == '1h':
+                    raise BrokerError('Fixture unavailable history', code='CANDLES_UNAVAILABLE')
+                await asyncio.Event().wait()
+            finally:
+                active.discard(timeframe)
+                finished.add(timeframe)
+    runtime.market_service = lambda: Market()
+    worker = asyncio.create_task(SignalScanner._measure(scanner, WATCH))
+    await quote_entered.wait()
+    assert not active
+    quote_release.set()
+    await both_started.wait()
+    if cancel: worker.cancel()
+    with pytest.raises(asyncio.CancelledError if cancel else BrokerError):
+        await worker
+    assert not active and finished == {'1h', '5m'} and model.calls == []
+
+
+def test_scoped_diagnostics_keep_candidate_rejections_out_of_worker_faults(setup):
+    runtime, scanner, _ = setup
+    rejected = scanner._diagnostic(WATCH, BrokerError('Fixture tick invalid', validation_reason='timestamp_invalid'))
+    assert rejected['scope'] == 'candidate'
+    assert scanner.summary()['scout']['last_candidate'] == rejected
+    assert scanner.summary()['scout']['last_error'] is None
+    ordinary = scanner._diagnostic(WATCH, SignalError('No completed setup', 'SIGNAL_AWAITING_SETUP'))
+    assert scanner.summary()['scout']['last_candidate'] == ordinary
+    provider = scanner._diagnostic(WATCH, ModelUnavailable('Fixture quota', 'AI_RATE_LIMIT'))
+    assert provider['scope'] == 'provider' and scanner.summary()['scout']['last_error'] == provider
+    fault = scanner._diagnostic(None, RuntimeError('PRIVATE-INTERNAL-DETAIL'))
+    assert fault['scope'] == 'worker' and scanner.summary()['scout']['last_error'] == fault
+    assert 'PRIVATE-INTERNAL-DETAIL' not in json.dumps(scanner.summary())
+    assert runtime.store.get('signals:diagnostics') == [rejected, ordinary, provider, fault]
+
+
+def test_existing_candidate_error_is_reclassified_without_erasing_history(setup):
+    runtime, scanner, _ = setup
+    legacy = {**WATCH, 'checked_at': NOW-30, 'code': 'PROVIDER_DATA_INVALID', 'validation_reason': 'timestamp_invalid'}
+    progress = scanner._progress()
+    progress['last_error'] = legacy
+    runtime.store.set('signals:progress', progress)
+    runtime.store.set('signals:diagnostics', [legacy])
+    state = scanner.summary()
+    assert state['scout']['last_error'] is None
+    assert state['scout']['last_candidate'] == {**legacy, 'scope': 'candidate'}
+    assert state['diagnostics'] == [legacy]
+    assert runtime.store.get('signals:progress')['last_error'] == legacy
+
+
+@pytest.mark.asyncio
+async def test_unquoted_candidate_does_not_block_round_robin_or_raise_scanner_fault(setup):
+    runtime, scanner, model = setup
+    scanner.configure({'markets': ['stocks'], 'batch_size': 2})
+    async def instruments():
+        return [{'symbol': name, 'path': 'Stocks/US'} for name in ('#AIB', '#Intel', '#Next')]
+    runtime.broker.instruments = instruments
+    seen = []
+    async def evaluate(watch, allow_review=True):
+        seen.append(watch['symbol'])
+        if watch['symbol'] == '#AIB':
+            raise BrokerError('Fixture absent tick', code='MT5_MARKET_DATA_UNAVAILABLE')
+        return {'published': False, 'reviewed': False, 'reason': 'Fixture has no completed setup', 'code': 'SIGNAL_AWAITING_SETUP'}
+    scanner._evaluate = evaluate
+    await scanner.scan_once()
+    assert seen == ['#AIB', '#Intel'] and scanner._progress()['cursor'] == 2
+    first = scanner.summary()
+    assert first['coverage']['scanned'] == first['coverage']['blocked'] == 2
+    assert first['scout']['last_error'] is None and first['scout']['last_candidate']['symbol'] == '#Intel'
+    await scanner.scan_once()
+    assert seen == ['#AIB', '#Intel', '#Next'] and scanner._progress()['cursor'] == 0
+    assert scanner.summary()['coverage']['scanned'] == 3 and model.calls == []
+    assert {d['symbol'] for d in scanner.summary()['diagnostics']} == {'#AIB', '#Intel', '#Next'}
+
+
+@pytest.mark.asyncio
+async def test_worker_fault_survives_failing_batch_then_clears_after_recovery(setup):
+    runtime, scanner, _ = setup
+    scanner.configure({'markets': ['stocks'], 'batch_size': 1})
+    async def evaluate(watch, allow_review=True):
+        raise RuntimeError('Fixture internal worker error')
+    scanner._evaluate = evaluate
+    await scanner.scan_once()
+    assert scanner.summary()['scout']['last_error']['scope'] == 'worker'
+    async def recovered(watch, allow_review=True):
+        return {'published': False, 'reviewed': False, 'reason': 'No completed setup'}
+    scanner._evaluate = recovered
+    await scanner.scan_once()
+    state = scanner.summary()
+    assert state['scout']['last_error'] is None
+    assert state['scout']['last_candidate']['scope'] == 'candidate'
+    assert any(row['scope'] == 'worker' for row in state['diagnostics'])
+
+
+@pytest.mark.asyncio
+async def test_valid_structured_scout_response_clears_previous_provider_fault(setup):
+    _, scanner, model = setup
+    scanner._diagnostic(WATCH, ModelUnavailable('Fixture old outage', 'AI_NETWORK'))
+    model.scout = 'abstain'
+    with pytest.raises(SignalError, match='Scout withheld'):
+        await scanner._evaluate(WATCH)
+    assert len(model.calls) == 1 and scanner.summary()['scout']['last_error'] is None
+    assert scanner.summary()['diagnostics'][0]['scope'] == 'provider'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('code,status', [('AI_AUTH', 401), ('AI_RATE_LIMIT', 429)])
+async def test_specialist_provider_failure_remains_actionable_after_scout_succeeds(setup, code, status):
+    runtime, scanner, model = setup
+    scanner.configure({'markets': ['stocks'], 'batch_size': 1})
+    def unavailable(context, result):
+        if context.get('request_kind') == 'council_v1' and context.get('agent') == 'Alpha':
+            raise ModelUnavailable('Fixture specialist failure', code,
+                                   {'http_status': status, 'retry_after_seconds': 37, 'provider': 'fixture'})
+        return result
+    model.transform = unavailable
+    await scanner.scan_once()
+    state = scanner.state()
+    assert state['total'] == 0 and model.calls[0][1].get('request_kind') != 'council_v1'
+    fault = state['scout']['last_error']
+    assert fault['scope'] == 'provider' and fault['code'] == code and fault['http_status'] == status
+    assert fault['retry_after_seconds'] == 37 and fault['council_agent'] == 'Alpha'
+    assert state['scout']['last_candidate']['code'] == 'SIGNAL_NOT_UNANIMOUS'
+    assert runtime.paper.state()['positions'] == []
+
+
+@pytest.mark.asyncio
+async def test_catalog_excludes_only_explicit_disabled_and_close_only_contracts(setup):
+    runtime, scanner, _ = setup
+    scanner.configure({'markets': ['stocks', 'crypto']})
+    async def instruments():
+        return [{'symbol': '#Disabled', 'path': 'Stocks/US', 'trade_mode': 0},
+                {'symbol': '#CloseOnly', 'path': 'Crypto Currencies', 'trade_mode': 3},
+                {'symbol': '#Hidden', 'path': 'Stocks/US', 'trade_mode': 4, 'visible': False, 'select': False},
+                {'symbol': '#Unknown', 'path': 'Stocks/US'},
+                {'symbol': '#BooleanNotMode', 'path': 'Stocks/US', 'trade_mode': False}]
+    class Market:
+        async def discover(self, query): return []
+    runtime.market_service = lambda: Market()
+    runtime.broker.instruments = instruments
+    runtime.store.set('watchlist', [{'market': 'stocks', 'symbol': '#Disabled'}])
+    catalog = await scanner._universe()
+    names = {r['symbol'] for r in catalog['rows']}
+    assert '#Disabled' not in names and '#CloseOnly' not in names
+    assert {'#Hidden', '#Unknown', '#BooleanNotMode', 'SOLUSD', 'BTCUSD'} <= names
+    assert catalog['excluded'] == 2 and catalog['excluded_per_market'] == {'stocks': 1, 'crypto': 1}
+    assert catalog['discovered'] == len(catalog['rows'])+catalog['omitted']+catalog['excluded']
+    reasons = {r['code']: r for r in catalog['unavailable']}
+    assert reasons['SIGNAL_INSTRUMENT_DISABLED']['symbols'] == ['#Disabled']
+    assert reasons['SIGNAL_INSTRUMENT_CLOSE_ONLY']['count'] == 1
+    assert 'SIGNAL_CATALOG_MISMATCH' not in reasons
+    async def ordinary(watch, allow_review=True):
+        return {'published': False, 'reviewed': False, 'reason': 'No setup'}
+    scanner._evaluate = ordinary
+    await scanner.scan_once()
+    assert scanner.summary()['coverage']['excluded'] == 2
+    assert scanner.summary()['coverage']['per_market']['stocks']['excluded'] == 1

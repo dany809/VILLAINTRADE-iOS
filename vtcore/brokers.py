@@ -10,6 +10,7 @@ from functools import partial
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from decimal import Decimal, InvalidOperation
+from numbers import Real
 import hashlib
 import json
 import math
@@ -60,7 +61,7 @@ FEED_ERRORS = {
     'MT5_POSITIONS_UNAVAILABLE': (503, 'MT5 position synchronization failed.', 'Wait for the terminal to reconnect and run the read-only connection test. Missing positions are never treated as an empty account.'),
     'MT5_HISTORY_UNAVAILABLE': (503, 'MT5 deal history synchronization failed.', 'Open the terminal Account History tab, allow it to load, and repeat the read-only connection test.'),
     'MT5_SYMBOLS_UNAVAILABLE': (503, 'The terminal returned no instrument list.', 'Wait for terminal synchronization and check Market Watch in the selected terminal.'),
-    'MT5_MARKET_DATA_UNAVAILABLE': (503, 'The terminal returned no tick for this instrument.', 'Check the exact broker symbol, Market Watch and the broker market session. No live quote was invented.'),
+    'MT5_MARKET_DATA_UNAVAILABLE': (503, 'MT5 has not supplied a usable tick timestamp for this instrument.', 'The symbol may still be synchronizing after selection or its feed may be unavailable. Check the exact instrument in MT5 Market Watch and retry after quotes arrive. Other scanner candidates can continue; do not change the clock profile for a missing tick.'),
     'MT5_SESSION_REPLACED': (409, 'This MT5 connection was replaced by another connection.', 'Use the current connection or reconnect explicitly. An older adapter cannot reinitialize or shut down the active terminal.'),
     'MT5_CONNECTION_CLOSED': (409, 'This MT5 adapter is disconnected.', 'Reconnect the broker explicitly before monitoring resumes.'),
     'MT5_CLOCK_POLICY_CONFLICT': (409, 'Stored MT5 timestamp settings disagree.', 'Select one explicit clock interpretation for the verified account. Existing observations and settings were not rewritten.'),
@@ -136,6 +137,7 @@ class BrokerError(RuntimeError):
         self.provider_timestamp = None
         self.observed_at = None
         self.clock_context = None
+        self.tick_context = None
         if self.validation_reason == 'timestamp_in_future':
             for key, value in (('provider_timestamp', provider_timestamp), ('observed_at', observed_at)):
                 if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and 0 < value < 253402300800:
@@ -153,6 +155,25 @@ class BrokerError(RuntimeError):
                 value[key] = getattr(self, key)
         if self.provider_timestamp is not None and self.observed_at is not None:
             value['clock_skew_seconds'] = self.provider_timestamp - self.observed_at
+        # Explicit SDK field names distinguish absent/zero raw event times from
+        # the receipt clock. Do not serialize arbitrary native rows or strings.
+        tick = self.tick_context
+        if isinstance(tick, dict) and self.diagnostic_stage in ('quote_validation', 'symbol_info_tick'):
+            for field, upper in (('sdk_tick_time', 253402300800), ('sdk_tick_time_msc', 253402300800000),
+                                 ('tick_observed_at', 253402300800)):
+                number = tick.get(field)
+                if isinstance(number, Real) and not isinstance(number, bool):
+                    try:
+                        safe = float(number)
+                    except (ValueError, TypeError, OverflowError):
+                        continue
+                    if math.isfinite(safe) and 0 <= safe < upper:
+                        value[field] = safe
+            if tick.get('tick_state') in ('empty', 'missing', 'received'):
+                value['tick_state'] = tick['tick_state']
+            attempts = tick.get('tick_read_attempts')
+            if type(attempts) is int and 1 <= attempts <= 3:
+                value['tick_read_attempts'] = attempts
         clock = self.clock_context
         if isinstance(clock, dict) and clock.get('timestamp_basis') in ('utc', 'hfm_server', 'hfm_server_eu'):
             value['timestamp_basis'] = clock['timestamp_basis']
@@ -822,6 +843,7 @@ class MT5Broker:
         return [{'symbol':r.name,'name':r.name,'description':getattr(r,'description',''),
                  'base_currency':getattr(r,'currency_base',''),'quote_currency':getattr(r,'currency_profit',''),
                  'path':getattr(r,'path',''),
+                 'trade_mode':getattr(r,'trade_mode',None) if type(getattr(r,'trade_mode',None)) is int and 0<=r.trade_mode<=4 else None,
                  'calculation_mode':getattr(r,'trade_calc_mode',None) if isinstance(getattr(r,'trade_calc_mode',None),int) and not isinstance(getattr(r,'trade_calc_mode',None),bool) else None,
                  'source':self.source} for r in rows if isinstance(getattr(r,'name',None),str)][:5000]
     async def resolve_symbol(self,symbol):
@@ -835,19 +857,67 @@ class MT5Broker:
         candidates=[r['symbol'] for r in rows if r['symbol'].upper().startswith(compact)]
         if len(candidates)==1:return candidates[0]
         raise BrokerError('MT5 symbol resolution failed',code='AMBIGUOUS_SYMBOL' if candidates else 'INSTRUMENT_UNAVAILABLE')
+
+    async def _selected_tick(self, symbol, policy):
+        """Bounded idempotent read after Market Watch subscription.
+
+        symbol_select does not guarantee the first tick has arrived. Retry only
+        absent or exact-zero native event clocks; malformed, stale or future
+        observations still go through the normal strict validators once.
+        """
+        last_error = None
+        for attempt in range(3):
+            try:
+                tick = await self._call('symbol_info_tick', symbol)
+            except BrokerError as exc:
+                if exc.code != 'MT5_MARKET_DATA_UNAVAILABLE':
+                    raise
+                last_error, tick = exc, None
+            seconds, millis = getattr(tick, 'time', None), getattr(tick, 'time_msc', 0)
+            zero = lambda value: isinstance(value, Real) and not isinstance(value, bool) and value == 0
+            empty = tick is not None and zero(seconds) and zero(millis)
+            context = {'sdk_tick_time': seconds, 'sdk_tick_time_msc': getattr(tick, 'time_msc', None),
+                       'tick_observed_at': time.time(), 'tick_state': 'missing' if tick is None else 'empty' if empty else 'received',
+                       'tick_read_attempts': attempt+1}
+            if tick is not None and not empty:
+                return tick, context
+            if attempt < 2:
+                await asyncio.sleep((.1, .25)[attempt])
+        error = BrokerError('MT5 symbol has no observed event clock', code='MT5_MARKET_DATA_UNAVAILABLE',
+                            diagnostic_stage='symbol_info_tick', sdk_code=last_error.sdk_code if last_error else None,
+                            retryable=True, retry_after=2)
+        error.tick_context = context
+        error.clock_context = {'timestamp_basis': policy.basis, 'timestamp_policy': policy.policy}
+        raise error
+
+    @staticmethod
+    def _tick_time(tick):
+        # Only an actual numeric zero (or an absent legacy SDK attribute) means
+        # use the seconds field. Falsy malformed values are not fallback signals.
+        millis = getattr(tick, 'time_msc', 0)
+        if isinstance(millis, bool) or not isinstance(millis, Real):
+            raise BrokerError('Invalid native millisecond field', validation_reason='number_invalid', validation_field='timestamp')
+        millis = finite(millis, 'timestamp', nonnegative=True)
+        return millis/1000 if millis > 0 else tick.time
+
     async def quote_snapshot(self,market,symbol):
         """Display-only last observation. Never substitutes for quote()/execution."""
         requested=symbol
         policy=self._market_clock
         symbol=await self.resolve_symbol(symbol)
         if not await self._call('symbol_select',symbol,True):raise BrokerError('MT5 symbol unavailable')
-        tick=await self._call('symbol_info_tick',symbol)
+        tick,tick_context=await self._selected_tick(symbol,policy)
+        clock=None
         try:
-            millis=getattr(tick,'time_msc',0)
-            raw=finite(millis,'timestamp',positive=True)/1000 if millis else finite(tick.time,'timestamp',positive=True)
+            raw=self._tick_time(tick)
             stamp,clock=self._market_time(raw,policy);stamp=timestamp(stamp);observed=time.time()
             bid=finite(tick.bid,'bid',positive=True);ask=finite(tick.ask,'ask',positive=True)
             if ask<bid:raise BrokerError('Crossed provider quote',validation_reason='quote_crossed')
+        except BrokerError as exc:
+            exc.diagnostic_stage='quote_validation'
+            exc.tick_context=tick_context
+            if clock is not None:exc.clock_context=clock
+            raise
         except (AttributeError,TypeError,ValueError):
             raise BrokerError('Invalid MT5 tick fields',validation_reason='quote_shape_invalid') from None
         age=observed-stamp
@@ -865,20 +935,21 @@ class MT5Broker:
         policy=self._market_clock
         symbol=await self.resolve_symbol(symbol)
         if not await self._call('symbol_select',symbol,True):raise BrokerError('MT5 symbol unavailable')
-        r=await self._call('symbol_info_tick',symbol)
-        if r is None:raise BrokerError('MT5 tick unavailable')
+        r,tick_context=await self._selected_tick(symbol,policy)
         clock = None
         try:
-            millis=getattr(r,'time_msc',0)
-            raw=finite(millis,'timestamp',positive=True)/1000 if millis else r.time
+            raw=self._tick_time(r)
             when, clock = self._market_time(raw,policy)
             return validate_quote(r.bid,r.ask,when,self.source,requested,market,provider_symbol=symbol,**clock)
         except BrokerError as exc:
             exc.diagnostic_stage='quote_validation'
+            exc.tick_context=tick_context
             if clock is not None:exc.clock_context=clock
             raise
         except (KeyError,IndexError,TypeError,ValueError,AttributeError):
-            raise BrokerError('Invalid MT5 tick fields',validation_reason='quote_shape_invalid',diagnostic_stage='quote_validation') from None
+            error=BrokerError('Invalid MT5 tick fields',validation_reason='quote_shape_invalid',diagnostic_stage='quote_validation')
+            error.tick_context=tick_context
+            raise error from None
     async def candles(self,market,symbol,timeframe='1m',count=300,*,include_forming=False):
         policy=self._market_clock
         if timeframe not in TIMEFRAMES:raise BrokerError('Unsupported timeframe')

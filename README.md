@@ -1,4 +1,4 @@
-# VILLAINTRADE 21.1.0
+# VILLAINTRADE 21.1.1
 
 One Windows desktop application and native iPhone client share the authoritative Python backend. Real-money submission is disabled in this release. Paper orders and results are explicitly simulated; strategy profitability has not been established.
 
@@ -17,6 +17,7 @@ Open **Signals** on desktop or **More → Signals** on iPhone. Signal Scout disc
 ## Current documentation
 
 - [Signal Scout: operation, evidence and limitations](docs/SIGNALS.md)
+- [21.1.1: MT5 tick availability and scoped scanner diagnostics](docs/SIGNALS_FEED_REPAIR.md)
 - [Current native builds, artifacts and rollback](docs/SIGNALS_BUILD_DELIVERY.md)
 - [Previous cinematic release verification and interactive preview](docs/CINEMATIC_RELEASE_VERIFICATION.md)
 - [Reconciled source identity and preserved improvements](docs/CINEMATIC_BASELINE_VERIFICATION.md)

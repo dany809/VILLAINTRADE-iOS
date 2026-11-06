@@ -103,6 +103,9 @@ UI_CHECKS = {
         'Signal expiry changes the independent historical warning and line styling without recomputing candles or studies',
         'Removing a signal preserves user objects; context changes and private reset reject late signal overlays',
     ),
+    'signals_diagnostics': (
+        'Scanner diagnostics group repeated failures with readable reasons while preserving exact expandable records and safely rendered text',
+    ),
 }
 UI_SOURCE_FILES = {
     'apps/desktop/test/electron-smoke.cjs',
@@ -122,6 +125,9 @@ UI_SOURCE_FILES = {
     'apps/mobile/src/signals.ts',
     'apps/mobile/src/signals.css',
     'apps/mobile/tests/signals.test.ts',
+    'apps/mobile/src/signal-diagnostics.ts',
+    'apps/mobile/tests/signal-diagnostics.test.ts',
+    'apps/mobile/tests/browser-signal-diagnostics.py',
     'public/assets/vt-pro-chart.js',
     'public/assets/final.js',
     'public/assets/vt-terminal.css',
@@ -236,7 +242,7 @@ def assemble(checkout: Path, output: Path, commit: str, run_id: int) -> dict:
     # DPAPI, real install/reinstall/uninstall/upgrade and zero skipped tests.
     windows = gate.verify_windows_payload(evidence, commit, checkout, minimum=935,
                                          final_commit=commit, backend_summary=summary)
-    release_tests = gate.verify_junit(evidence / 'windows-release-gates.xml', minimum=324)
+    release_tests = gate.verify_junit(evidence / 'windows-release-gates.xml', minimum=329)
     installed = gate.read_json(gate.unique(evidence, 'WINDOWS_INSTALLED_E2E.json'))
     native = gate.read_json(gate.unique(evidence, 'DESKTOP_NATIVE_E2E.json'))
     ui_scope = verify_ui_scope(native, installed)
@@ -251,7 +257,7 @@ def assemble(checkout: Path, output: Path, commit: str, run_id: int) -> dict:
     run_url = f'https://github.com/{REPOSITORY}/actions/runs/{run_id}'
     report = {
         'verified': True, 'scope': 'Windows CI evaluation candidate',
-        'release_tag': 'windows-21.1.0-' + commit[:7],
+        'release_tag': 'windows-21.1.1-' + commit[:7],
         'repository': REPOSITORY, 'source_commit': commit,
         'workflow_run_id': run_id, 'workflow_run': run_url,
         'windows': windows, 'source': source, 'release_gate_tests': release_tests,
@@ -273,9 +279,13 @@ def assemble(checkout: Path, output: Path, commit: str, run_id: int) -> dict:
 
 Source: `{commit}`. [Actual Windows build and acceptance]({run_url}).
 
-This installer contains the tested frozen backend, desktop interface and current bundled mobile web assets. Its application version is 21.1.0; the exact source/build identifier distinguishes this build. Review the source changes and the included verification report for its implemented scope. It is an evaluation candidate, not a claim of real-provider or physical-device acceptance.
+This installer contains the tested frozen backend, desktop interface and current bundled mobile web assets. Its application version is 21.1.1; the exact source/build identifier distinguishes this build. Review the source changes and the included verification report for its implemented scope. It is an evaluation candidate, not a claim of real-provider or physical-device acceptance.
 
-Signals is a new ninth workspace. The seventh Signal Scout surveys configured, provider-supported instruments and routes eligible setups through the existing six specialists. A published signal requires seven recorded model approvals plus deterministic evidence and risk validation. Missing, stale or rejected evidence remains unavailable; provider outages cannot approve a signal. The scanner controls show measured coverage, a bounded scan schedule and actual reasons for withheld candidates. Approval is a research/paper-evaluation result, not an order or a profitability claim.
+This repair distinguishes unavailable or invalid MT5 market timestamps from valid observations and gives actionable feed diagnostics. It does not manufacture a timestamp, price or candle to make an unavailable feed look connected. Provider access and the owner's terminal still require read-only verification.
+
+Signals now keeps candidate-specific rejections and data gaps with the affected instrument instead of presenting each candidate outcome as a scanner-wide emergency. Repeated diagnostics are grouped with readable reasons, counts and expandable exact records. Genuine scanner-wide failures remain visible. Desktop and mobile preserve the same classification, safe text rendering and seven-agent publication requirement.
+
+The ninth Signals workspace and seventh Signal Scout remain. The scout surveys configured, provider-supported instruments and routes eligible setups through the existing six specialists. A published signal requires seven recorded model approvals plus deterministic evidence and risk validation. Missing, stale or rejected evidence remains unavailable; provider outages cannot approve a signal. Approval is a research/paper-evaluation result, not an order or a profitability claim.
 
 Each signal includes its source, timestamp, expiry, entry/stop/target, cost assumptions and recorded reasoning. View on chart loads the exact instrument and timeframe, then adds read-only levels without altering provider candles, studies, saved drawings or the chart viewport. Historical signals remain marked expired. Outages retain explicitly cached history; pending replies cannot cross account or instrument boundaries. The same backend exposes Signals to the current mobile interface.
 
@@ -298,6 +308,7 @@ Dashboard polling now preserves unchanged controls, rows, agent cards and counci
 | Stock clock review, chart workstation, independent market delivery and agent motion | Required feature assertions passed in both native windows; controlled fixtures |
 | Workspace refresh, pagination, focus and icon reuse | Required feature assertions passed in both native windows; controlled fixtures |
 | Signals workspace, all-seven display validation, expiry and chart inspection | Required feature assertions passed in both native windows; controlled fixtures, not real AI approvals |
+| Scoped scanner diagnostics and grouped readable records | Required assertions passed in both native windows; controlled missing-data and rejected-candidate fixtures |
 | Install, shortcut launch, reinstall, uninstall and upgrade | Passed with isolated database/key/Research30/session preservation |
 | Full desktop and mobile dependency audits | Zero vulnerabilities |
 | Publisher signature | {windows['authenticode_status']} |

@@ -19,7 +19,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 REPOSITORY = 'dany809/VILLAINTRADE-iOS'
-VERSION = '21.1.0'
+VERSION = '21.1.1'
 BUILD = 'apps/mobile/build'
 EVIDENCE = (
     BUILD + '/ios-mobile-unit-tests.xml', BUILD + '/ios-npm-audit.json',
@@ -178,7 +178,9 @@ def source_inputs(checkout, commit):
         gate.require(value == gate.git(checkout, 'show', commit + ':' + name), 'iOS build input changed after checkout: ' + name)
         inputs[name] = gate.sha256(value)
     gate.require({'apps/mobile/src/main.ts', 'apps/mobile/src/signals.ts', 'apps/mobile/src/signals.css',
-                  'apps/mobile/tests/signals.test.ts', 'apps/mobile/package-lock.json'} <= inputs.keys(),
+                  'apps/mobile/tests/signals.test.ts', 'apps/mobile/package-lock.json',
+                  'apps/mobile/src/signal-diagnostics.ts', 'apps/mobile/tests/signal-diagnostics.test.ts',
+                  'apps/mobile/tests/browser-signal-diagnostics.py'} <= inputs.keys(),
                  'Essential iOS build input hashes missing')
     return inputs
 
@@ -191,8 +193,8 @@ def assemble(checkout, output, commit, run_id):
     desktop = gate.read_json(checkout / 'apps/desktop/package.json')
     gate.require(package['version'] == VERSION == desktop['version'], 'Desktop/mobile release versions differ')
     inputs = source_inputs(checkout, commit)
-    web_tests = gate.verify_junit(checkout / BUILD / 'ios-mobile-unit-tests.xml', minimum=96)
-    release_tests = gate.verify_junit(checkout / BUILD / 'ios-release-gates.xml', minimum=324)
+    web_tests = gate.verify_junit(checkout / BUILD / 'ios-mobile-unit-tests.xml', minimum=102)
+    release_tests = gate.verify_junit(checkout / BUILD / 'ios-release-gates.xml', minimum=329)
     audit = verify_audit(gate.read_json(checkout / BUILD / 'ios-npm-audit.json'))
     native_tests = verify_xctest(gate.read_json(checkout / BUILD / 'ios-xctest-summary.json'))
     build_logs = {name: verify_build_log(checkout / BUILD / name, marker, tests=test)
@@ -267,11 +269,13 @@ def assemble(checkout, output, commit, run_id):
 
 Source: `{commit}`. [Actual macOS native build and tests]({report['workflow_run']}).
 
-This is a compiled arm64 iPhoneOS application containing the current mobile interface and Signals workspace. It is **unsigned** and cannot be installed until you sign it with a compatible valid certificate/provisioning profile. The separate Simulator ZIP is for Xcode Simulator and cannot be installed on a physical iPhone.
+This is a compiled arm64 iPhoneOS repair build containing the current mobile interface and Signals workspace. It is **unsigned** and cannot be installed until you sign it with a compatible valid certificate/provisioning profile. The separate Simulator ZIP is for Xcode Simulator and cannot be installed on a physical iPhone.
 
 Mobile web tests: {web_tests['tests']} passed. Native origin-policy XCTest: {native_tests['passedTests']} passed, zero failures/skips. Simulator and device builds passed; both contain the same current web assets. The complete dependency audit reports zero vulnerabilities. Exact binary/asset checksums and test results are included in IOS-VERIFICATION.json and VILLAINTRADE-IOS-VERIFICATION.zip.
 
-Signal Scout uses your shared backend and publishes only fully approved, evidence-backed research/paper-evaluation signals. It does not submit orders. Expired signals remain historical; seven approvals are not a profit guarantee. Install the matching Windows/backend release from the same source commit, configure your private authenticated HTTPS connection, then use Signals in the phone's More menu.
+This repair keeps instrument-specific data gaps and candidate rejections separate from scanner-wide failures. Grouped diagnostics provide readable reasons, counts and exact expandable records. Missing MT5 data is not replaced by invented timestamps, prices or candles. The matching backend supplies the authoritative status; actual owner-feed acceptance remains pending.
+
+Signal Scout continues to use your shared backend and publishes only fully approved, evidence-backed research/paper-evaluation signals. It does not submit orders. Expired signals remain historical; seven approvals are not a profit guarantee. Install the matching Windows/backend release from the same source commit, configure your private authenticated HTTPS connection, then use Signals in the phone's More menu.
 
 Retain your existing backend workspace, encryption key and original Research30 journal. No runtime database, credentials, wallet material or signing identity is included here. Physical iPhone, biometric unlock, real HFM/AI-provider and remote-network acceptance remain owner-device checks. The backend must remain awake and reachable.
 

@@ -86,7 +86,7 @@ def main():
     shutil.copy2(ipa,release/ipa.name)
     verification['ios_device_artifact']={**ipa_report,'binary_rechecked':True,'physical_device_verified':False}
     (release/'VERIFIED-ENGINEERING-REPORT.json').write_text(json.dumps(verification,indent=2)+'\n')
-    baseline = '8fdfb9dd18f21a731df86cb7ae37020e641a5f4b'
+    baseline = 'bd100feb18a0009bbbbd71b559d3b2c50273ffe5'
     files=subprocess.check_output(['git','diff','--name-only',baseline,verification['source']['source_commit']],cwd=ROOT,text=True).splitlines()
     (release/'FILES-MODIFIED.txt').write_text('\n'.join(files)+'\n')
     windows_url=f"https://github.com/dany809/VILLAINTRADE-iOS/actions/runs/{verification['windows_run_id']}"
@@ -114,7 +114,9 @@ This combined delivery reuses only the successful native runs identified above. 
 
 ## Implemented scope
 
-Signals adds a ninth desktop workspace and a mobile workspace backed by the same persistent scanner. Signal Scout is a seventh role alongside the preserved six-specialist council. Publishing requires complete model approval records plus deterministic strategy, freshness and risk validation. Missing evidence, provider outages or dissent withhold the signal. Seven roles share evidence and do not establish seven independent information sources or a profitable strategy.
+This repair improves missing/invalid MT5 feed diagnostics without substituting timestamps, prices or candles. Candidate-specific data gaps and rejections remain attached to their instrument; they no longer imply a scanner-wide emergency. Repeated diagnostics are grouped with readable reasons and expandable exact records. Genuine scanner failures remain visible. Desktop and mobile use the same authoritative backend classification.
+
+The ninth Signals workspace and mobile counterpart remain backed by the same persistent scanner. Signal Scout remains a seventh role alongside the preserved six-specialist council. Publishing still requires complete model approval records plus deterministic strategy, freshness and risk validation. Missing evidence, provider outages or dissent withhold the signal. Seven roles share evidence and do not establish seven independent information sources or a profitable strategy.
 
 Signals expose entry, stop, target, costs, source timestamps, expiry and recorded explanations. View on chart selects the exact instrument/timeframe and presents read-only levels while preserving provider candles, studies and user drawings. Expired records remain historical. Desktop acceptance exercises this workflow with controlled responses; successful fixtures are not real-provider AI approvals.
 

@@ -46,7 +46,7 @@ def build_identity():
             raise HostError('Packaged backend build identity is invalid. Reinstall a verified release; existing data was not changed.') from None
     if getattr(sys, 'frozen', False):
         raise HostError('Packaged backend build identity is missing. Reinstall a verified release; existing data was not changed.')
-    return {'application_version': '21.1.0', 'source_commit': 'development',
+    return {'application_version': '21.1.1', 'source_commit': 'development',
         'source_tree_sha256': '', 'build_id': 'development'}
 
 

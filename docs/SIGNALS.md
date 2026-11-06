@@ -1,4 +1,8 @@
-# Signal Scout — 21.1.0
+# Signal Scout — 21.1.1
+
+See the [21.1.1 feed repair report](SIGNALS_FEED_REPAIR.md) for missing-tick
+handling, explicit broker exclusions and scoped diagnostics. The publication
+rules below are unchanged.
 
 Signal Scout is a seventh specialist alongside the original six-agent Intelligent
 Council. It discovers candidates; it cannot create broker orders, paper fills or
@@ -107,7 +111,7 @@ belong to the matching generated release verification reports, not a filename.
 
 See [build, installation and rollback instructions](SIGNALS_BUILD_DELIVERY.md).
 
-Local integration verification before native packaging: 1,436 backend tests
+Historical 21.1.0 integration verification before native packaging: 1,436 backend tests
 passed with two Windows-only skips on Linux; 50 desktop and 96 mobile tests
 passed; 82 combined desktop browser checks, 16 mobile browser checks and 324
 release rejection tests passed. Both npm audits reported zero vulnerabilities.

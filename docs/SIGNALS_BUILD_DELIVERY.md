@@ -1,7 +1,16 @@
-# Signals 21.1.0 build and delivery
+# Signals feed and diagnostics repair 21.1.1
+
+This release repairs MT5 missing/invalid-observation diagnostics and separates
+candidate-specific data gaps or rejections from scanner-wide failures. Grouped
+diagnostics retain readable reasons, counts and expandable exact records. It
+preserves the existing Signals workspace and all-seven approval requirement; it
+does not invent market observations or claim the owner's feed has been verified.
+
+The rollback point is `bd100feb18a0009bbbbd71b559d3b2c50273ffe5` and branch
+`backup/pre-signal-feed-bd100fe`. Its existing 21.1.0 releases remain unchanged.
 
 The Windows package, backend identity, mobile package and Xcode marketing version
-are 21.1.0. The iPhone native build number is 25. A release tag also contains the
+are 21.1.1. The iPhone native build number is 26. A release tag also contains the
 exact source commit prefix; the full commit is recorded in its verification JSON.
 Do not combine a Windows installer and iPhone build from different commits.
 
@@ -26,7 +35,7 @@ gh workflow run ios.yml --repo dany809/VILLAINTRADE-iOS --ref REVIEWED_BRANCH -f
 
 The Windows run retains the complete backend and desktop/mobile unit suites,
 dependency audits, actual frozen backend/MT5 SDK import, Electron acceptance,
-installer launch/reinstall and immutable 20.0.0 to 21.1.0 upgrade acceptance.
+installer launch/reinstall and immutable 20.0.0 to 21.1.1 upgrade acceptance.
 Its native development window and installed window must both exercise all prior
 UI checks, the Signals workspace and the signal chart overlay. Controlled
 provider/model fixtures exercise failures; they are not real HFM or AI evidence.
@@ -55,9 +64,9 @@ the direct native workflows above while Actions artifact storage is unavailable.
 
 ## Artifacts and evidence
 
-Successful Windows publication creates `windows-21.1.0-SHA7` with the installer,
+Successful Windows publication creates `windows-21.1.1-SHA7` with the installer,
 clean complete source ZIP, Windows verification ZIP/JSON, release notes and
-SHA-256 manifest. Successful iOS publication creates `ios-21.1.0-SHA7` with:
+SHA-256 manifest. Successful iOS publication creates `ios-21.1.1-SHA7` with:
 
 - `VILLAINTRADE-iOS-UNSIGNED.ipa` and its binary/asset verification JSON.
 - `VILLAINTRADE-iOS-Simulator.zip`, for Xcode Simulator only.

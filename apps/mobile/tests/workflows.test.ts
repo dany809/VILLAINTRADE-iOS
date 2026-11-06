@@ -116,4 +116,15 @@ describe('actual mobile control workflows with isolated provider fixtures',()=>{
   await vi.waitFor(()=>expect(findCommand()).toBeDefined());await flush();expect(JSON.parse(findCommand()![1].body)).toMatchObject({operation:'signals.scan',payload:{}});expect(fetcher.mock.calls.some(([url])=>String(url).includes('/proposals/')||String(url).includes('/paper/positions'))).toBe(false);
  });
 
+ it('keeps scoped diagnostics expanded and focused across a changed Signals snapshot',async()=>{
+  const candidate={scope:'candidate',symbol:'#ALGOUSDr',market:'crypto',code:'PROVIDER_DATA_INVALID',validation_reason:'timestamp_invalid',detail:'Fixture instrument timestamp unavailable',checked_at:100};
+  let snapshot:any={scout:{status:'scanning',enabled:true,running:true,last_candidate:candidate,current:{market:'stocks',symbol:'#OTHER',timeframe:'5m'}},signals:[],total:0,diagnostics:[candidate,candidate],coverage:{eligible:10}};
+  const previous=handler;handler=(url,options)=>url.includes('/signals/state')?response(snapshot):previous(url,options);
+  await login();click('[data-page="more"]');click('[data-page="signals"]');await flush();
+  expect(document.querySelector('.signal-health')!.classList.contains('error')).toBe(false);expect(document.querySelector('.signal-current')!.textContent).toContain('#OTHER');
+  const disclosure=document.querySelector('.signal-diagnostics')!;disclosure.setAttribute('open','');const details=document.querySelector('.signal-diagnostic details')!;details.setAttribute('open','');const focus=details.querySelector('summary')as HTMLElement;focus.focus();const id=focus.id;
+  snapshot={...snapshot,coverage:{eligible:11},diagnostics:[candidate,candidate,{...candidate,symbol:'#AIB',checked_at:101}]};click('[data-action="signals-refresh"]');await flush();
+  expect(document.querySelectorAll('.signal-diagnostic')).toHaveLength(2);expect(document.querySelector('.signal-diagnostics')!.hasAttribute('open')).toBe(true);expect(document.getElementById(id)!.parentElement!.hasAttribute('open')).toBe(true);expect(document.activeElement?.id).toBe(id);expect(document.querySelectorAll('[data-signal-chart]')).toHaveLength(0);
+ });
+
 });
