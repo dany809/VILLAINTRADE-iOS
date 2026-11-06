@@ -1,0 +1,90 @@
+{
+  "version": "21.2.0",
+  "source_commit": "0d9adc82eab0f68e1e133ffb6e49acf631bb48c5",
+  "branch": "repair/connected-workspace-20261106",
+  "pull_request": "https://github.com/dany809/VILLAINTRADE-iOS/pull/13",
+  "status": "source_candidate_native_rebuild_blocked",
+  "checked_at_utc": "2026-11-06T11:07:08.109125+00:00",
+  "source_archive": {
+    "filename": "VILLAINTRADE-21.2.0-SOURCE.zip",
+    "sha256": "426e2edad2d2ae9da7bb8d6f316ede1b7c83d2570708675c964a16a8d0253826",
+    "tracked_files": 520,
+    "private_runtime_data_included": false,
+    "reference_video_included": false
+  },
+  "current_source_local_verification": {
+    "actual_linux_electron_checks": 112,
+    "desktop_browser_checks": 98,
+    "desktop_renderer_errors": 0,
+    "financial_transactions": 0,
+    "strategy_context_race": "Original failure reproduced; delayed config and poll cannot replace unapplied subject; true shared/account context changes invalidate it."
+  },
+  "unchanged_backend_verification": {
+    "source_commit": "522b15aa42f9e5302f1f5e78f717ca916d25ec9f",
+    "windows_run": 42204670699,
+    "parent_tests_passed": 1655,
+    "subtests_passed": 6,
+    "release_gate_tests_passed": 374,
+    "desktop_unit_tests_passed": 50,
+    "mobile_unit_tests_passed": 112,
+    "frozen_backend_sdk_import_passed": true,
+    "native_sdk_version": "5.0.6231",
+    "terminal_initialized": false,
+    "account_queried": false,
+    "prior_native_ui_failure": "Unapplied Stocks selection was overwritten with Crypto; fixed in current source. No installer published."
+  },
+  "current_source_native_attempts": {
+    "windows": {
+      "run_id": 42207565384,
+      "executed_steps": 0,
+      "blocker": "The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section in your settings"
+    },
+    "ios": {
+      "run_id": 42207570415,
+      "executed_steps": 0,
+      "blocker": "The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section in your settings"
+    }
+  },
+  "windows_installer_produced_for_current_source": false,
+  "previous_verified_ios": {
+    "source_commit": "522b15aa42f9e5302f1f5e78f717ca916d25ec9f",
+    "run_id": 42204674445,
+    "version": "21.2.0",
+    "build_number": 27,
+    "signed": false,
+    "physical_device_verified": false,
+    "simulator_and_device_builds_passed": true,
+    "native_xctest_passed": 5,
+    "mobile_unit_tests_passed": 112,
+    "release_gate_tests_passed": 374,
+    "browser_checks_on_actual_ipa_assets_passed": 17,
+    "mobile_source_changed_since_this_build": false,
+    "sha256": "e2640a9e32994dfc5e4df539728f986d954574df928d3ebfd955ff5463bc007d",
+    "release_url": "https://github.com/dany809/VILLAINTRADE-iOS/releases/tag/ios-21.2.0-522b15a",
+    "unchanged_native_build_inputs_verified": 86
+  },
+  "product_scope": {
+    "active_paper_mode_removed": true,
+    "legacy_private_records_preserved": true,
+    "live_start_stop_implemented": true,
+    "live_grant": "One instrument/timeframe, at most one order attempt, up to five minutes from fresh password/2FA authentication",
+    "seven_model_approvals_required": true,
+    "stop_closes_positions": false,
+    "real_provider_live_execution_verified": false
+  },
+  "remaining_blockers": [
+    "GitHub Actions billing/payment or spending-limit restriction blocks all new hosted native jobs.",
+    "MT5/OANDA adapters cannot verify account-specific total trading costs; Start remains blocked.",
+    "MT5 Market/Exchange execution cannot enforce the implemented approved price-deviation bound.",
+    "Physical HFM, actual model-provider and wallet authorization, and owner Windows/iPhone acceptance remain unverified.",
+    "Unsigned iPhone IPA requires compatible legitimate owner signing."
+  ],
+  "recovery": "Keep a private complete backup of the existing workspace, matching master.key and original Research30 journal. Do not reset or upload private runtime data.",
+  "resume": "Resolve GitHub Billing & plans restriction, then Re-run all jobs for the current-source Windows and iOS manual runs; every native gate must pass before an installer is published.",
+  "changes_since_previous_native_attempt": [
+    "apps/desktop/test/live-controls-fixture.cjs",
+    "docs/CONNECTED_WORKSPACE_LOCAL_VERIFICATION.json",
+    "docs/LIVE_WORKSPACE_RELEASE.md",
+    "public/assets/strategy-workspace.js"
+  ]
+}
